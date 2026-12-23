@@ -153,7 +153,7 @@ Setup installs two small drivers that the controller modes need, ViGEmBus and Hi
 
 If we can make a fix, it arrives in **Fix controller**. You try it for 30 seconds, and it goes back by itself unless you keep it.
 
-**What's in a report?** The problem, your controller's model, how it's connected, the driver status, recent controller log lines, your Windows and Switcher OS versions, and a random number used to limit how many are sent. It never holds your Windows user name, PC name, serial numbers, Steam name, games or files.
+**What's in a report?** The problem, your controller's model, how it's connected, the driver status, recent controller log lines, your controller settings, the fixes you tried, what you pressed when asked, your Windows and Switcher OS versions, and a random number used to limit how many are sent. It never holds your Windows user name, PC name, serial numbers, Steam name, games or files.
 
 **What happens to it?** Reports are read with help from an AI. They're deleted from our mailbox within 90 days, or sooner if you take one back from **Fix controller**. Backups can last another 7 days. Our private working notes may keep what a report said, and we keep a short record of the controller, the problem and what helped.
 
