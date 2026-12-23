@@ -1,0 +1,233 @@
+name: Test report
+description: Tell us what works and what doesn't in Switcher OS.
+title: "Test report: "
+labels: ["test-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Set the features you tried and leave the rest on "Didn't try". A report on just one feature is fine.
+
+        **Everything here is public.** Please leave out your real name, email, passwords and licence keys, and check screenshots for them too.
+  - type: input
+    id: version
+    attributes:
+      label: Switcher OS version
+      description: Shown in Windows Settings > Apps, or on the release you downloaded.
+      placeholder: "1.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: installer
+    attributes:
+      label: How did you install it?
+      options:
+        - SwitcherOS-Setup.exe on my existing Windows 11
+        - SwitcherOS-kit.iso as a fresh install
+        - I couldn't get it installed
+    validations:
+      required: true
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Which controllers did you use?
+      multiple: true
+      options:
+        - Steam Controller (2026)
+        - Xbox controller
+        - DualShock 4 (PS4)
+        - DualSense or DualSense Edge (PS5)
+        - Switch Pro Controller
+        - Another controller (name it below)
+        - No controller
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How was it connected?
+      multiple: true
+      options:
+        - USB cable
+        - Bluetooth
+        - Wireless receiver or puck
+  - type: markdown
+    attributes:
+      value: "## What did you try?"
+  - type: dropdown
+    id: install
+    attributes:
+      label: "Installing Switcher OS"
+      description: "Setup.exe or the USB kit, up to first seeing Home."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: buttons
+    attributes:
+      label: "Controller: buttons, sticks and triggers"
+      description: "Everything responds and does what it should."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: menu
+    attributes:
+      label: "Opening the menu from the controller"
+      description: "Home, Guide or PS button. On other controllers, View + Menu."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: modes
+    attributes:
+      label: "Switching modes"
+      description: "Xbox, PlayStation, and Keyboard & mouse."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: games
+    attributes:
+      label: "Playing a game with the controller"
+      description: "Name the game further down if something went wrong."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: steam
+    attributes:
+      label: "Steam doesn't see the controller twice"
+      description: "Pick Works if games get one controller, with no double inputs."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: extras
+    attributes:
+      label: "Rumble, gyro, touchpads and back buttons"
+      description: "Whichever of these your controller has."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: home
+    attributes:
+      label: "Home screen: finding and starting games and apps"
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: quick
+    attributes:
+      label: "Menu: quick settings, notifications, media and devices"
+      description: "Wi-Fi, Bluetooth, volume and so on."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: keyboard
+    attributes:
+      label: "On-screen keyboard and search"
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: browser
+    attributes:
+      label: "Switcher Browser"
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: files
+    attributes:
+      label: "Files and Settings"
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: remap
+    attributes:
+      label: "Remapping buttons and per-game profiles"
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: desktop
+    attributes:
+      label: "Switching to the Windows desktop and back"
+      description: "In the Power menu."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: uninstall
+    attributes:
+      label: "Uninstalling"
+      description: "Windows Settings > Apps > Switcher OS."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: textarea
+    id: problems
+    attributes:
+      label: What went wrong?
+      description: For each problem, say what you pressed or did, what you expected, and what happened instead. You can drag in screenshots or a video.
+      placeholder: |
+        1. Pressed the Guide button in Forza. Expected the menu. Nothing happened, but it works on Home.
+  - type: textarea
+    id: pc
+    attributes:
+      label: Your PC
+      description: Windows version, graphics card, and whether you use a TV or a monitor. Name your controller here if it wasn't in the list.
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: Ideas, things that felt slow or confusing, or things you liked.
