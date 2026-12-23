@@ -87,7 +87,7 @@ In PowerShell: `Get-FileHash .\SwitcherOS-Setup.exe`
 
 ## What's new in 1.1.1: It's Not You, It's Xbox
 
-- **Xbox controllers over USB.** On 1.1, an Xbox controller couldn't open the menu. The likely cause is that Switcher OS hid the controller from itself as well as from games. 1.1.1 should fix that, but nobody has tried it with a real Xbox controller yet.
+- **Xbox controllers over USB still don't work.** 1.1.1 was meant to fix them, but it didn't for our tester. Another attempt is coming in 1.2.
 - **Controller report.** If your controller still doesn't work, Switcher OS can write down what it sees. [Here's how](#controller-report).
 
 Already on 1.1? Download the new Setup and run it over the old one. Your switcher settings are kept.
@@ -111,7 +111,7 @@ Every controller can act as an Xbox controller, a PlayStation controller, or a k
 | Controller | Open the menu | Switch modes | Extras |
 |---|---|---|---|
 | Steam Controller (2026) | Home | ••• | Gyro, trackpads, back buttons, connect sound |
-| Xbox (1.1.1 fix untested) | Guide | View + Menu | Rumble |
+| Xbox (not working yet) | Guide | View + Menu | Rumble |
 | DualShock 4, DualSense, DualSense Edge (untested) | PS | Touchpad click | Gyro, rumble, touchpad; paddles on the Edge |
 | Switch Pro (untested) | Home | Capture | Gyro |
 | Other controllers (untested) | 13th button, or View + Menu | From the menu | None |
@@ -137,7 +137,7 @@ Setup installs two small drivers that the controller modes need, ViGEmBus and Hi
 
 **Setup stopped or something is missing.** Restart once, because a driver may need it. Then look in `C:\SwitcherOS\setup.log`, which lists every step.
 
-**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. If you're on 1.1 with an Xbox controller, install 1.1.1. If that doesn't help, turn off **Controller settings > App > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
+**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. Xbox controllers don't work yet, and another attempt is coming in 1.2. For other controllers, try turning off **Controller settings > App > Cut Steam off from the controller**, then unplugging the controller and plugging it back in. Games may see two controllers while that's off.
 
 <a name="controller-report"></a>**It still does nothing. How do I make a controller report?** You need 1.1.1.
 
