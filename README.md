@@ -6,9 +6,9 @@
 
 Switcher OS replaces the taskbar and Start menu with a full-screen Home built for your controller. Your games, apps, browser, files and settings are all a few button presses away, with Windows 11 running underneath.
 
-**[Download Setup](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1-preview/SwitcherOS-Setup.exe)** · [Which download?](#downloads) · [Controllers](#controllers) · [Help](#help) · [Report a problem](https://github.com/Lymphocytes/switcher-os/issues/new?template=test-report.yml) · [Full page with sound](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
+**[Download Setup](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1.1/SwitcherOS-Setup.exe)** · [Which download?](#downloads) · [Controllers](#controllers) · [Help](#help) · [Report a problem](https://github.com/Lymphocytes/switcher-os/issues/new?template=test-report.yml) · [Full page with sound](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
 
-**This is an early release.** Neither download has been through a complete real install yet. Back up your PC first.
+**This is an early release.** We haven't confirmed a complete install with either download yet. Back up your PC first.
 
 ## From the couch to the game in two presses
 
@@ -69,31 +69,38 @@ Remap any button, including the ones on the back. Set dead zones, response curve
 
 ## Downloads
 
-Both files are on the [1.1 release page](https://github.com/Lymphocytes/switcher-os/releases/tag/v1.1-preview). The links below download them directly.
+Both files are on the [1.1.1 release page](https://github.com/Lymphocytes/switcher-os/releases/tag/v1.1.1). The links below download them directly.
 
 | File | What it does |
 |---|---|
-| [`SwitcherOS-Setup.exe`](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1-preview/SwitcherOS-Setup.exe) (104 MB) | Adds Switcher OS to a PC that already runs Windows 11. It keeps your files and apps, and you can remove it in Settings > Apps > Switcher OS. |
-| [`SwitcherOS-kit.iso`](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1-preview/SwitcherOS-kit.iso) (78 MB) | A kit for a fresh Windows 11 IoT Enterprise LTSC 2024 install. It doesn't contain Windows, so you need your own Windows image and licence. **Installing erases the drive you choose.** Steps are in the README inside. |
+| [`SwitcherOS-Setup.exe`](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1.1/SwitcherOS-Setup.exe) (104 MB) | Adds Switcher OS to a PC that already runs Windows 11. It keeps your files and apps, and you can remove it in Settings > Apps > Switcher OS. |
+| [`SwitcherOS-kit.iso`](https://github.com/Lymphocytes/switcher-os/releases/download/v1.1.1/SwitcherOS-kit.iso) (78 MB) | A kit for a fresh Windows 11 IoT Enterprise LTSC 2024 install. It doesn't contain Windows, so you need your own Windows image and licence. **Installing erases the drive you choose.** Steps are in the README inside. |
 
 Windows may warn you about `SwitcherOS-Setup.exe`, because it isn't code-signed. You can check that your download is the original:
 
 ```
-SwitcherOS-Setup.exe  SHA-256  e3b5ae8328e2f4075844eb4b79ad631f935557dc2c60aaab02321e7a35331e5a
-SwitcherOS-kit.iso    SHA-256  275c3259ccab8f6e12f72dcdf47950e96ee6f3e62a7630ca47c245dda7afa226
+SwitcherOS-Setup.exe  SHA-256  f68af18d2b6fdd3cc7d01b4e6b167ae4e576b539ada257c8fccde4322010c5b9
+SwitcherOS-kit.iso    SHA-256  31386d4a22133f8dd46e931373c44768e376f45ae322d31fbb753f3beafce887
 ```
 
 In PowerShell: `Get-FileHash .\SwitcherOS-Setup.exe`
 
-## What's new in 1.1: Now Seeing Other Controllers
+## What's new in 1.1.1: It's Not You, It's Xbox
+
+- **Xbox controllers over USB.** On 1.1, an Xbox controller couldn't open the menu. The likely cause is that Switcher OS hid the controller from itself as well as from games. 1.1.1 should fix that, but nobody has tried it with a real Xbox controller yet.
+- **Controller report.** If your controller still doesn't work, Switcher OS can write down what it sees. [Here's how](#controller-report).
+
+Already on 1.1? Download the new Setup and run it over the old one. Your switcher settings are kept.
+
+## What was new in 1.1: Now Seeing Other Controllers
 
 - **More controllers.** Xbox, PlayStation, Switch Pro and most other controllers are now supported, as well as the Steam Controller.
 - **Home brings it back.** The Home button can reopen Switcher OS from any supported controller, not only the Steam Controller.
 - **No hardware-specific drivers.** Switcher OS no longer offers a graphics driver. If your PC is missing a driver, it can open the page for Snappy Driver Installer Origin, and you choose what to install.
 
 **Not tested yet**
-- Version 1.1 hasn't been run with any controller yet. Earlier versions were used with the Steam Controller. Xbox, PlayStation, Switch Pro and other controllers have never been tried.
-- Setup hasn't done a full install on a PC, and the kit hasn't been started or used with a real Windows image.
+- Only the Steam Controller has worked with Switcher OS so far, and that was before 1.1. PlayStation, Switch Pro and other controllers have never been tried.
+- We haven't confirmed a complete install with Setup, and the kit hasn't been started or used with a real Windows image.
 
 **Tried it?** [Tell us what works and what doesn't](https://github.com/Lymphocytes/switcher-os/issues/new?template=test-report.yml). You need a GitHub account, and reports are public.
 
@@ -104,7 +111,7 @@ Every controller can act as an Xbox controller, a PlayStation controller, or a k
 | Controller | Open the menu | Switch modes | Extras |
 |---|---|---|---|
 | Steam Controller (2026) | Home | ••• | Gyro, trackpads, back buttons, connect sound |
-| Xbox (untested) | Guide | View + Menu | Rumble |
+| Xbox (1.1.1 fix untested) | Guide | View + Menu | Rumble |
 | DualShock 4, DualSense, DualSense Edge (untested) | PS | Touchpad click | Gyro, rumble, touchpad; paddles on the Edge |
 | Switch Pro (untested) | Home | Capture | Gyro |
 | Other controllers (untested) | 13th button, or View + Menu | From the menu | None |
@@ -130,7 +137,14 @@ Setup installs two small drivers that the controller modes need, ViGEmBus and Hi
 
 **Setup stopped or something is missing.** Restart once, because a driver may need it. Then look in `C:\SwitcherOS\setup.log`, which lists every step.
 
-**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher.
+**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. If you're on 1.1 with an Xbox controller, install 1.1.1. If that doesn't help, turn off **Controller settings > App > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
+
+<a name="controller-report"></a>**It still does nothing. How do I make a controller report?** You need 1.1.1.
+
+1. Connect the controller, then press Win+R on a keyboard.
+2. Type `C:\SwitcherOS\SC2Switcher\SC2Switcher.exe --controller-report` and press Enter.
+3. Approve the permission prompt, then press a button on the controller within 3 seconds.
+4. Attach `SwitcherOS-controller-report.txt` from your desktop to [a report](https://github.com/Lymphocytes/switcher-os/issues/new?template=test-report.yml). It lists your controllers, driver status and recent controller log lines, with serial numbers cut out. Reports are public, so read it first.
 
 **A game sees two controllers.** Unplug yours and plug it back in.
 
