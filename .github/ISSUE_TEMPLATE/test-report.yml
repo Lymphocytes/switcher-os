@@ -14,7 +14,7 @@ body:
     attributes:
       label: Switcher OS version
       description: Shown in Windows Settings > Apps, or on the release you downloaded.
-      placeholder: "1.1"
+      placeholder: "2.0"
     validations:
       required: true
   - type: dropdown
@@ -23,7 +23,8 @@ body:
       label: How did you install it?
       options:
         - SwitcherOS-Setup.exe on my existing Windows 11
-        - SwitcherOS-kit.iso as a fresh install
+        - A USB install drive made by Setup, on a fresh PC
+        - SwitcherOS-kit.iso (1.3 or older)
         - I couldn't get it installed
     validations:
       required: true
@@ -58,7 +59,7 @@ body:
     id: install
     attributes:
       label: "Installing Switcher OS"
-      description: "Setup.exe or the USB kit, up to first seeing Home."
+      description: "Up to first seeing Home."
       options:
         - Didn't try
         - Works
@@ -142,6 +143,28 @@ body:
         - Doesn't work
       default: 0
   - type: dropdown
+    id: launchers
+    attributes:
+      label: "Rows for other launchers"
+      description: "Xbox, Epic, GOG, EA, Ubisoft, Battle.net, Riot, Rockstar, Amazon and itch.io. Say which one further down."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: themes
+    attributes:
+      label: "Themes"
+      description: "Text you can read from the couch, and hints that match your controller."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
     id: quick
     attributes:
       label: "Menu: quick settings, notifications, media and devices"
@@ -197,6 +220,17 @@ body:
     attributes:
       label: "Switching to the Windows desktop and back"
       description: "In the Power menu."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
+    id: update
+    attributes:
+      label: "Updating from an older version"
+      description: "By itself, or by running Setup over it."
       options:
         - Didn't try
         - Works
