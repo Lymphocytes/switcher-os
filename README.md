@@ -109,7 +109,7 @@ switcher-os-linux-2.0.0-source.zip  SHA-256  286c5b821242f8e33a1c2217b6b8d259e79
 | Home, menu, themes and controller modes on Windows | Works | Used on one real PC, with a Steam Controller (2026) |
 | Setup: install, update and uninstall | Partly tested | Passed on a fresh Windows 11 in a virtual PC. Not on a real one yet |
 | A fresh Windows PC from the USB stick | Partly tested | Passed in a virtual PC, without internet. Never from a real stick, and not with a controller on the install pages |
-| Updating by itself | Partly tested | Going from 1.3, 2.0 and 2.0.1 to 2.0.2 worked in a virtual PC, but the update was started by hand |
+| Updating by itself | Partly tested | 2.0 and 2.0.1 found, downloaded and installed 2.0.2 by themselves in a virtual PC. Not on a real one yet |
 | Steam's row, and its performance display | Partly tested | The row works. The display's setting was checked with the real Steam, but not over a real game |
 | Link to Switch | Partly tested | Used with two real phones so far. Not every feature has been checked on them |
 | Rows for the ten other launchers | Partly tested | Only with made-up games |
