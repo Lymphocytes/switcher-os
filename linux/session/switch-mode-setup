@@ -1,0 +1,24 @@
+#!/bin/bash
+# switch-mode-setup enable [user] | disable
+# Makes the PC start in Switch Mode in place of the login screen (and of Gaming Mode on the CachyOS Handheld edition), or puts back what was there.
+set -e; [[ $EUID == 0 ]] || { echo "Run this as root" >&2; exit 1; }
+E=/etc/switcher-os; mkdir -p $E
+case ${1:-} in
+  enable)
+    u=${2:-${SUDO_USER:-$(id -nu "${PKEXEC_UID:-1000}" 2>/dev/null)}}; id "$u" >/dev/null; [[ $u != root ]] || { echo "Name the user who plays" >&2; exit 1; }
+    dm=$(readlink /etc/systemd/system/display-manager.service || true); [[ -n $dm && ! -e $E/display-manager ]] && basename "$dm" > $E/display-manager
+    echo "$u" > $E/user
+    for s in switch-mode switch-desktop; do mkdir -p /etc/systemd/system/$s.service.d; printf '[Service]\nUser=%s\n' "$u" > /etc/systemd/system/$s.service.d/user.conf; done
+    for g in input video audio; do getent group $g >/dev/null && gpasswd -a "$u" $g >/dev/null; done
+    # "Return to Gaming Mode" becomes "Return to Switch Mode"
+    if [[ -f /usr/share/applications/steamos-gamemode.desktop ]]; then mkdir -p /usr/local/share/applications; ln -sf /usr/share/applications/switch-mode-return.desktop /usr/local/share/applications/steamos-gamemode.desktop; fi
+    systemctl daemon-reload 2>/dev/null || true
+    [[ -n $dm ]] && systemctl disable "$(basename "$dm")" 2>/dev/null
+    systemctl enable switcherd.service switch-mode.service switcher-hardware.service; systemctl set-default graphical.target
+    echo "The PC starts in Switch Mode from the next restart." ;;
+  disable)
+    systemctl disable switch-mode.service switcherd.service switcher-hardware.service || true; rm -f /usr/local/share/applications/steamos-gamemode.desktop
+    [[ -s $E/display-manager ]] && systemctl enable "$(cat $E/display-manager)"; rm -f $E/display-manager
+    echo "Back to how it was from the next restart." ;;
+  *) echo "Usage: switch-mode-setup enable [user] | disable"; exit 1 ;;
+esac

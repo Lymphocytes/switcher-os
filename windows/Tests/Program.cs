@@ -1,0 +1,152 @@
+using System.Text;
+using SC2Switcher.Controller;
+using SC2Switcher.UI;
+using SC2Switcher.Shell;
+
+int failed = 0;
+void Is(string what, bool ok) { Console.WriteLine((ok ? "ok    " : "FAIL  ") + what); if (!ok) failed++; }
+
+// hiding: only what's new is restarted
+string[] pads = { "HID\\XBOX", "USB\\XBOX" }; string[] puck = { "HID\\PUCK2", "HID\\PUCK3" };
+Is("plugging in the puck leaves the wired controllers alone", PadChoice.ToHide(pads.Concat(puck), pads, true).SequenceEqual(puck));
+Is("plugging in a wired controller leaves the puck alone", PadChoice.ToHide(puck.Concat(pads), puck, true).SequenceEqual(pads));
+Is("nothing new, nothing restarted", PadChoice.ToHide(pads, pads.Select(x => x.ToLower()), true).Count == 0);
+Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, false).Count == 2);
+
+// who's in charge
+Is("a resting controller doesn't let go of a held button", !PadChoice.TakesOver(idle: true, pressed: false, activeIdle: false, activeSilentMs: 1500));
+Is("a resting controller doesn't take over from a resting one", !PadChoice.TakesOver(true, false, true, 5));
+Is("a resting controller takes over once the other is off", PadChoice.TakesOver(true, false, true, 3500));
+Is("a press takes over from a resting controller", PadChoice.TakesOver(false, true, true, 5));
+Is("a press takes over even while the other is held", PadChoice.TakesOver(false, true, false, 5));
+Is("two held controllers don't keep swapping", !PadChoice.TakesOver(false, false, false, 5));
+
+// Battle.net's list: field numbers from its product.db
+byte[] F(int no, params byte[][] parts) { var b = parts.SelectMany(x => x).ToArray(); return new[] { (byte)(no << 3 | 2) }.Concat(V((ulong)b.Length)).Concat(b).ToArray(); }
+byte[] N(int no, ulong v) => new[] { (byte)(no << 3) }.Concat(V(v)).ToArray();
+byte[] V(ulong v) { var l = new List<byte>(); do { l.Add((byte)(v & 127 | (v > 127 ? 128u : 0))); v >>= 7; } while (v > 0); return l.ToArray(); }
+byte[] T(int no, string t) => F(no, Encoding.UTF8.GetBytes(t));
+var db = F(1, T(1, "agent"), T(2, "agent")).Concat(F(1, T(1, "fenris"), T(2, "fenris"), F(3, T(1, "D:/Games/Diablo IV")), F(4, F(1, N(1, 1), N(2, 1), N(3, 0), T(7, "2.5.1")), F(4, new byte[] { 2 << 3 | 1, 0, 0, 0, 0, 0, 0, 0xE0, 0x3F }, N(4, 8_000_000_000), N(5, 3_000_000_000))))).ToArray();
+var bz = LauncherFiles.Blizzard(db);
+Is("Battle.net: the game is found and its own agent left out", bz.Count == 1 && bz[0].Uid == "fenris" && bz[0].Folder == "D:\\Games\\Diablo IV");
+Is("Battle.net: download progress", bz[0] is { Playable: true, UpToDate: false, Version: "2.5.1", Total: 8_000_000_000, Left: 3_000_000_000 });
+Is("Battle.net: a cut-off file doesn't crash", LauncherFiles.Blizzard(db[..^9]).Count <= 1 && LauncherFiles.Blizzard(new byte[] { 255, 255, 1 }).Count == 0);
+
+var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\11\\InstallDir\n\x05root:\n  name: l1\n  background_image: BACK\n  thumb_image: \"cover.jpg\"\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\110\\InstallDir\nlocalizations:\n  default:\n    BACK: wide.jpg\n";
+Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
+Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
+
+// game notifications
+var seen = new Dictionary<string, LauncherFiles.Seen>();
+string? Say(string k, string v, bool ready, bool waiting = false, bool first = false) => LauncherFiles.News(seen, k, k, v, null, ready, waiting, first);
+Is("news: games already there are not news", Say("a", "1", true, first: true) == null && Say("a", "1", true) == null);
+Is("news: a new game is ready to play", Say("b", "", false) == null && Say("b", "1", true) == "Ready to play" && Say("b", "1", true) == null);
+Is("news: an update is told once", Say("a", "1", false, true) == "Needs an update before you can play" && Say("a", "1", false, true) == null && Say("a", "2", true) == "Updated to the newest version" && Say("a", "2", true) == null);
+Is("news: checking files is not news", Say("a", "2", false) == null && Say("a", "2", true) == null);
+
+// Windows parts in game mode: whatever happens, exactly what was there comes back
+{
+    var dir = Path.Combine(Path.GetTempPath(), "parts-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+    var jf = Path.Combine(dir, "j.json");
+    var os = new FakeOs { Journal = jf }; os.State["search"] = "running"; os.State["maps"] = "stopped"; os.State["shell"] = "explorer.exe"; os.State["tips"] = "dword:1";
+    Part P(string id, string off) => new(id, "fake", off, id, "", "");
+    var all = new[] { P("search", "stopped"), P("maps", "stopped"), P("shell", "stub.exe"), P("tips", "dword:0"), P("gone", "stopped") };
+    var j = new SC2Switcher.Shell.PartsJournal(jf, os);
+    j.TurnOff(all);
+    {
+        var eaten = HomeShortcut.Eaten(0, TritonButtons.Steam | TritonButtons.Y, TritonButtons.Y);
+        Is("home: the Y of Home + Y is held back", eaten == TritonButtons.Y);
+        eaten = HomeShortcut.Eaten(eaten, TritonButtons.Y, 0);
+        Is("home: still held back after Home is let go first", eaten == TritonButtons.Y);
+        eaten = HomeShortcut.Eaten(eaten, TritonButtons.A, 0);
+        Is("home: free again once Y is let go, and other buttons pass", eaten == 0);
+    }
+    Is("list: past the end goes to the top", ListStep.Step(4, 1, 5) == 0 && ListStep.Step(0, -1, 5) == 4 && ListStep.Step(2, 1, 5) == 3);
+    ListStep.Repeating = true;
+    Is("list: a held direction stops at the end", ListStep.Step(4, 1, 5) == 4 && ListStep.Step(0, -1, 5) == 0 && ListStep.AtEnd);
+    ListStep.Repeating = false;
+    Is("list: headers are skipped, also going round", ListStep.Step(3, 1, 4, i => i != 0) == 1 && ListStep.Step(1, -1, 4, i => i != 0) == 3 && ListStep.Step(1, 1, 4, i => i == 1) == 1);
+    Is("list: an empty list stays put", ListStep.Step(0, 1, 0) == 0);
+    Is("parts: turned off what was on", os.State["search"] == "stopped" && os.State["shell"] == "stub.exe" && os.State["tips"] == "dword:0");
+    Is("parts: what was already off isn't noted", !j.IsOff("maps") && !j.IsOff("gone") && j.Entries.Count == 3);
+    Is("parts: the note is on disk before the change", os.NotedBefore);
+    os.State["search"] = "running"; j.TurnOff(all);                                    // Windows restarted the service by itself
+    Is("parts: something that came back is turned off again, first note kept", os.State["search"] == "stopped" && j.Entries.Single(e => e.Part.Id == "search").Was == "running");
+    var j2 = new SC2Switcher.Shell.PartsJournal(jf, os);                              // crash: a new run reads the notes
+    Is("parts: a new run after a crash knows what was turned off", j2.Pending && j2.Entries.Count == 3);
+    j2.PutBack(p => p.Id == "shell");
+    Is("parts: one part can come back alone (Windows desktop for a moment)", os.State["shell"] == "explorer.exe" && os.State["search"] == "stopped" && j2.Entries.Count == 2);
+    j2.PutBack();
+    Is("parts: everything back exactly as it was", os.State["search"] == "running" && os.State["maps"] == "stopped" && os.State["tips"] == "dword:1" && !j2.Pending && !File.Exists(jf));
+    j2.PutBack(); j2.TurnOff(Array.Empty<Part>());
+    Is("parts: putting back twice changes nothing", os.Backs == 3);
+    os.State["search"] = "running"; os.FailBack = true; j2.TurnOff(all); for (int i = 0; i < 3; i++) j2.PutBack();
+    Is("parts: a part that won't come back is tried again later", j2.Pending);
+    j2.PutBack(); Is("parts: and given up on after four tries", !j2.Pending);
+    os.FailBack = false; os.State["search"] = "running"; os.State["shell"] = "explorer.exe"; os.State["tips"] = "dword:1";
+    j2.TurnOff(all); File.WriteAllText(jf, "{ half a fi");                             // power cut while writing
+    var j3 = new SC2Switcher.Shell.PartsJournal(jf, os); j3.PutBack();
+    Is("parts: a half-written note falls back to the last good copy", os.State["search"] == "running" && os.State["shell"] == "explorer.exe");
+    os.State["search"] = "running"; os.State["shell"] = "explorer.exe"; os.State["tips"] = "dword:1";
+    var jLost = new SC2Switcher.Shell.PartsJournal(jf, os); jLost.TurnOff(all); File.Delete(jf);          // something took the journal away, its copy is left
+    var jFound = new SC2Switcher.Shell.PartsJournal(jf, os);
+    Is("parts: a lost note is written again from its copy", jFound.Pending && File.Exists(jf));
+    jFound.PutBack();
+    Is("parts: and nothing is left behind once all is back", !File.Exists(jf) && !File.Exists(jf + ".bak"));
+    os.State["search"] = "running"; os.State["shell"] = "explorer.exe"; os.State["tips"] = "dword:1"; j3.TurnOff(all); int asked = 0, before = os.Backs;
+    j3.PutBack(null, () => true);
+    Is("parts: Windows is closing: nothing comes back, everything stays noted", os.Backs == before && os.State["shell"] == "stub.exe" && j3.IsOff("shell") && j3.Entries.All(e => e.Tries == 0) && File.Exists(jf));
+    j3.PutBack(null, () => ++asked > 1);
+    Is("parts: Windows starts closing halfway: the start-up program is left alone", os.Backs == before + 1 && os.State["shell"] == "stub.exe" && j3.IsOff("shell"));
+    var j5 = new SC2Switcher.Shell.PartsJournal(jf, os); j5.TurnOff(all); j5.PutBack();
+    Is("parts: after that restart, leaving game mode still brings everything back", os.State["search"] == "running" && os.State["shell"] == "explorer.exe" && !j5.Pending);
+    os.Journal = null; os.State["search"] = "running"; os.FailOff = true; var j4 = new SC2Switcher.Shell.PartsJournal(Path.Combine(dir, "k.json"), os); j4.TurnOff(new[] { P("search", "stopped") });
+    Is("parts: nothing noted when turning off didn't change anything", !j4.Pending);
+    Directory.Delete(dir, true);
+}
+
+// the helper: a crash brings Windows back, a restart doesn't
+Is("helper: nothing while the switcher runs", !GoneRule.PutBack(true, false, false, 999_999));
+Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(false, false, false, 1000) && GoneRule.PutBack(false, false, false, 1500));
+Is("helper: Windows closing is never a crash, however long it takes", !GoneRule.PutBack(false, true, false, 600_000) && !GoneRule.PutBack(false, true, true, 600_000));
+Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, false, true, 30_000));
+Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
+Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
+
+// the performance overlay's numbers
+{
+    var f = new SC2Switcher.Shell.Perf.FrameTimes(); Is("frames: nothing yet", f.Fps(0) == 0 && f.Low(0) == 0 && f.Graph(10).Length == 0);
+    double t = 100; for (int i = 0; i < 600; i++) f.Add(t += 1 / 60.0);
+    Is("frames: a steady 60", Math.Abs(f.Fps(t) - 60) < 0.01 && Math.Abs(f.Low(t) - 60) < 0.01);
+    Is("frames: handed over late, still 60", Math.Abs(f.Fps(t + 1.5) - 60) < 0.01); Is("frames: a picture that stands still", f.Fps(t + 4) == 0);
+    for (int i = 0; i < 20; i++) f.Add(t += 0.05); Is("frames: stutters show in the slowest frames", Math.Abs(f.Low(t) - 20) < 0.01 && f.Graph(5).All(x => Math.Abs(x - 50) < 0.01));
+    double was = f.Last; f.Add(was - 0.01); Is("frames: late events are dropped", f.Last == was);
+    var h = new SC2Switcher.Shell.Perf.FrameTimes(); double s = 0; for (int i = 0; i < 5000; i++) h.Add(s += 1 / 240.0); Is("frames: 240 a second for a while", Math.Abs(h.Fps(s) - 240) < 0.1 && h.Graph(180).Length == 180);
+    var v = new SC2Switcher.Shell.Perf.FrameTimes(); v.Add(1); v.Add(3); Is("frames: slower than one a second", Math.Abs(v.Fps(3) - 0.5) < 0.01);
+}
+
+// Steam's settings file: only the asked values change
+{
+    const string v = "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"name\"\t\t\"a \\\"quoted\\\" { name\"\n\t\t\"system\"\n\t\t{\n\t\t\t\"Corner\"\t\t\"9\"\n\t\t}\n\t}\n\t\"system\"\n\t{\n\t\t\"Corner\"\t\t\"1\"\n\t\t\"in\"\n\t\t{\n\t\t\t\"Level\"\t\t\"8\"\n\t\t}\n\t}\n}\n";
+    string G(string s, string k) => SC2Switcher.Shell.Perf.VdfEdit.Get(s, "system", k) ?? "none";
+    Is("steam file: reads the right section", G(v, "Corner") == "1" && G(v, "Level") == "none");
+    var a = SC2Switcher.Shell.Perf.VdfEdit.Set(v, "system", ("Corner", "3"));
+    Is("steam file: one value changes, nothing else", a == v.Replace("\"Corner\"\t\t\"1\"", "\"Corner\"\t\t\"3\""));
+    var b = SC2Switcher.Shell.Perf.VdfEdit.Set(v, "system", ("Level", "2"));
+    Is("steam file: a missing value is added", G(b, "Level") == "2" && G(b, "Corner") == "1" && b.Replace("\n\t\t\"Level\"\t\t\"2\"", "") == v);
+    var c = SC2Switcher.Shell.Perf.VdfEdit.Set("\"U\"\r\n{\r\n}\r\n", "system", ("Corner", "0"), ("Level", "4"));
+    Is("steam file: a missing section is added", G(c, "Corner") == "0" && G(c, "Level") == "4" && !c.Replace("\r\n", "").Contains('\n'));
+    bool no = false; try { SC2Switcher.Shell.Perf.VdfEdit.Set(v[..^4], "system", ("Corner", "3")); } catch (FormatException) { no = true; } Is("steam file: half a file is refused", no);
+}
+
+Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
+return failed;
+
+sealed class FakeOs : IPartsOs
+{
+    public Dictionary<string, string> State = new(); public bool NotedBefore = true, FailBack, FailOff; public int Backs;
+    public string? Read(Part p) => State.TryGetValue(p.Id, out var v) && v != p.Target ? v : null;
+    public string? Journal;
+    public bool Off(Part p, string was) { if (Journal != null && !(File.Exists(Journal) && File.ReadAllText(Journal).Contains("\"" + p.Id + "\""))) NotedBefore = false; if (FailOff) return false; State[p.Id] = p.Target; return true; }
+    public bool Back(Part p, string was) { if (FailBack) return false; Backs++; State[p.Id] = was; return true; }
+}

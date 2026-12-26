@@ -1,0 +1,832 @@
+#!/usr/bin/python3 -I
+"""Windows programs in Switcher OS: opens .exe, .msi, .lnk, .bat, .reg and .msix files with Proton or Wine,
+turns what installers put in the Start menu into apps, and keeps each program's options.
+
+  win info FILE                 what a file is and what it needs (JSON)
+  win open FILE [space]         open or install it
+  win add FILE [space]          make a program that needs no installing into an app
+  win list | engines | extras   JSON for the menus
+  win start ID                  start an app
+  win set ID KEY VALUE          engine, args, winver, wined3d, desktop, own
+  win extra SPACE NAME...       add Microsoft runtimes, fonts and the like (progress as "% n text")
+  win tool SPACE NAME           settings, control, registry, tasks, uninstaller, folder
+  win stop [SPACE]              close everything that runs
+  win remove ID                 uninstall it
+"""
+import configparser, fcntl, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, threading, time, zipfile, zlib
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME", "/root"))
+DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+ROOT = DATA / "switcher-os/windows"
+SPACES, ICONS, APPS, LIST = ROOT / "spaces", ROOT / "icons", DATA / "applications", ROOT / "programs.json"
+SELF = "/usr/lib/switcher-os/win"
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+TOOLS = [Path("/usr/share/steam/compatibilitytools.d"), HOME / ".local/share/Steam/compatibilitytools.d", HOME / ".steam/root/compatibilitytools.d", HOME / ".steam/steam/compatibilitytools.d"]
+
+
+def step(n, text): print(f"% {int(n)} {text}", flush=True)
+def die(text, code=1): print(text, flush=True); sys.exit(code)
+def slug(s): return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:48] or "program"
+
+
+# ---- what's saved
+def load():
+    try: return json.loads(LIST.read_text())
+    except (OSError, ValueError): return {}
+
+
+class Saved:
+    """The program list, locked while it's changed."""
+    def __enter__(self):
+        ROOT.mkdir(parents=True, exist_ok=True)
+        self.lock = open(ROOT / ".lock", "w"); fcntl.flock(self.lock, fcntl.LOCK_EX); self.d = load(); self.before = json.dumps(self.d, sort_keys=True); return self.d
+    def __exit__(self, kind, *_):
+        if kind is None and json.dumps(self.d, sort_keys=True) != self.before:
+            t = LIST.with_suffix(".new"); t.write_text(json.dumps(self.d, indent=1)); t.replace(LIST)
+        self.lock.close()
+
+
+# ---- Proton and Wine
+def engines():
+    out, seen = [], set()
+    for base in TOOLS:
+        if not base.is_dir(): continue
+        for d in sorted(base.iterdir(), reverse=True):
+            if not (d / "proton").is_file() or d.name in seen: continue
+            seen.add(d.name)
+            try: box = "require_tool_appid" in (d / "toolmanifest.vdf").read_text()
+            except OSError: box = True
+            try: ver = (d / "version").read_text().split()[-1]
+            except (OSError, IndexError): ver = ""
+            native = d.name.startswith("proton-cachyos-native")
+            name = {"proton-cachyos-native": "Proton", "proton-cachyos-slr": "Proton for games with anti-cheat"}.get(d.name, d.name)
+            out.append({"id": d.name, "name": name, "about": ver, "path": str(d), "box": box, "rank": 0 if native else 1 if d.name.startswith("proton-cachyos") else 2})
+    if shutil.which("umu-run") and not out:   # plain Arch Linux has no Proton package: umu downloads one the first time
+        out.append({"id": "UMU-Latest", "name": "Proton", "about": "Downloads itself the first time", "path": "UMU-Latest", "box": True, "rank": 0})
+    if shutil.which("wine"):
+        out.append({"id": "wine", "name": "Wine", "about": "Often better for office and other programs that aren't games", "path": "", "box": False, "rank": 1.5})
+    out.sort(key=lambda e: e["rank"])
+    return out
+
+
+def engine(name):
+    es = engines()
+    if not es: die("Windows support isn't installed. Get it in Settings, Apps.", 3)
+    return next((e for e in es if e["id"] == name), es[0])
+
+
+def space(name): return SPACES / name
+def space_engine(name):
+    try: return (space(name) / "engine").read_text().strip()
+    except OSError: return ""
+
+
+def prepare(name, eng=""):
+    if not re.fullmatch(r"[a-z0-9-]+", name): die("Unknown Windows folder")
+    p = space(name); p.mkdir(parents=True, exist_ok=True)
+    e = engine(eng or space_engine(name)); (p / "engine").write_text(e["id"]); return p, e
+
+
+def cdrive(name): return space(name) / "drive_c"
+
+
+def environment(p, e, opts=None, ident=""):
+    env = dict(os.environ); opts = opts or {}
+    for k in ("LD_PRELOAD", "PYTHONPATH", "PYTHONHOME", "GTK_IM_MODULE", "WINEARCH", "LC_ALL"): env.pop(k, None)
+    env.setdefault("LANG", "C.UTF-8")
+    env.update(WINEPREFIX=str(p), WINEDEBUG=env.get("WINEDEBUG", "-all"), DXVK_LOG_LEVEL="none", VKD3D_DEBUG="none")
+    if ident: env["SWITCHER_APP"] = ident
+    if e["id"] == "wine":
+        # wine must not put its own entries in the menus: this program does that, with the right options
+        env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;" + env.get("WINEDLLOVERRIDES", "")
+    else:
+        env.update(PROTONPATH=e["path"], GAMEID=opts.get("gameid") or "umu-default", STORE="none", UMU_LOG="0", STEAM_COMPAT_DATA_PATH=str(p))
+        # "run" lets a second program start next to the first. Inside the container the first one has to be waited for, or its helpers die with it.
+        if not e["box"]: env.update(UMU_NO_RUNTIME="1", PROTON_VERB="run")
+        if opts.get("wined3d"): env["PROTON_USE_WINED3D"] = "1"
+        env["WINEDLLOVERRIDES"] = env.get("WINEDLLOVERRIDES", "")
+    return env
+
+
+def command(e, args): return (["wine"] if e["id"] == "wine" else ["umu-run"]) + args
+
+
+def log_to(): return open(RUN / "switcher-windows.log", "wb")
+
+
+def wine_bin(e):
+    """wine and wineserver of an engine, for the small tools that don't need the whole of Proton."""
+    if e["id"] == "wine": return shutil.which("wine"), shutil.which("wineserver")
+    b = Path(e["path"]) / "files/bin"
+    if not b.is_dir(): return shutil.which("wine") or "wine", shutil.which("wineserver") or "true"
+    return str(b / "wine"), str(b / "wineserver")
+
+
+def ready(name, eng="", say=False):
+    p, e = prepare(name, eng)
+    if not (p / "system.reg").exists():
+        if say: step(4, "Setting up a Windows folder")
+        with log_to() as log: subprocess.run(command(e, ["wineboot", "-u"]), env=environment(p, e), stdout=log, stderr=log, stdin=subprocess.DEVNULL, timeout=600)
+        for _ in range(60):   # wineboot can end a moment before the registry is written
+            if (p / "system.reg").exists(): break
+            time.sleep(.5)
+        if not (p / "system.reg").exists(): die("A Windows folder couldn't be set up. There may not be enough space on this drive.")
+    return p, e
+
+
+# ---- names on both sides
+def to_unix(name, path):
+    """C:\\Program Files\\x -> the file on this drive, whatever its capitals."""
+    path = path.strip().strip('"').replace("/", "\\")
+    m = re.match(r"([A-Za-z]):\\?(.*)", path)
+    if not m: return None
+    p = space(name); cur = p / "drive_c" if m[1].lower() == "c" else Path("/") if m[1].lower() == "z" else p / "dosdevices" / (m[1].lower() + ":")
+    if not cur.exists(): return None
+    for part in filter(None, m[2].split("\\")):
+        q = cur / part
+        if not q.exists():
+            try: q = next((x for x in cur.iterdir() if x.name.lower() == part.lower()), q)
+            except OSError: return q
+        cur = q
+    return cur
+
+
+def to_windows(name, f):
+    f = str(f); c = str(cdrive(name))
+    return "C:" + f[len(c):].replace("/", "\\") if f.startswith(c + "/") else "Z:" + f.replace("/", "\\")
+
+
+def expand(name, s):
+    v = {"programfiles": r"C:\Program Files", "programfiles(x86)": r"C:\Program Files (x86)", "programw6432": r"C:\Program Files", "programdata": r"C:\ProgramData", "allusersprofile": r"C:\ProgramData", "systemroot": r"C:\windows", "windir": r"C:\windows", "systemdrive": "C:", "commonprogramfiles": r"C:\Program Files\Common Files"}
+    users = [u for u in (cdrive(name) / "users").glob("*") if u.name != "Public"] if (cdrive(name) / "users").is_dir() else []
+    if users: h = "C:\\users\\" + users[0].name; v.update(userprofile=h, appdata=h + r"\AppData\Roaming", localappdata=h + r"\AppData\Local")
+    return re.sub(r"%([^%]+)%", lambda m: v.get(m[1].lower(), m[0]), s)
+
+
+# ---- reading Windows program files
+class PE:
+    def __init__(self, f):
+        self.f = f; self.kind = ""; self.machine = self.sub = 0; self.secs = []; self.dirs = []
+        with open(f, "rb") as h:
+            self.size = os.fstat(h.fileno()).st_size; self.h = h; d = h.read(4096)
+            if d[:2] != b"MZ": return
+            off = struct.unpack_from("<I", d, 60)[0] if len(d) >= 64 else 0
+            h.seek(off); b = h.read(4096)
+            if b[:2] in (b"NE", b"LE", b"LX"): self.kind = "16bit"; return
+            if b[:4] != b"PE\0\0" or len(b) < 120: self.kind = "dos"; return
+            self.machine, n, _, _, _, osz, _ = struct.unpack_from("<HHIIIHH", b, 4); o = 24; magic = struct.unpack_from("<H", b, o)[0]
+            self.kind = "pe"; self.sub = struct.unpack_from("<H", b, o + 68)[0]; dd = o + (112 if magic == 0x20B else 96); self.plus = magic == 0x20B
+            cnt = min(16, struct.unpack_from("<I", b, dd - 4)[0]); self.dirs = [struct.unpack_from("<II", b, dd + 8 * i) for i in range(cnt)]
+            for i in range(min(n, 96)):
+                q = o + osz + 40 * i
+                if q + 40 > len(b): break
+                vs, va, rs, ro = struct.unpack_from("<IIII", b, q + 8); self.secs.append((va, max(vs, rs), ro, rs))
+            try: self.imports = self._imports()
+            except (struct.error, ValueError): self.imports = []
+            try: self.res = self._resources()
+            except (struct.error, ValueError, RecursionError): self.res = {}
+
+    def at(self, rva, n):
+        for va, vs, ro, rs in self.secs:
+            if va <= rva < va + vs:
+                if rva - va >= rs: return b""
+                self.h.seek(ro + rva - va); return self.h.read(max(0, min(n, rs - (rva - va))))
+        return b""
+
+    def _imports(self):
+        out = []
+        for idx, size, field in ((1, 20, 12), (13, 32, 4)):
+            if len(self.dirs) <= idx or not self.dirs[idx][0]: continue
+            for i in range(400):
+                b = self.at(self.dirs[idx][0] + size * i, size)
+                if len(b) < size: break
+                r = struct.unpack_from("<I", b, field)[0]
+                if not r: break
+                s = self.at(r, 260).split(b"\0")[0].decode("latin1").lower()
+                if s: out.append(s)
+        return out
+
+    def _resources(self):
+        if len(self.dirs) < 3 or not self.dirs[2][0]: return {}
+        base = self.dirs[2][0]; tree = {}
+        def walk(off, path):
+            head = self.at(base + off, 16)
+            if len(head) < 16: return
+            a, b = struct.unpack_from("<HH", head, 12)
+            for i in range(min(a + b, 512)):
+                e = self.at(base + off + 16 + 8 * i, 8)
+                if len(e) < 8: return
+                n, o = struct.unpack("<II", e); key = n if not n & 0x80000000 else f"n{n & 0x7FFFFFFF}"
+                if len(path) == 0 and key not in (3, 14, 16, 24): continue
+                if o & 0x80000000:
+                    if len(path) < 2: walk(o & 0x7FFFFFFF, path + [key])
+                else:
+                    q = self.at(base + o, 16)
+                    if len(q) == 16: tree.setdefault(path[0], {}).setdefault(path[1] if len(path) > 1 else key, struct.unpack("<II", q[:8]))
+        walk(0, []); return tree
+
+    def data(self, kind, key=None):
+        r = self.res.get(kind) or {}
+        if key is None: key = next(iter(r), None)
+        if key not in r: return b""
+        return self.at(r[key][0], min(r[key][1], 8 << 20))
+
+    def reopen(self): self.h = open(self.f, "rb"); return self
+
+    def version(self):
+        b = self.data(16); out = {}
+        for k in ("ProductName", "FileDescription", "CompanyName", "InternalName", "Comments"):
+            i = b.find(k.encode("utf-16le") + b"\0\0")
+            if i < 0: continue
+            j = i + 2 * len(k) + 2
+            while j + 1 < len(b) and b[j:j + 2] == b"\0\0": j += 2
+            e = j
+            while e + 1 < len(b) and b[e:e + 2] != b"\0\0": e += 2
+            s = b[j:e].decode("utf-16le", "ignore").strip()
+            if s and len(s) < 200 and s not in ("FileVersion", "FileDescription", "InternalName", "ProductVersion", "LegalCopyright", "CompanyName"): out[k] = s
+        return out
+
+    def icon(self, index=0):
+        """The biggest picture of an icon, as PNG."""
+        groups = self.res.get(14) or {}
+        if not groups: return None
+        keys = list(groups); key = -index if index < 0 and -index in groups else keys[index] if 0 <= index < len(keys) else keys[0]
+        g = self.data(14, key); n = struct.unpack_from("<H", g, 4)[0] if len(g) >= 6 else 0; best = None
+        for i in range(n):
+            if 6 + 14 * i + 14 > len(g): break
+            w, h, _, _, _, bpp, size, rid = struct.unpack_from("<BBBBHHIH", g, 6 + 14 * i); w = w or 256
+            if best is None or (w, bpp) > best[:2]: best = (w, bpp, rid)
+        return dib_png(self.data(3, best[2])) if best else None
+
+
+def png(w, h, rows):
+    def c(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + c(b"IDAT", zlib.compress(b"".join(b"\0" + bytes(r) for r in rows), 6)) + c(b"IEND", b"")
+
+
+def dib_png(b):
+    if b[:8] == b"\x89PNG\r\n\x1a\n": return b
+    if len(b) < 40: return None
+    hs, w, h, _, bpp, comp = struct.unpack_from("<IiiHHI", b, 0); h = abs(h) // 2
+    if not (0 < w <= 512 and 0 < h <= 512) or bpp not in (1, 4, 8, 24, 32) or comp not in (0, 3): return None
+    used = struct.unpack_from("<I", b, 32)[0]; n = (used or 1 << bpp) if bpp <= 8 else 0; pal = b[hs:hs + 4 * n]; o = hs + 4 * n
+    st = (w * bpp + 31) // 32 * 4; mst = (w + 31) // 32 * 4; mo = o + st * h; rows = []; alpha = False
+    if len(b) < o + st * h: return None
+    for y in range(h - 1, -1, -1):
+        r = b[o + y * st:o + y * st + st]; out = bytearray(4 * w)
+        for x in range(w):
+            if bpp == 32: B, G, R, A = r[4 * x:4 * x + 4]; alpha |= A > 0
+            elif bpp == 24: B, G, R = r[3 * x:3 * x + 3]; A = 255
+            else:
+                i = r[x] if bpp == 8 else (r[x // 2] >> (0 if x & 1 else 4)) & 15 if bpp == 4 else (r[x // 8] >> (7 - x % 8)) & 1
+                q = pal[4 * i:4 * i + 3]
+                if len(q) < 3: q = b"\0\0\0"
+                B, G, R = q; A = 255
+            out[4 * x:4 * x + 4] = bytes((R, G, B, A))
+        rows.append((y, out))
+    if not alpha or bpp < 32:   # the see-through parts are in a separate mask
+        for y, out in rows:
+            m = b[mo + y * mst:mo + y * mst + mst]
+            for x in range(w): out[4 * x + 3] = 0 if x // 8 < len(m) and m[x // 8] >> (7 - x % 8) & 1 else 255
+    return png(w, h, [r for _, r in rows])
+
+
+def ico_png(f):
+    b = Path(f).read_bytes(); n = struct.unpack_from("<H", b, 4)[0] if len(b) > 6 else 0; best = None
+    for i in range(n):
+        if 6 + 16 * i + 16 > len(b): break
+        w, _, _, _, _, bpp, size, off = struct.unpack_from("<BBBBHHII", b, 6 + 16 * i); w = w or 256
+        if best is None or (w, bpp) > best[:2]: best = (w, bpp, off, size)
+    return dib_png(b[best[2]:best[2] + best[3]]) if best else None
+
+
+# ---- shortcuts (.lnk)
+def read_lnk(f):
+    b = Path(f).read_bytes(); r = {"target": "", "args": "", "dir": "", "icon": "", "index": 0, "about": ""}
+    if len(b) < 76 or b[:4] != b"L\0\0\0": return r
+    fl = struct.unpack_from("<I", b, 20)[0]; r["index"] = struct.unpack_from("<i", b, 56)[0]; o = 76
+    if fl & 1: o += 2 + struct.unpack_from("<H", b, o)[0]
+    if fl & 2:
+        size, hs, lf, _, lbp, _, sfx = struct.unpack_from("<IIIIIII", b, o)
+        def z(i, wide=False):
+            if wide:
+                e = i
+                while e + 1 < len(b) and b[e:e + 2] != b"\0\0": e += 2
+                return b[i:e].decode("utf-16le", "ignore")
+            return b[i:b.index(b"\0", i)].decode("cp1252", "ignore")
+        if lf & 1:
+            if hs >= 0x24: u, s2 = struct.unpack_from("<II", b, o + 28); r["target"] = z(o + u, True) + z(o + s2, True)
+            else: r["target"] = z(o + lbp) + z(o + sfx)
+        o += size
+    for bit, key in ((4, "about"), (8, "rel"), (16, "dir"), (32, "args"), (64, "icon")):
+        if fl & bit:
+            n = struct.unpack_from("<H", b, o)[0]; o += 2; w = 2 if fl & 128 else 1
+            r[key] = b[o:o + n * w].decode("utf-16le" if w == 2 else "cp1252", "ignore"); o += n * w
+    while o + 8 <= len(b):   # extra blocks: a path with %variables%, or an MSI product
+        n, sig = struct.unpack_from("<II", b, o)
+        if n < 8: break
+        if sig in (0xA0000001, 0xA0000007, 0xA0000006) and n >= 788:
+            s = b[o + 268:o + 788].decode("utf-16le", "ignore").split("\0")[0]
+            if sig == 0xA0000001 and s and not r["target"]: r["target"] = s
+            elif sig == 0xA0000007 and s: r["icon"] = s
+            elif sig == 0xA0000006: r["msi"] = s
+        o += n
+    for k, v in r.items():   # some installers count the closing zero as part of the text
+        if isinstance(v, str): r[k] = v.split("\0")[0].strip()
+    return r
+
+
+# ---- registry (read straight from the files, so nothing has to start)
+def reg_sections(name, want):
+    for f in ("system.reg", "user.reg"):
+        try: text = (space(name) / f).read_text("utf-8", "replace")
+        except OSError: continue
+        for m in re.finditer(r"^\[([^\n]*)\][^\n]*\n((?:(?!\[)[^\n]*\n)*)", text, re.M):
+            k = m[1].replace("\\\\", "\\")
+            if want not in k.lower(): continue
+            v = {}
+            for q in re.finditer(r'^"((?:[^"\\]|\\.)*)"=(?:str\(\d\):)?"((?:[^"\\]|\\.)*)"', m[2], re.M): v[q[1].lower()] = re.sub(r"\\x([0-9a-f]{1,4})", lambda h: chr(int(h[1], 16)), re.sub(r"\\([\\\"])", r"\1", q[2]))
+            yield k, v
+
+
+def uninstallers(name):
+    out = []
+    for k, v in reg_sections(name, "\\currentversion\\uninstall\\"):
+        if v.get("displayname") and v.get("uninstallstring"): out.append({"name": v["displayname"], "cmd": v["uninstallstring"], "dir": v.get("installlocation", ""), "key": k.split("\\")[-1]})
+    return out
+
+
+def win_split(s):
+    s = s.strip(); out = []
+    if not s.startswith('"'):   # C:\Program Files\x\uninst.exe without quotes
+        m = re.match(r"(.*?\.(?:exe|com|bat|cmd))(?:\s+(.*))?$", s, re.I)
+        if m: out, s = [m[1]], m[2] or ""
+    for m in re.finditer(r'"([^"]*)"|(\S+)', s): out.append(m[1] if m[1] is not None else m[2])
+    return out
+
+
+# ---- what a file is
+RUNTIMES = [("mfc42", "mfc42"), ("msvbvm60", "vb6run"), ("mfc80", "vcrun2005"), ("mfc90", "vcrun2008"), ("mfc100", "vcrun2010"), ("mfc110", "vcrun2012"), ("mfc120", "vcrun2013"), ("mfc140", "vcrun2022"), ("vcruntime140", "vcrun2022"), ("msvcp140", "vcrun2022"), ("msvcr120", "vcrun2013"), ("msvcr110", "vcrun2012"), ("msvcr100", "vcrun2010"), ("msvcr90", "vcrun2008"), ("msvcr80", "vcrun2005"), ("d3dx9_", "d3dx9"), ("d3dx10_", "d3dx10"), ("d3dx11_43", "d3dx11_43"), ("d3dx11_42", "d3dx11_42"), ("d3dcompiler_47", "d3dcompiler_47"), ("physxloader", "physx"), ("xna", "xna40")]
+MUST = ("mfc", "vb6run", "physx", "dotnetdesktop")   # Wine has its own version of the others, so those only help sometimes
+EXTRAS = {
+    "vcrun2022": "Visual C++ 2015 to 2022", "vcrun2013": "Visual C++ 2013", "vcrun2012": "Visual C++ 2012", "vcrun2010": "Visual C++ 2010", "vcrun2008": "Visual C++ 2008", "vcrun2005": "Visual C++ 2005",
+    "dotnetdesktop9": ".NET Desktop 9", "dotnetdesktop8": ".NET Desktop 8", "dotnetdesktop7": ".NET Desktop 7", "dotnetdesktop6": ".NET Desktop 6", "dotnet48": ".NET Framework 4.8", "dotnet35sp1": ".NET Framework 3.5",
+    "d3dx9": "DirectX 9 extras", "d3dx10": "DirectX 10 extras", "d3dx11_43": "DirectX 11 extras", "d3dcompiler_47": "DirectX shader compiler", "xact": "DirectX sound", "dinput8": "DirectInput", "xna40": "XNA 4.0",
+    "corefonts": "Microsoft's fonts", "cjkfonts": "Chinese, Japanese and Korean fonts", "tahoma": "Tahoma font", "mfc42": "Visual C++ 6", "vb6run": "Visual Basic 6", "gdiplus": "GDI+", "msxml6": "XML reader (MSXML 6)", "riched20": "Rich text boxes", "physx": "PhysX", "openal": "OpenAL", "quartz": "DirectShow", "wmp11": "Windows Media Player", "ie8": "Internet Explorer 8",
+}
+PACK = ["corefonts", "vcrun2022", "d3dcompiler_47", "d3dx9"]
+KINDS = {".exe", ".msi", ".lnk", ".bat", ".cmd", ".reg", ".msix", ".appx", ".msixbundle", ".appxbundle", ".com", ".scr"}
+SETUP = re.compile(r"(^|[^a-z])(setup|install(er)?|update[r]?|redist|patch)([^a-z]|$)|(setup|install(er)?)$|inst(all)?64|^vc_?redist", re.I)
+
+
+def look(f):
+    f = Path(f); ext = f.suffix.lower(); r = {"file": str(f), "kind": ext[1:], "name": f.stem, "about": "", "installer": False, "blocked": "", "notes": [], "needs": [], "icon": ""}
+    if not f.is_file(): r["blocked"] = "That file isn't there any more."; return r
+    if ext == ".msi": r.update(installer=True, about="Windows installer"); return r
+    if ext in (".msix", ".appx", ".msixbundle", ".appxbundle"): r.update(installer=True, about="Microsoft Store package"); return r
+    if ext in (".bat", ".cmd"): r["about"] = "Windows script"; return r
+    if ext == ".reg": r["about"] = "Registry settings"; return r
+    if ext == ".lnk": r["about"] = "Windows shortcut"; return r
+    try: p = PE(f)
+    except OSError as e: r["blocked"] = f"The file can't be read: {e.strerror}."; return r
+    if p.kind == "": r["blocked"] = "This isn't a Windows program, or the download didn't finish."; return r
+    if p.kind == "16bit": r["blocked"] = "This program is from the days of Windows 3.1 (16-bit). Those don't run on 64-bit systems, not on 64-bit Windows either."; return r
+    if p.kind == "dos": r["blocked"] = "This is a DOS program. It needs DOSBox, not Windows."; return r
+    if p.machine in (0xAA64, 0x1C4, 0x1C0): r["blocked"] = "This is the version for ARM PCs. Download the one for x64 or x86."; return r
+    if p.sub == 1: r["blocked"] = "This is a Windows driver. Linux has its own drivers, so it isn't needed here."; return r
+    if p.sub in (10, 11, 12): r["blocked"] = "This runs before Windows starts, so it can't be opened here."; return r
+    p.reopen(); v = p.version(); man = p.data(24)[:65536].decode("latin1").lower()
+    name = v.get("ProductName") or v.get("FileDescription") or f.stem
+    with open(f, "rb") as h: head = h.read(3 << 20)
+    maker = next((n for n, s in (("nsis", b"Nullsoft"), ("inno", b"Inno Setup"), ("wix", b".wixburn"), ("installshield", b"InstallShield"), ("squirrel", b"SquirrelSetup"), ("7z", b";!@Install@!UTF-8!")) if s in head), "")
+    text = " ".join(v.values())
+    r["installer"] = bool(SETUP.search(f.stem) or maker or re.search(r"\b(setup|installer|installation)\b", text, re.I) or "nullsoft" in man or "inno setup" in man)
+    name = re.sub(r"\s*\b(setup|installer|installation)\b\s*", " ", name, flags=re.I).strip(" -_") if r["installer"] else name
+    r["name"] = name if 1 < len(name) < 80 else f.stem
+    dotnet = len(p.dirs) > 14 and p.dirs[14][0] != 0; bits = "64-bit" if p.machine == 0x8664 else "32-bit"
+    if dotnet and p.machine == 0x14C: bits = ""
+    r["about"] = ", ".join(x for x in (("Installer" if r["installer"] else "Text program" if p.sub == 3 else "Program"), bits, ".NET" if dotnet else "", v.get("CompanyName", "")) if x)
+    r["console"] = p.sub == 3
+    beside = {x.name.lower() for x in f.parent.iterdir()} if not r["installer"] else set(); need = []
+    if not r["installer"]:
+        for i in p.imports:
+            if i in beside: continue
+            for k, verb in RUNTIMES:
+                if i.startswith(k) and verb not in need: need.append(verb)
+        rc = f.with_suffix(".runtimeconfig.json")
+        if rc.is_file():
+            try:
+                o = json.loads(rc.read_text("utf-8-sig"))["runtimeOptions"]; fw = o.get("frameworks") or [o.get("framework") or {}]
+                if not o.get("includedFrameworks"):
+                    for q in fw:
+                        m = re.match(r"(\d+)", q.get("version", ""))
+                        if m and f"dotnetdesktop{m[1]}" not in EXTRAS: r["notes"].append(f"It needs Microsoft's .NET {m[1]} Desktop Runtime. Download that from dotnet.microsoft.com and open it here first.")
+                        elif m and f"dotnetdesktop{m[1]}" not in need: need.append(f"dotnetdesktop{m[1]}")
+            except (ValueError, KeyError, AttributeError): pass
+        low = " ".join(sorted(beside))
+        if "easyanticheat" in low or "battleye" in low or "beservice" in low: r["notes"].append("It uses anti-cheat. It only works if the maker allows Linux, and then with \"Proton for games with anti-cheat\".")
+        if "vgk" in low or "vanguard" in low: r["notes"].append("Its anti-cheat needs real Windows, so it won't start here.")
+    r["needs"] = [{"id": n, "name": EXTRAS[n], "must": n.startswith(MUST)} for n in need if n in EXTRAS]
+    r["icon"] = save_icon(f, "file-" + slug(f.stem)); p.h.close()
+    return r
+
+
+def save_icon(f, ident, index=0):
+    out = ICONS / f"{ident}.png"
+    try:
+        f = Path(f)
+        data = ico_png(f) if f.suffix.lower() == ".ico" else PE(f).reopen().icon(index)
+        if not data: return ""
+        ICONS.mkdir(parents=True, exist_ok=True); out.write_bytes(data); return str(out)
+    except (OSError, struct.error, ValueError, AttributeError, IndexError): return ""
+
+
+# ---- apps from the Start menu
+SKIP = re.compile(r"uninstal|remove |read ?me|manual|help|documentation|website|web site|home ?page|licen[cs]e|release notes|changelog|what's new|report a|faq|support|update|on the web|visit |command prompt|registration", re.I)
+
+
+def desktop_entry(ident, p):
+    APPS.mkdir(parents=True, exist_ok=True); c = lambda s: re.sub(r"[\r\n]+", " ", s)
+    text = f"[Desktop Entry]\nType=Application\nName={c(p['name'])}\nComment={c(p.get('about') or 'Windows program')}\nExec={SELF} start {ident}\nIcon={p.get('icon') or 'switcher-os'}\nTerminal=false\nCategories={'Game;' if p.get('game') else 'Utility;'}\nX-Switcher-Windows={ident}\n"
+    f = APPS / f"{ident}.desktop"
+    if not f.exists() or f.read_text() != text: f.write_text(text)
+
+
+def looks_like_game(exe):
+    d = Path(exe).parent
+    try: names = {x.name.lower() for x in d.iterdir()}
+    except OSError: return False
+    if names & {"unityplayer.dll", "steam_api.dll", "steam_api64.dll", "sdl2.dll", "sdl3.dll", "gameassembly.dll", "galaxy.dll", "galaxy64.dll", "eossdk-win64-shipping.dll", "openal32.dll"} or any(n.startswith(("d3dx9_", "xinput1_", "bink", "fmod")) for n in names): return True
+    try: return any(i.startswith(("d3d9", "d3d10", "d3d11", "d3d12", "d3d8", "ddraw", "xinput", "dinput", "opengl32")) for i in PE(exe).imports)
+    except (OSError, AttributeError): return False
+
+
+def shortcuts(name):
+    c = cdrive(name); dirs = [c / "ProgramData/Microsoft/Windows/Start Menu", c / "users/Public/Desktop"]
+    for u in (c / "users").glob("*"): dirs += [u / "AppData/Roaming/Microsoft/Windows/Start Menu", u / "Desktop"]
+    for d in dirs:
+        if d.is_symlink() or not d.is_dir(): continue
+        yield from (f for f in d.rglob("*") if f.suffix.lower() == ".lnk" and "startup" not in str(f.parent).lower()[-8:])
+
+
+def known(name, add=None, gone=None):
+    """Shortcuts in a Windows folder that already belong to an app somewhere else (copies share them)."""
+    f = space(name) / "known.json"
+    try: k = {tuple(x) for x in json.loads(f.read_text())}
+    except (OSError, ValueError): k = set()
+    if (add or gone) and space(name).is_dir(): k = (k | set(add or [])) - set(gone or []); f.write_text(json.dumps(sorted(k)))
+    return k
+
+
+def within(name, t): return str(t).lower().replace(str(space(name)).lower() + "/", "")
+
+
+def sync(name, found=None):
+    """Turns shortcuts into apps and drops the ones whose program is gone. Gives the new ones."""
+    new = []
+    with Saved() as d:
+        old = known(name); have = {(p["space"], p["target"].lower(), p.get("args", "")): i for i, p in d.items()}
+        for f in list(shortcuts(name)):
+            title = f.stem
+            if SKIP.search(title): continue
+            try: l = read_lnk(f)
+            except (OSError, struct.error, ValueError): continue
+            t = to_unix(name, expand(name, l["target"])) if l["target"] else None
+            if t is None or not t.is_file() or t.suffix.lower() not in (".exe", ".bat", ".cmd") or SKIP.search(t.stem) or re.search(r"\\windows\\(system32|syswow64)\\", l["target"], re.I) and t.name.lower() not in ("cmd.exe", "wscript.exe"): continue
+            key = (name, str(t).lower(), l["args"])
+            if key in have or (within(name, t), l["args"]) in old: continue
+            ident = make(d, name, title, t, l["args"], l["dir"], l); have[key] = ident; new.append(d[ident]["name"])
+        for t in found or []:   # installers that make no shortcut
+            key = (name, str(t).lower(), "")
+            if key in have or (within(name, t), "") in old or any(k[0] == name and Path(k[1]).parent == Path(str(t).lower()).parent for k in have): continue
+            v = PE(t).reopen().version(); ident = make(d, name, v.get("ProductName") or t.stem, t, "", ""); have[key] = ident; new.append(d[ident]["name"])
+        for i in [i for i, p in d.items() if not Path(p["target"]).exists() and (not str(p["target"]).startswith("/run/media/"))]: drop(d, i)
+        for i, p in d.items(): desktop_entry(i, p)
+    return new
+
+
+def make(d, name, title, target, args="", cwd="", lnk=None):
+    base = "win-" + slug(title); ident = base; n = 2
+    while ident in d: ident = f"{base}-{n}"; n += 1
+    icon = ""
+    if lnk and lnk.get("icon"):
+        q = to_unix(name, expand(name, lnk["icon"]))
+        if q and q.is_file(): icon = save_icon(q, ident, lnk.get("index", 0))
+    icon = icon or save_icon(target, ident); w = to_unix(name, expand(name, cwd)) if cwd else None
+    about = ""
+    try: about = PE(target).reopen().version().get("FileDescription", "") if str(target).lower().endswith(".exe") else ""
+    except (OSError, struct.error, AttributeError): pass
+    d[ident] = {"name": title, "space": name, "target": str(target), "args": args, "dir": str(w) if w and w.is_dir() else str(Path(target).parent), "icon": icon, "about": about if about != title else "", "game": looks_like_game(target), "opts": {}, "added": int(time.time())}
+    return ident
+
+
+def drop(d, ident):
+    d.pop(ident, None)
+    for f in (APPS / f"{ident}.desktop", ICONS / f"{ident}.png"): f.unlink(missing_ok=True)
+
+
+def programs_in(name):
+    out = {}
+    c = cdrive(name); roots = [c / "Program Files", c / "Programs", c / "Program Files (x86)", *c.glob("users/*/AppData/Local/Programs"), *c.glob("users/*/AppData/Local/*/"), c / "Games", c / "GOG Games"]
+    for r in roots:
+        if r.is_symlink() or not r.is_dir() or r.name in ("Microsoft", "Temp", "Packages"): continue
+        for a, ds, fs in os.walk(r):
+            if a.count("/") - str(r).count("/") > 4: ds.clear(); continue
+            ds[:] = [x for x in ds if x.lower() not in ("common files", "internet explorer", "windows media player", "windows nt", "temp", "microsoft")]
+            for f in fs:
+                if f.lower().endswith(".exe"):
+                    q = Path(a) / f
+                    try: out[q] = q.stat().st_size
+                    except OSError: pass
+    return out
+
+
+def best_new(before, after):
+    c = [q for q in after if q not in before and not re.search(r"unins|setup|install|crash|update|helper|report|redist|service|7z", q.stem, re.I)]
+    good = []
+    for q in c:
+        try:
+            p = PE(q)
+            if p.kind == "pe" and p.sub == 2: good.append(q)
+        except OSError: pass
+    return [max(good, key=lambda q: after[q])] if good else []
+
+
+def tell(title, text):
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications.Notify", "Windows programs", "0", "switcher-os", title, text, "[]", "{}", "5000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ---- running
+def run_in(name, args, opts=None, ident="", cwd=None, watch=False, eng="", install=False):
+    p, e = ready(name, eng) if install else prepare(name, eng); opts = opts or {}; env = environment(p, e, opts, ident)
+    if install: own_files(p)
+    if opts.get("desktop"): args = ["explorer", "/desktop=" + slug(ident or "program") + "," + opts["desktop"], *([to_windows(name, args[0])] if args[0].startswith("/") else [args[0]]), *args[1:]]
+    if opts.get("overlay"):
+        env["MANGOHUD"] = "1"
+        try: off = "no_display" in Path(env["MANGOHUD_CONFIGFILE"]).read_text()
+        except (KeyError, OSError): off = False
+        if off: del env["MANGOHUD_CONFIGFILE"]   # the display for every game is off, but this program has its own
+    before = programs_in(name) if watch else {}; seen = set(); stop = threading.Event()
+    def look_now(final=False):
+        found = best_new(before, programs_in(name)) if final and not seen else None
+        for n in sync(name, found):
+            if n not in seen: seen.add(n); tell(n + " is ready", "It's in All apps now.")
+    def loop():
+        while not stop.wait(4):
+            try: look_now()
+            except Exception as x: print("sync:", x, file=sys.stderr)
+    with log_to() as log:
+        log.write((" ".join(args) + "\n").encode()); log.flush()
+        try: q = subprocess.Popen(command(e, args), env=env, cwd=cwd if cwd and os.path.isdir(cwd) else None, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        except OSError as x: tell("Windows support is missing", str(x)); return 3
+        if watch: threading.Thread(target=loop, daemon=True).start()
+        def off(*_): q.terminate()
+        signal.signal(signal.SIGTERM, off); rc = q.wait()
+        if install:   # many installers hand over to a second program and end; keep looking until everything is done
+            try: subprocess.run([wine_bin(e)[1], "-w"], env=env, stdout=log, stderr=log, timeout=1800)
+            except (subprocess.TimeoutExpired, OSError): pass
+        stop.set()
+    if watch and cdrive(name).is_dir(): look_now(True)
+    return rc
+
+
+def store_package(f, name):
+    """Store packages are zip files. The ones made from normal programs run; true Store apps don't."""
+    import xml.etree.ElementTree as X
+    z = zipfile.ZipFile(f)
+    if f.suffix.lower().endswith("bundle"):
+        inner = [n for n in z.namelist() if n.lower().endswith((".msix", ".appx")) and not re.search(r"language|scale|arm", n, re.I)]; inner.sort(key=lambda n: ("x64" not in n.lower(), "x86" not in n.lower()))
+        if not inner: die("There's nothing in this package for this PC.")
+        t = ROOT / "package.tmp"
+        with z.open(inner[0]) as a, open(t, "wb") as b: shutil.copyfileobj(a, b)
+        z = zipfile.ZipFile(t)
+    m = X.fromstring(z.read("AppxManifest.xml")); tag = lambda e: e.tag.split("}")[-1]
+    apps = [a for a in m.iter() if tag(a) == "Application"]; ident = next((a.get("Name", "") for a in m.iter() if tag(a) == "Identity"), f.stem)
+    ok = [a for a in apps if (a.get("Executable") or "").lower().endswith(".exe") and ("fulltrust" in (a.get("EntryPoint") or "").lower() or any(k.split("}")[-1] in ("TrustLevel", "RuntimeBehavior") and "app" in v.lower() or v.lower() == "mediumil" for k, v in a.attrib.items()))]
+    if not ok: die("This is a true Microsoft Store app. Those only run on Windows. Look for a normal download of the same program.")
+    ready(name); to = cdrive(name) / "Program Files/Store" / slug(ident); to.mkdir(parents=True, exist_ok=True)
+    from urllib.parse import unquote
+    for i in z.infolist():
+        q = (to / unquote(i.filename)).resolve()
+        if not str(q).startswith(str(to.resolve()) + "/") or i.is_dir(): continue
+        q.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(i) as a, open(q, "wb") as b: shutil.copyfileobj(a, b)
+    (ROOT / "package.tmp").unlink(missing_ok=True); names = []
+    with Saved() as d:
+        for a in ok:
+            t = to / a.get("Executable").replace("\\", "/")
+            if not t.is_file(): continue
+            title = next((v.get("DisplayName") for v in a.iter() if tag(v) == "VisualElements"), "") or ""
+            if not title or title.startswith("ms-resource"): title = t.stem
+            i = make(d, name, title, t); desktop_entry(i, d[i]); names.append(title)
+    for n in names: tell(n + " is ready", "It's in All apps now.")
+    return 0 if names else 1
+
+
+def open_file(f, name="main", eng=""):
+    f = Path(f).absolute(); ext = f.suffix.lower(); r = look(f)
+    if r["blocked"]: tell("Can't open " + f.name, r["blocked"]); die(r["blocked"], 4)
+    if ext in (".msix", ".appx", ".msixbundle", ".appxbundle"): return store_package(f, name)
+    if ext == ".lnk":
+        l = read_lnk(f); t = to_unix(name, expand(name, l["target"])) if l["target"] else None
+        if not t or not t.exists(): tell("Can't open " + f.name, "What this shortcut points to isn't on this PC."); die("What this shortcut points to isn't on this PC.", 4)
+        return run_in(name, [str(t), *win_split(l["args"])], cwd=str(t.parent))
+    w = to_windows(name, f)
+    if ext == ".msi": a = ["msiexec", "/i", w]
+    elif ext in (".bat", ".cmd"): a = ["cmd", "/c", w]
+    elif ext == ".reg": a = ["regedit", "/S", w]
+    elif r.get("console"): a = ["wineconsole", "cmd", "/k", w]
+    else: a = [str(f)]
+    if ext == ".msi":
+        rc = run_in(name, a, cwd=str(f.parent), watch=True, eng=eng, install=True)
+        if rc in (0, 66, 194): return 0   # done, stopped by the person, done but wants a restart
+        # An installer step Wine can't do undoes the whole installation. Unpacking the same files skips those steps.
+        tell("Trying another way", "The installer stopped, so its files are being unpacked instead.")
+        rc = run_in(name, ["msiexec", "/a", w, "/qb", "TARGETDIR=C:\\Programs\\" + re.sub(r"[^\w.-]", "", f.stem)], cwd=str(f.parent), watch=True, eng=eng, install=True)
+        if rc: tell("It couldn't be installed", "Try it with Wine: X on the file, Open another way.")
+        return rc
+    return run_in(name, a, cwd=str(f.parent), watch=r["installer"] or ext in (".bat", ".cmd"), install=r["installer"], ident="win-open-" + slug(f.stem), eng=eng)
+
+
+def start(ident):
+    p = load().get(ident)
+    if not p: die("That program isn't there any more")
+    if not Path(p["target"]).exists(): tell("Can't open " + p["name"], "Its files aren't there. If it's on another drive, plug that in first."); return 4
+    o = p.get("opts", {}); a = win_split(p.get("args", "")) + win_split(o.get("args", "")); t = p["target"]
+    cmd = ["cmd", "/c", to_windows(p["space"], t), *a] if t.lower().endswith((".bat", ".cmd")) else [t, *a]
+    return run_in(p["space"], cmd, o, ident, p.get("dir"), watch=True)
+
+
+# ---- options
+def copy_space(old, new):
+    """A copy of a whole Windows folder. On btrfs it takes no extra room until something changes."""
+    stop_all(old); SPACES.mkdir(parents=True, exist_ok=True)
+    if space(new).exists(): shutil.rmtree(space(new))
+    subprocess.run(["cp", "-a", "--reflink=auto", str(space(old)), str(space(new))], check=True)
+    for l in (space(new) / "pfx", ):   # points at itself
+        if l.is_symlink() and str(space(old)) in os.readlink(l): l.unlink(); l.symlink_to(space(new))
+
+
+def set_option(ident, key, value):
+    with Saved() as d:
+        p = d.get(ident)
+        if not p: die("That program isn't there any more")
+        o = p.setdefault("opts", {})
+        if key in ("engine", "own"):
+            old = p["space"]; inside = p["target"].startswith(str(space(old)) + "/"); eng = value if key == "engine" else space_engine(old)
+            if key == "engine" and not any(e["id"] == value for e in engines()): die("That version isn't installed")
+            if key == "engine" and old == ident:
+                stop_all(old); pf, e = prepare(old, eng); env = environment(pf, e); env.pop("DISPLAY", None)
+                subprocess.run(command(e, ["wineboot", "-u"]), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300); return
+            if old == ident: return
+            ready(old); me = (within(old, p["target"]), p.get("args", "")); copy_space(old, ident); pf, e = prepare(ident, eng)
+            all_in = [me]
+            for f in shortcuts(ident):
+                try: l = read_lnk(f)
+                except (OSError, struct.error, ValueError): continue
+                t = to_unix(ident, expand(ident, l["target"])) if l["target"] else None
+                if t: all_in.append((within(ident, t), l["args"]))
+            known(ident, all_in); known(old, [me]); p["from"] = old
+            env = environment(pf, e); env.pop("DISPLAY", None); env.pop("WAYLAND_DISPLAY", None)
+            subprocess.run(command(e, ["wineboot", "-u"]), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+            for f in ("target", "dir"):
+                if inside: p[f] = p[f].replace(str(space(old)) + "/", str(space(ident)) + "/", 1)
+            p["space"] = ident
+        elif key == "winver":
+            exe = Path(p["target"]).name; pf, e = ready(p["space"]); k = r"HKCU\Software\Wine\AppDefaults" + "\\" + exe
+            a = ["reg", "add", k, "/v", "Version", "/d", value, "/f"] if value else ["reg", "delete", k, "/v", "Version", "/f"]
+            subprocess.run(command(e, a), env=environment(pf, e), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); o["winver"] = value
+        elif key == "game": p["game"] = value == "1"; desktop_entry(ident, p)
+        elif key == "name": p["name"] = value.strip() or p["name"]; desktop_entry(ident, p)
+        elif key in ("args", "desktop", "gameid"): o[key] = value
+        elif key in ("wined3d", "overlay"): o[key] = value == "1"
+        else: die("Unknown option")
+        if o.get(key) in ("", False): o.pop(key)
+
+
+def stop_all(name=""):
+    for s in [space(name)] if name else [x for x in SPACES.glob("*") if x.is_dir()]:
+        e = engine(space_engine(s.name)); subprocess.run([wine_bin(e)[1], "-k"], env=environment(s, e), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# Winetricks gets the DirectX parts from someone else's server. Microsoft still has them, newly signed, so that copy comes first.
+DIRECTX = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"
+DIRECTX_SUM = "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b"
+def get_directx(verb):
+    """True when Microsoft's own copy is in place. Winetricks only knows the sum of the older signature, so it's checked here instead."""
+    if verb not in ("d3dx9", "d3dx10", "d3dx11_43", "xact"): return False
+    to = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winetricks/directx9/directx_Jun2010_redist.exe"
+    def good(f):
+        with open(f, "rb") as h: return hashlib.file_digest(h, "sha256").hexdigest() == DIRECTX_SUM
+    if to.exists(): return good(to)
+    to.parent.mkdir(parents=True, exist_ok=True); part = to.with_suffix(".part")
+    ok = subprocess.run(["curl", "-fsSL", "--retry", "2", "-o", str(part), DIRECTX], stdin=subprocess.DEVNULL).returncode == 0 and good(part)
+    if ok: part.rename(to)
+    part.unlink(missing_ok=True)
+    return ok
+
+
+def own_files(p):
+    """Proton links the Windows files to its own, which can't be written, so installers that replace one stop with an error.
+    Copies can be replaced. On btrfs, which Switcher OS installs with, they take no extra room."""
+    for f in (p / "drive_c/windows").rglob("*"):
+        if not f.is_symlink() or not f.is_file() or f.parent.name.lower() == "fonts": continue
+        t = f.with_name(f.name + ".new")
+        with open(f, "rb") as a, open(t, "wb") as b:
+            try: fcntl.ioctl(b, 0x40049409, a.fileno())   # FICLONE: share the data
+            except OSError: shutil.copyfileobj(a, b, 1 << 20)
+        t.replace(f)
+
+
+def extra(name, verbs):
+    for v in verbs:
+        if v not in EXTRAS and v != "pack": die(f"{v} isn't on the list")
+    if "pack" in verbs: verbs = PACK
+    if not shutil.which("winetricks"): die("Windows support isn't installed. Get it in Settings, Apps.")
+    p, e = ready(name, say=True); done = set(); bad = []; own_files(p)
+    try: done = set((p / "winetricks.log").read_text().split())
+    except OSError: pass
+    for i, v in enumerate(verbs):
+        step(10 + 88 * i / len(verbs), "Getting " + EXTRAS[v])
+        if v in done: continue
+        f = ["--force"] if get_directx(v) else []; env = environment(p, e); wine, server = wine_bin(e)
+        if e["box"]: cmd = ["umu-run", "winetricks", *f, "-q", v]
+        else: env.update(WINE=wine, WINESERVER=server, W_OPT_UNATTENDED="1"); cmd = ["winetricks", *f, "-q", v]
+        q = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        for l in q.stdout:
+            l = l.strip()
+            if l and not l.startswith(("Executing", "--", "Using", "ALSA", "Xlib")) and "fixme" not in l: print(l[:160], flush=True)
+        if q.wait(): bad.append(EXTRAS[v])
+    if bad: die("These couldn't be added: " + ", ".join(bad))
+    step(100, "Done")
+
+
+def tool(name, what):
+    cmds = {"settings": ["winecfg"], "control": ["control"], "registry": ["regedit"], "tasks": ["taskmgr"], "uninstaller": ["uninstaller"], "files": ["explorer"], "cmd": ["wineconsole", "cmd"]}
+    if what == "folder": ready(name); print(cdrive(name)); return 0
+    if what not in cmds: die("Unknown")
+    ready(name); return run_in(name, cmds[what], watch=what == "uninstaller", ident="win-tool")
+
+
+def remove(ident):
+    p = load().get(ident)
+    if not p: return
+    if p.get("from") and p["space"] == ident and space(p["from"]).is_dir():   # it runs in a copy: throw the copy away, then uninstall the original
+        old = p["from"]; stop_all(ident)
+        with Saved() as d:
+            q = d[ident]
+            for f in ("target", "dir"): q[f] = q[f].replace(str(space(ident)) + "/", str(space(old)) + "/", 1)
+            q["space"] = old; q.pop("from"); known(old, gone=[(within(old, q["target"]), q.get("args", ""))])
+        shutil.rmtree(space(ident), ignore_errors=True); p = load()[ident]
+    name = p["space"]; t = p["target"].lower(); inside = t.startswith(str(cdrive(name)).lower() + "/"); pick = None
+    for u in uninstallers(name) if inside else []:
+        d = to_unix(name, expand(name, u["dir"])) if u["dir"] else None; c = win_split(expand(name, u["cmd"])); cu = to_unix(name, c[0]) if c else None
+        if d and len(str(d)) > len(str(cdrive(name))) + 4 and t.startswith(str(d).lower().rstrip("/") + "/") or cu and "msiexec" not in str(cu).lower() and str(cu.parent).lower() not in (str(cdrive(name)).lower(), str(cdrive(name) / "windows").lower()) and t.startswith(str(cu.parent).lower() + "/") or u["name"].lower().startswith(p["name"].lower()): pick = c; break
+    if pick:
+        if "msiexec" in pick[0].lower(): pick = ["msiexec"] + [re.sub(r"^/i", "/x", a, flags=re.I) for a in pick[1:]]
+        else: pick[0] = str(to_unix(name, pick[0]) or pick[0])
+        run_in(name, pick, watch=True)
+        for _ in range(20):   # some uninstallers go on after their first window
+            if not Path(p["target"]).exists(): break
+            time.sleep(1)
+        if Path(p["target"]).exists(): die("It's still there. Its own uninstaller was stopped or didn't finish.")
+    elif inside and "/program files/store/" in t: shutil.rmtree(cdrive(name) / "Program Files/Store" / Path(p["target"]).relative_to(cdrive(name) / "Program Files/Store").parts[0], ignore_errors=True)
+    with Saved() as d:
+        drop(d, ident)
+        if name == ident and not any(q["space"] == name for q in d.values()): stop_all(name); shutil.rmtree(space(name), ignore_errors=True)
+    sync(name) if space(name).is_dir() else None
+
+
+def main(a):
+    op, *a = a or ["help"]
+    if op == "info": print(json.dumps(look(a[0])))
+    elif op == "open": return open_file(*a[:3])
+    elif op == "add":
+        f = Path(a[0]).absolute(); r = look(f)
+        if r["blocked"]: die(r["blocked"], 4)
+        with Saved() as d: i = make(d, a[1] if len(a) > 1 else "main", r["name"], f); desktop_entry(i, d[i])
+        print(i)
+    elif op == "list":
+        es = {e["id"]: e["name"] for e in engines()}; d = load()
+        print(json.dumps([{"id": i, **p, "engine": space_engine(p["space"]), "engineName": es.get(space_engine(p["space"]), next(iter(es.values()), ""))} for i, p in sorted(d.items(), key=lambda q: q[1]["name"].lower())]))
+    elif op == "engines": print(json.dumps(engines()))
+    elif op == "extras":
+        try: done = set((space(a[0] if a else "main") / "winetricks.log").read_text().split())
+        except OSError: done = set()
+        print(json.dumps([{"id": k, "name": v, "on": k in done} for k, v in EXTRAS.items()]))
+    elif op == "start": return start(a[0])
+    elif op == "set": set_option(a[0], a[1], a[2] if len(a) > 2 else "")
+    elif op == "extra": extra(a[0], a[1:])
+    elif op == "tool": return tool(a[0], a[1])
+    elif op == "stop": stop_all(*a[:1])
+    elif op == "remove": remove(a[0])
+    elif op == "sync":
+        for s in SPACES.glob("*"): sync(s.name)
+    else: print(__doc__); return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt: sys.exit(130)

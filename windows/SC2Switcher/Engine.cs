@@ -1,0 +1,836 @@
+using SC2Switcher.Controller;
+using SC2Switcher.Native;
+using SC2Switcher.Output;
+
+namespace SC2Switcher;
+
+public enum NavKey { Up, Down, Left, Right, A, B, X, Y, LB, RB, Menu, View, QAM }
+
+/// <summary>A full-screen or overlay UI that takes controller input while it's open.</summary>
+public interface INavigable
+{
+    bool NavOpen { get; }
+    void Nav(NavKey key);
+}
+
+/// <summary>A controller UI that reads the sticks itself (analog cursor): the left stick then isn't turned into D-pad presses.</summary>
+public interface IWantsSticks { }
+/// <summary>A screen that can say beforehand whether a key does anything there: no sound for one that doesn't.</summary>
+public interface IKnowsKeys { bool Does(NavKey key); }
+/// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
+public interface IOverlayNav { }
+
+/// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
+internal sealed class Engine : IDisposable
+{
+    public Config Config { get; }
+    public SteamCutoff Cutoff { get; }
+    readonly SynchronizationContext _ui;
+    readonly object _lock = new();
+    readonly object _modeLock = new();
+    readonly Dictionary<string, IPad> _devices = new(StringComparer.OrdinalIgnoreCase);
+    readonly Processor _proc = new();
+    readonly Thread _scanThread, _rumbleThread;
+    volatile bool _stop;
+
+    IPad? _active;
+    XInputPads? _xinput;
+    XusbPads? _xusb;
+    long _xusbStartedAt;
+    Profile? _desktopProfile;
+    IOutput? _output;
+    bool _outputNeutral;
+    Mode _appliedMode = (Mode)(-1);
+    public string? OutputProblem { get; private set; }
+
+    // Home button
+    long _homeDownAt = -1;
+    bool _homeOtherPressed, _guideHeld;
+
+    // Navigation
+    readonly List<INavigable> _navStack = new();
+    NavKey? _repeatKey;
+    long _repeatAt;
+    TritonButtons _prevButtons;
+    NavKey? _prevStickDir;
+
+    // Startup chime: once per run, and again after the controller has been gone for a while.
+    long _lastStateAt = long.MinValue / 2;
+    bool _chimeScheduled, _chimed;
+
+    // Rumble
+    byte _rumbleLow, _rumbleHigh;
+    bool _rumbleSentZero = true;
+
+    public Profile ActiveProfile { get; private set; }
+    public string? ForegroundExe { get; private set; }
+    /// <summary>The latest controller state (for UIs that read the sticks themselves).</summary>
+    public TritonState LastState;
+    public event Action? StatusChanged;
+    public event Action? HomeTapped;
+    /// <summary>••• tapped while no menu is open.</summary>
+    public event Action? QamTapped;
+
+    public Engine(Config cfg, SynchronizationContext ui)
+    {
+        Config = cfg;
+        _ui = ui;
+        Cutoff = new SteamCutoff(cfg);
+        ActiveProfile = cfg.Default;
+        _scanThread = new Thread(ScanLoop) { IsBackground = true, Name = "SC2 scan" };
+        _rumbleThread = new Thread(RumbleLoop) { IsBackground = true, Name = "SC2 rumble" };
+    }
+
+    public void Start()
+    {
+        _scanThread.Start();
+        _rumbleThread.Start();
+        // Xbox pads are read straight from Microsoft's Xbox driver; XInput's numbered slots are only a fallback.
+        if (Config.OtherControllers) { if (Config.XboxThroughXInput) _xinput = new XInputPads(AddPad); else { _xusb = new XusbPads(AddPad); _xusbStartedAt = Environment.TickCount64; } GameInputShare.Start(); }
+        SC2Switcher.Native.KeyboardNav.RealMouseMoved += OnRealMouse;
+        GenericHidPad.MapFor = k => { var m = Config.PadMaps; return m.TryGetValue(k, out var v) ? v : null; };
+        ApplyModeAsync();
+    }
+
+    // ------------------------------------------------------------------ status
+
+    public bool Connected { get { if (Simulator.Running) return true; lock (_lock) return _active != null && _active.WirelessConnected && (DateTime.UtcNow - _active.LastStateUtc).TotalSeconds < 3; } }
+    public string ConnectionText { get { lock (_lock) return _active == null ? "" : _active is TritonDevice ? _active.Connection : (_active.Kind + ", " + _active.Connection).TrimEnd(' ', ','); } }
+    /// <summary>"Steam Controller", "DualSense", "Xbox controller", ...</summary>
+    public string ControllerKind { get { lock (_lock) return _active?.Kind ?? ""; } }
+    /// <summary>The controller in use is a real Xbox or PlayStation controller (not the Steam Controller or another kind).</summary>
+    public bool ActiveIsXboxOrPlayStation { get { lock (_lock) return _active is XusbPad or XInputPad or SonyPad; } }
+    public int Battery { get { lock (_lock) return _active?.Battery ?? -1; } }
+    public bool Charging { get { lock (_lock) return _active?.Charging ?? false; } }
+    /// <summary>Set when a full-screen game without its own profile is in front.</summary>
+    public bool FullscreenOverride { get; private set; }
+    /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
+    public bool BrowserOverride { get; private set; }
+    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.Mode;
+    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
+
+    static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
+    public void CycleMode(int dir = 1)
+    {
+        int i = Array.IndexOf(Cycle, Mode);
+        SetMode(Cycle[(i + dir + Cycle.Length) % Cycle.Length]);
+    }
+
+    public IEnumerable<string> Problems
+    {
+        get
+        {
+            if (Cutoff.Problem != null && Config.CutOffSteam) yield return Cutoff.Problem;
+            if (OutputProblem != null) yield return OutputProblem;
+        }
+    }
+
+    void RaiseStatus() => _ui.Post(_ => StatusChanged?.Invoke(), null);
+
+    // ------------------------------------------------------------------ navigation routing
+
+    public void PushNav(INavigable n)
+    {
+        lock (_lock)
+        {
+            _navStack.Remove(n);
+            if (n is IOverlayNav) { _navStack.Add(n); return; }
+            int at = _navStack.FindIndex(x => x is IOverlayNav && x.NavOpen);
+            if (at < 0) _navStack.Add(n); else _navStack.Insert(at, n);
+        }
+    }
+    public void PopNav(INavigable n) { lock (_lock) _navStack.Remove(n); }
+    INavigable? TopNav()
+    {
+        bool? ours = null;
+        for (int i = _navStack.Count - 1; i >= 0; i--)
+        {
+            var n = _navStack[i];
+            if (!n.NavOpen) continue;
+            if (n is IOverlayNav) return n; // the menu, keyboard and pop-ups sit on top of whatever is in front
+            // A full-screen screen of ours only gets the buttons while one of our windows is in front. If you opened
+            // something from it (a file, an app) and that is in front now, the buttons go to that app instead.
+            ours ??= ForegroundIsOurs();
+            return ours.Value ? n : null;
+        }
+        return null;
+    }
+
+    static bool ForegroundIsOurs()
+    {
+        var fg = SC2Switcher.Native.Win.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return true;
+        SC2Switcher.Native.Win.GetWindowThreadProcessId(fg, out uint pid);
+        return pid == Environment.ProcessId;
+    }
+
+    public void Haptic() { lock (_lock) _active?.Tick(); }
+
+    // ------------------------------------------------------------------ mode & profiles
+
+    /// <summary>Set the mode for the active profile (remembered per game) and apply it.</summary>
+    public void SetMode(Mode m)
+    {
+        if (FullscreenOverride) Config.FullscreenGameMode = m;
+        else ActiveProfile.Mode = m;
+        Config.Save();
+        // picked with A: switch once the button is let go, so the new mode (or Steam's own mouse mode) doesn't get the press
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            const TritonButtons face = TritonButtons.A | TritonButtons.B | TritonButtons.X | TritonButtons.Y | TritonButtons.Start | TritonButtons.Back | TritonButtons.QAM;
+            long until = Environment.TickCount64 + 3000;
+            while ((LastState.Buttons & face) != 0 && Environment.TickCount64 < until) Thread.Sleep(15);
+            ApplyMode();
+        });
+    }
+
+    public void SetCutOffSteam(bool on)
+    {
+        Config.CutOffSteam = on;
+        Config.Save();
+        _appliedMode = (Mode)(-1);
+        ApplyModeAsync();
+    }
+
+    /// <summary>Called by the UI timer: switches profile when the foreground game changes.</summary>
+    public void CheckForeground()
+    {
+        var exe = Win.ForegroundProcessName();
+        bool ownExe = exe != null && string.Equals(exe, Environment.ProcessPath is { } pp ? Path.GetFileNameWithoutExtension(pp) : "", StringComparison.OrdinalIgnoreCase);
+        bool browser = false;
+        // Installers, setup dialogs and consoles are made for a mouse: use keyboard & mouse for them
+        // unless you gave that app its own mode.
+        if (!browser && !ownExe && exe != null && ReferenceEquals(Config.ProfileFor(exe), Config.Default) && IsSetupApp(exe)) browser = true;
+        if (browser != BrowserOverride) { BrowserOverride = browser; ApplyModeAsync(); }
+        if (exe == null || ownExe) return; // our own menu/library doesn't count
+        ForegroundExe = exe;
+        var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
+        bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && ReferenceEquals(p, Config.Default) && Win.ForegroundIsFullscreen();
+        if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
+    }
+
+    static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "control", "cleanmgr", "magnify" };
+    static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "wizard", "amd-software", "radeonsoftware-setup" };
+    static string? _setupExeCache; static bool _setupCache;
+
+    /// <summary>Installers and the like: known tools, names with setup/install in them, or anything run from a temp or AMD extraction folder.</summary>
+    static bool IsSetupApp(string exe)
+    {
+        if (exe == _setupExeCache) return _setupCache;
+        bool r = SetupApps.Contains(exe, StringComparer.OrdinalIgnoreCase) || SetupWords.Any(w => exe.Contains(w, StringComparison.OrdinalIgnoreCase));
+        if (!r)
+        {
+            try
+            {
+                Win.GetWindowThreadProcessId(Win.GetForegroundWindow(), out uint pid);
+                using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+                var path = p.MainModule?.FileName ?? "";
+                var temp = Path.GetTempPath();
+                r = path.StartsWith(temp, StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"C:\AMD\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"C:\SwitcherOS\", StringComparison.OrdinalIgnoreCase)
+                    || path.Contains(@"\AMD\CIM\", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { }
+        }
+        _setupExeCache = exe; _setupCache = r;
+        return r;
+    }
+
+    public void SetProfile(Profile p)
+    {
+        ActiveProfile = p;
+        ApplyModeAsync();
+    }
+
+    /// <summary>Re-applies after the settings window changed something.</summary>
+    public void ProfilesEdited()
+    {
+        if (!Config.Profiles.Contains(ActiveProfile)) ActiveProfile = Config.Default;
+        _desktopProfile = null;
+        Config.Save();
+        ApplyModeAsync();
+    }
+
+    /// <summary>The pointer only shows in keyboard &amp; mouse mode (if that option is on).</summary>
+    /// <summary>Turns the controller off (Home + Y, or the power menu).</summary>
+    public bool PowerOffController(IPad? d = null)
+    {
+        lock (_lock) d ??= _active;
+        if (d == null) return false;
+        try { d.Tick(1, 4000); Thread.Sleep(120); } catch { }
+        bool ok = d.PowerOff();
+        Program.Trace("power off controller: " + ok);
+        return ok;
+    }
+
+    public void UpdatePointer() => UpdatePointer(Mode);
+    volatile bool _realMouse;
+    void OnRealMouse() { KeysUsed(true); if (_realMouse) return; _realMouse = true; Program.Trace("pointer: a real mouse moved; showing it"); UpdatePointer(); }
+    void UpdatePointer(Mode mode)
+    {
+        // Game mode only: on the normal Windows desktop the pointer always shows.
+        bool hide = Config.HidePointer && Config.ShellMode && mode != Mode.KeyboardMouse && mode != Mode.Off // Steam's own layout may use the mouse
+                    && !_realMouse;   // a real mouse is being used: show the pointer until the controller is used again
+        try { if (hide) PointerHider.Hide(); else PointerHider.Show(); } catch { }
+    }
+
+    void ApplyModeAsync() => ThreadPool.QueueUserWorkItem(_ => ApplyMode());
+
+    void ApplyMode()
+    {
+        lock (_modeLock)
+        {
+            var mode = Mode;
+            bool hide = mode != Mode.Off && Config.CutOffSteam;
+            UpdatePointer(mode);
+            if (mode == _appliedMode && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
+
+            IOutput? old;
+            lock (_lock) { old = _output; _output = null; }
+            try { old?.Neutral(); old?.Dispose(); } catch { }
+
+            var ids = AllInstanceIds();
+            if (hide)
+            {
+                lock (_lock) foreach (var d in _devices.Values) d.LizardSuppressed = true;
+                if (Cutoff.Hide(ids) is { Count: > 0 } fresh) SteamCutoff.RestartDevices(fresh);
+            }
+            else
+            {
+                bool wasHiding = Cutoff.IsHiding;
+                Cutoff.Unhide();
+                if (mode == Mode.Off) lock (_lock) foreach (var d in _devices.Values) d.RestoreLizard();
+                else lock (_lock) foreach (var d in _devices.Values) d.LizardSuppressed = true;
+                if (wasHiding) SteamCutoff.RestartDevices(ids); // so Steam notices it again
+            }
+
+            IOutput? created = null;
+            OutputProblem = null;
+            try
+            {
+                created = mode switch
+                {
+                    Mode.Xbox => new XboxOutput(),
+                    Mode.PlayStation => new PlayStationOutput(),
+                    Mode.KeyboardMouse => new KeyboardMouseOutput(),
+                    Mode.Desktop => new KeyboardMouseOutput(desktop: true),
+                    _ => null,
+                };
+            }
+            catch (Exception e)
+            {
+                OutputProblem = e.GetType().Name.Contains("BusNotFound")
+                    ? "ViGEmBus isn't installed, so Xbox and PlayStation modes can't create a virtual controller."
+                    : "Couldn't start " + mode + " mode: " + e.Message;
+            }
+            if (created != null) created.Rumble += OnRumble;
+            lock (_lock) { _output = created; _outputNeutral = false; _desktopProfile = null; }
+            _appliedMode = mode;
+            RaiseStatus();
+        }
+    }
+
+    List<string> AllInstanceIds()
+    {
+        var ids = new List<string>();
+        foreach (var i in Hid.Enumerate(TritonDevice.IsSteamController))
+            if (SteamCutoff.InstanceIdFromPath(i.Path) is { } id && !ids.Contains(id, StringComparer.OrdinalIgnoreCase)) ids.Add(id);
+        if (Config.OtherControllers)
+            foreach (var id in Pads.HideIds()) if (!ids.Contains(id, StringComparer.OrdinalIgnoreCase)) ids.Add(id);
+        return ids;
+    }
+
+    // ------------------------------------------------------------------ device discovery
+
+    readonly AutoResetEvent _look = new(false);
+
+    /// <summary>Looks for controllers when Windows says a device came or went, and every few seconds in case it didn't say so.</summary>
+    void ScanLoop()
+    {
+        using var news = DeviceNews.Watch(() => _look.Set());
+        while (!_stop)
+        {
+            bool again = false;
+            try { again = Scan(); } catch { }
+            // Something was restarted or opened: look again soon. Without news from Windows, look as often as before.
+            if (_look.WaitOne(again || news == null ? 1500 : 5000)) Thread.Sleep(250); // a controller arrives in several pieces
+        }
+    }
+
+    /// <summary>True when it's worth looking again soon.</summary>
+    bool Scan()
+    {
+        var infos = Hid.Enumerate(TritonDevice.IsSteamController);
+        bool changed = false;
+        // A newly plugged-in controller is hidden before Steam grabs it. That restarts it, and only it, so it's opened on the next look.
+        if (Mode != Mode.Off && Config.CutOffSteam && Cutoff.Available && Cutoff.Hide(AllInstanceIds()) is { Count: > 0 } fresh)
+        {
+            SteamCutoff.RestartDevices(fresh);
+            return true;
+        }
+        foreach (var info in infos.Where(TritonDevice.IsCandidate))
+        {
+            lock (_lock) if (_devices.ContainsKey(info.Path)) continue;
+            try
+            {
+                var dev = new TritonDevice(info) { LizardSuppressed = Mode != Mode.Off };
+                dev.StateReceived += OnState;
+                dev.Lost += OnLost;
+                lock (_lock) _devices[info.Path] = dev;
+                dev.Start();
+                changed = true;
+            }
+            catch { }
+        }
+        if (Config.OtherControllers)
+        {
+            List<IPad> found;
+            lock (_lock) found = Pads.OpenNew(p => _devices.ContainsKey(p));
+            foreach (var pad in found) { AddPad(pad); changed = true; }
+        }
+        CheckXInputHiding();
+        CheckXusbFallback();
+        if (changed) RaiseStatus();
+        return changed || _xinMissingSince != 0;
+    }
+
+    /// <summary>If Xbox devices are there but can't be read directly for 10 s, also read XInput's slots.</summary>
+    void CheckXusbFallback()
+    {
+        if (_xusb == null || _xinput != null || Environment.TickCount64 - _xusbStartedAt < 10000) return;
+        if (XusbPads.Unreadable > 0 && XusbPads.Readable == 0)
+        {
+            Program.Trace($"xbox: driver device not readable directly ({XusbPads.LastError}); reading XInput slots too");
+            _xusb.Dispose(); _xusb = null;
+            _xinput = new XInputPads(AddPad);
+        }
+    }
+
+    long _xinMissingSince;
+    /// <summary>
+    /// If hiding an Xbox pad at its USB node also hid it from this app's XInput (no XInput pad for 8 s while one is plugged in),
+    /// go back to hiding only its HID node. Games using XInput may then see it next to the virtual pad, but the switcher works.
+    /// </summary>
+    void CheckXInputHiding()
+    {
+        if (!Pads.HideXInputUsbNode || !Cutoff.IsHiding || Pads.LastXInputUsbIds.Count == 0) { _xinMissingSince = 0; return; }
+        bool any;
+        lock (_lock) any = _devices.Values.Any(p => p is XusbPad || p is XInputPad);
+        long now = Environment.TickCount64;
+        if (any) { _xinMissingSince = 0; return; }
+        if (_xinMissingSince == 0) { _xinMissingSince = now; return; }
+        if (now - _xinMissingSince < 8000) return;
+        Pads.HideXInputUsbNode = false;
+        var usb = Pads.LastXInputUsbIds.ToList();
+        Program.Trace($"xbox: pad plugged in ({usb.Count} USB node(s)) but not in XInput while hidden; hiding only its HID node now");
+        Cutoff.UnhideSome(usb);
+        SteamCutoff.RestartDevices(usb);
+        _xinMissingSince = 0;
+    }
+
+    void AddPad(IPad pad)
+    {
+        pad.StateReceived += OnState;
+        pad.Lost += OnLost;
+        lock (_lock) _devices[pad.Path] = pad;
+        Program.Trace("controller connected: " + pad.Kind + " (" + pad.Connection + ")");
+        pad.Start();
+        RaiseStatus();
+    }
+
+    void OnLost(IPad d)
+    {
+        lock (_lock)
+        {
+            _devices.Remove(d.Path); _last.Remove(d);
+            if (_active == d) { _active = null; _output?.Neutral(); }
+            if (_extra.Remove(d, out var xo)) { try { xo.Dispose(); } catch { } Program.Trace("multiple controllers: a player left"); }
+        }
+        d.Dispose();
+        _look.Set();
+        RaiseStatus();
+    }
+
+    // ------------------------------------------------------------------ input
+
+    public SynchronizationContext Ui => _ui;
+    public string TopNavName { get { lock (_lock) return TopNav()?.GetType().Name ?? "(none)"; } }
+    /// <summary>Simulated input from <see cref="Simulator"/>.</summary>
+    public void SimState(TritonState s) => OnStateCore(_active, s);
+
+    /// <summary>The button setup screen is reading a controller raw: no input goes anywhere else meanwhile.</summary>
+    public volatile bool InputPaused;
+    /// <summary>Controller input while <see cref="InputPaused"/> (the controller setup screen listens for a cancel).</summary>
+    public event Action<IPad, TritonState>? PausedInput;
+    /// <summary>
+    /// Fix controller > Find my controller again: lets go of every controller, restarts their connection (like unplugging
+    /// and plugging them back in) and opens them again. Returns how many there were.
+    /// </summary>
+    public int Refind()
+    {
+        List<IPad> all;
+        lock (_lock) all = _devices.Values.ToList();
+        var xu = _xusb; var xi = _xinput;
+        _xusb = null; _xinput = null;
+        xu?.Dispose(); xi?.Dispose();
+        Thread.Sleep(150);
+        foreach (var d in all) { try { OnLost(d); } catch { } }
+        try { var ids = AllInstanceIds(); if (ids.Count > 0) SteamCutoff.RestartDevices(ids); } catch { }
+        if (Config.OtherControllers)
+        {
+            if (Config.XboxThroughXInput) _xinput = new XInputPads(AddPad);
+            else { _xusb = new XusbPads(AddPad); _xusbStartedAt = Environment.TickCount64; }
+        }
+        Program.Trace($"fix controller: let go of {all.Count} controller(s) and opened them again");
+        return all.Count;
+    }
+
+    /// <summary>Fix controller > read Xbox controllers through Windows' XInput instead of the Xbox driver, or back.</summary>
+    public void SetXboxThroughXInput(bool on)
+    {
+        Config.XboxThroughXInput = on;
+        Config.Save();
+        Program.Trace("fix controller: Xbox controllers read through " + (on ? "XInput" : "the Xbox driver"));
+        Refind();
+    }
+
+    /// <summary>The controllers the switcher has open, for Report a problem: kind and connection as the report names them, and the model (VVVV:PPPP) when it's known.</summary>
+    public List<(IPad Pad, string Kind, string Connection, string Model)> ConnectedPads()
+    {
+        List<IPad> all;
+        lock (_lock) all = _devices.Values.ToList();
+        var rx = new System.Text.RegularExpressions.Regex(@"(?i)vid[_&](?:000[12])?([0-9a-f]{4})[&_]pid[_&]([0-9a-f]{4})");
+        return all.Select(p =>
+        {
+            string kind = p switch { TritonDevice => "steam", SonyPad => "playstation", SwitchProPad => "switch_pro", XusbPad or XInputPad => "xbox", GenericHidPad => "generic", _ => "generic" };
+            string path = p.Path ?? "";
+            bool bt = path.Contains("00001124", StringComparison.OrdinalIgnoreCase) || path.Contains("00001812", StringComparison.OrdinalIgnoreCase) || p.Connection.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase);
+            string model = p is GenericHidPad g ? g.ModelKey : rx.Match(path) is { Success: true } m ? (m.Groups[1].Value + ":" + m.Groups[2].Value).ToUpperInvariant() : "";
+            return (p, kind, bt ? "bluetooth" : "usb_or_other", model);
+        }).ToList();
+    }
+
+    public List<GenericHidPad> GenericPads() { lock (_lock) return _devices.Values.OfType<GenericHidPad>().ToList(); }
+
+    // ---- multiple controllers: each controller apart from the one in charge gets its own virtual Xbox pad
+    readonly Dictionary<IPad, XboxOutput> _extra = new();
+    bool MultiOn => ActiveProfile.MultiplePlayers && _appliedMode == Mode.Xbox;
+    public int ExtraPlayers { get { lock (_lock) return _extra.Count; } }
+
+    /// <summary>Feeds a second (third, fourth) controller straight into its own virtual pad. False: not an extra player.</summary>
+    bool FeedExtra(IPad dev, in TritonState s)
+    {
+        XboxOutput? o;
+        lock (_lock)
+        {
+            if (!MultiOn)
+            {
+                if (_extra.Count > 0) { foreach (var x in _extra.Values) try { x.Dispose(); } catch { } _extra.Clear(); Program.Trace("multiple controllers: off"); }
+                return false;
+            }
+            // Player 1 is the controller in charge. A controller that became player 2, 3 or 4 stays that player while
+            // multiple players is on, even when player 1 sits idle for a while (in a game, players wait their turn).
+            if (_active == null && _extra.Remove(dev, out var was))
+            {
+                // Player 1 left: this player takes over as player 1, so its own extra pad goes away.
+                try { was.Dispose(); } catch { }
+                Program.Trace($"multiple controllers: {dev.Kind} is player 1 now");
+                return false;
+            }
+            if (_active == null || dev == _active) return false;
+            if (!_extra.TryGetValue(dev, out o))
+            {
+                if (Idle(s) || _extra.Count >= 3) return true;   // a pad that's only lying there doesn't become a player
+                try
+                {
+                    o = new XboxOutput();
+                    var d = dev;
+                    o.Rumble += (l, h) => { try { d.Rumble((ushort)(l << 8), (ushort)(h << 8)); } catch { } };
+                    _extra[dev] = o;
+                    Program.Trace($"multiple controllers: {dev.Kind} is player {_extra.Count + 1}");
+                }
+                catch (Exception e) { Program.Trace("multiple controllers: " + e.Message); return true; }
+            }
+        }
+        try { o.Direct(s); } catch { }
+        return true;
+    }
+
+    void OnState(IPad dev, TritonState s)
+    {
+        if (Simulator.Running) return; // the simulator has the controller
+        if (InputPaused) { try { PausedInput?.Invoke(dev, s); } catch { } return; }
+        if (FeedExtra(dev, s)) return;
+        // With more than one controller connected, the one in use drives everything (see PadChoice).
+        lock (_lock)
+        {
+            _last.TryGetValue(dev, out var was);
+            _last[dev] = s;
+            if (_active != null && dev != _active)
+            {
+                bool idle = Idle(s), pressed = !idle && (Idle(was) || (s.Buttons & ~was.Buttons & ~Touch) != 0);
+                bool activeIdle = !_last.TryGetValue(_active, out var held) || Idle(held);
+                if (!PadChoice.TakesOver(idle, pressed, activeIdle, (DateTime.UtcNow - _active.LastStateUtc).TotalMilliseconds)) return;
+            }
+        }
+        OnStateCore(dev, s);
+    }
+
+    readonly Dictionary<IPad, TritonState> _last = new(); // what each controller reported last
+    const TritonButtons Touch = TritonButtons.LeftStickTouch | TritonButtons.RightStickTouch | TritonButtons.LeftGripTouch |
+                                TritonButtons.RightGripTouch | TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch;
+
+    static bool Idle(in TritonState s)
+    {
+        return (s.Buttons & ~Touch) == 0 && Math.Abs((int)s.LeftX) < 8000 && Math.Abs((int)s.LeftY) < 8000
+            && Math.Abs((int)s.RightX) < 8000 && Math.Abs((int)s.RightY) < 8000 && s.LeftTrigger < 4000 && s.RightTrigger < 4000;
+    }
+
+    /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
+    public void HomeTapFromKeyboard() { LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
+
+    void OnStateCore(IPad? dev, TritonState s)
+    {
+        bool homeTap = false;
+        lock (_lock)
+        {
+            if (_active != dev && dev != null) { _active = dev; RaiseStatus(); }
+            long now = Environment.TickCount64;
+            if (now - _lastStateAt > 10000) _chimed = false;
+            if (!_chimed && !_chimeScheduled) ScheduleChime();
+            _lastStateAt = now;
+            double dt = _proc.Tick();
+
+            // --- Home/Steam button: tap = menu, hold = Guide/PS button
+            bool home = s.Has(TritonButtons.Steam);
+            var others = s.Buttons & ~(TritonButtons.Steam | TritonButtons.LeftStickTouch | TritonButtons.RightStickTouch |
+                                       TritonButtons.LeftGripTouch | TritonButtons.RightGripTouch |
+                                       TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch);
+            if (home && _homeDownAt < 0) { _homeDownAt = now; _homeOtherPressed = false; }
+            if (home && others != 0) _homeOtherPressed = true;
+            if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= ActiveProfile.HomeHoldMs) _guideHeld = true;
+            // Home + Y: turn the controller off.
+            TritonButtons used = 0;
+            if (home && s.Has(TritonButtons.Y) && (_prevRaw & TritonButtons.Y) == 0) { _homeOtherPressed = true; used = TritonButtons.Y; var dd = dev; ThreadPool.QueueUserWorkItem(_ => PowerOffController(dd)); }
+            // That Y is the shortcut's: it must reach neither a menu nor the app in front (a video would act on it), until it's let go.
+            _homeEaten = HomeShortcut.Eaten(_homeEaten, s.Buttons, used);
+            var raw = s; _prevRaw = raw.Buttons;
+            if (_homeEaten != 0) s.Buttons &= ~_homeEaten;
+            if (!home && _homeDownAt >= 0)
+            {
+                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < ActiveProfile.HomeHoldMs) homeTap = true;
+                _homeDownAt = -1;
+                _guideHeld = false;
+            }
+
+            LastState = raw;
+            var nav = TopNav();
+            if (nav == null && !BrowserOverride) CaptureButton(s, now);
+            if (nav != null)
+            {
+                if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
+                HandleNav(nav, s, now);
+                _swallow = s.Buttons; // buttons a menu used stay ours until they're let go
+            }
+            else if (_output != null)
+            {
+                _outputNeutral = false;
+                // e.g. A picks a mode in the ••• pop-up and the pop-up closes: that same press must not reach the app (or click)
+                var outState = s;
+                if (_swallow != 0) { _swallow &= s.Buttons; outState.Buttons &= ~_swallow; }
+                var prof = _appliedMode == Mode.Desktop ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
+                try { _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
+            }
+            if (s.Buttons != _prevButtons || (s.Buttons & (TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch)) != 0 || Math.Abs((int)s.LeftX) > 12000 || Math.Abs((int)s.LeftY) > 12000 || Math.Abs((int)s.RightX) > 12000 || Math.Abs((int)s.RightY) > 12000)
+            {
+                LastActivityAt = now; PadUsed(now);
+                if (_realMouse) { _realMouse = false; ThreadPool.QueueUserWorkItem(_ => UpdatePointer()); }
+            }
+            if (((s.Buttons & ~_prevButtons) & (TritonButtons.A | TritonButtons.RightPadClick | TritonButtons.RightTriggerClick)) != 0)
+            {
+                // A press in the switcher's own menu or keyboard isn't a pick in the app behind it
+                // (the menu doesn't take the focus, so that app is still "in front").
+                LastSelectWindow = TopNavType == null ? Win.GetForegroundWindow() : IntPtr.Zero;
+                LastSelectAt = now;
+            }
+            _prevButtons = s.Buttons;
+        }
+        if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
+    }
+
+    TritonButtons _swallow, _homeEaten, _prevRaw;
+    long _qamDownAt = -1;
+    bool _qamHeldFired;
+
+    /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
+    void CaptureButton(TritonState s, long now)
+    {
+        bool qam = s.Has(TritonButtons.QAM);
+        if (qam && _qamDownAt < 0) { _qamDownAt = now; _qamHeldFired = false; }
+        if (qam && !_qamHeldFired && Config.CaptureButton && now - _qamDownAt >= 700)
+        {
+            _qamHeldFired = true;
+            _active?.Tick();
+            ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
+        }
+        if (!qam && _qamDownAt >= 0)
+        {
+            if (!_qamHeldFired && now - _qamDownAt < 700)
+            {
+                _ui.Post(_ => QamTapped?.Invoke(), null);
+            }
+            _qamDownAt = -1;
+        }
+    }
+
+    /// <summary>A key from the real keyboard (arrows, Enter). True if a switcher screen has the controller and took it.</summary>
+    public bool KeyNav(NavKey k)
+    {
+        INavigable? nav;
+        lock (_lock) nav = TopNav();
+        if (nav == null || nav is SC2Switcher.UI.IRawKeys) return false;
+        LastActivityAt = Environment.TickCount64; KeysUsed();
+        KeySound(nav, k);
+        _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.FromKeys = true; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.FromKeys = false; } }, null);
+        return true;
+    }
+
+    long _padAt, _keysAt;
+    /// <summary>
+    /// The keyboard or a real mouse is what's being used, so the guide at the bottom left names keys instead of controller buttons.
+    /// Never while the controller is in use, its touchpads included: a touchpad moves the pointer like a mouse does, so anything
+    /// from the keyboard or mouse within two seconds of the controller doesn't count.
+    /// </summary>
+    public bool KeysInUse { get; private set; }
+    void PadUsed(long now)
+    {
+        Interlocked.Exchange(ref _padAt, now);
+        if (KeysInUse) { KeysInUse = false; SC2Switcher.UI.Kit.Keys = false; RaiseStatus(); }
+    }
+    /// <summary>A key or the real mouse was used (any thread).</summary>
+    public void KeysUsed(bool mouse = false)
+    {
+        long now = Environment.TickCount64;
+        _keysAt = now;
+        if (now - Interlocked.Read(ref _padAt) < 2000) return;
+        if (KeysInUse && SC2Switcher.UI.Kit.Mouse == mouse) return;
+        KeysInUse = true; SC2Switcher.UI.Kit.Mouse = mouse; SC2Switcher.UI.Kit.Keys = true; RaiseStatus();
+    }
+
+    /// <summary>Home (whichever layout's) has the controller.</summary>
+    public bool OnHome { get { lock (_lock) return TopNav() is SC2Switcher.UI.IHome; } }
+    /// <summary>Name of the screen that has the controller now ("HomeScreen", ...), or null.</summary>
+    public string? TopNavType { get { lock (_lock) return TopNav()?.GetType().Name; } }
+    /// <summary>When a button was last pressed or a stick moved (TickCount64).</summary>
+    public long LastActivityAt { get; private set; } = Environment.TickCount64;
+    /// <summary>When A (or the trigger/pad click used as select) was last pressed (TickCount64): the on-screen keyboard only opens right after one.</summary>
+    public long LastSelectAt { get; private set; }
+    /// <summary>The window in front when that select was pressed.</summary>
+    public IntPtr LastSelectWindow { get; private set; }
+
+    void KeySound(INavigable nav, NavKey k) { if (Config.UiSounds && (nav is not IKnowsKeys s || s.Does(k))) SC2Switcher.UI.UiSound.ForKey(k); }
+
+    void HandleNav(INavigable nav, TritonState s, long now)
+    {
+        void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
+        bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
+
+        if (Edge(TritonButtons.A)) Fire(NavKey.A);
+        if (Edge(TritonButtons.B)) Fire(NavKey.B);
+        if (Edge(TritonButtons.X)) Fire(NavKey.X);
+        if (Edge(TritonButtons.Y)) Fire(NavKey.Y);
+        if (Edge(TritonButtons.LB)) Fire(NavKey.LB);
+        if (Edge(TritonButtons.RB)) Fire(NavKey.RB);
+        if (Edge(TritonButtons.Start)) Fire(NavKey.Menu);
+        if (Edge(TritonButtons.Back)) Fire(NavKey.View);
+        if (Edge(TritonButtons.QAM)) Fire(NavKey.QAM);
+
+        // Directions from D-pad or left stick, with key repeat.
+        bool stick = nav is not IWantsSticks;
+        NavKey? dir = null;
+        if (s.Has(TritonButtons.DpadUp) || (stick && s.LeftY > 20000)) dir = NavKey.Up;
+        else if (s.Has(TritonButtons.DpadDown) || (stick && s.LeftY < -20000)) dir = NavKey.Down;
+        else if (s.Has(TritonButtons.DpadLeft) || (stick && s.LeftX < -20000)) dir = NavKey.Left;
+        else if (s.Has(TritonButtons.DpadRight) || (stick && s.LeftX > 20000)) dir = NavKey.Right;
+
+        if (dir != _prevStickDir)
+        {
+            _prevStickDir = dir; SC2Switcher.UI.ListStep.AtEnd = false;
+            if (dir is { } d) { Fire(d); _repeatKey = d; _repeatAt = now + 380; }
+            else _repeatKey = null;
+        }
+        else if (_repeatKey is { } rk && now >= _repeatAt)
+        {
+            Fire(rk, true);
+            _repeatAt = now + 110;
+        }
+    }
+
+    void ScheduleChime()
+    {
+        _chimeScheduled = true;
+        // Wait until the connection has settled (hiding from Steam restarts the device once at startup).
+        ThreadPool.QueueUserWorkItem(async _ =>
+        {
+            await Task.Delay(1200);
+            IPad? d;
+            lock (_lock) d = Environment.TickCount64 - _lastStateAt < 500 ? _active : null;
+            if (d != null)
+            {
+                _chimed = true;
+                if (Config.StartupChime) await d.PlayStartupChimeAsync(Config.ResolveVoiceClip());
+            }
+            _chimeScheduled = false;
+        });
+    }
+
+    // ------------------------------------------------------------------ rumble
+
+    void OnRumble(byte low, byte high)
+    {
+        double k = ActiveProfile.VibrationStrength / 100.0;
+        _rumbleLow = (byte)Math.Clamp(low * k, 0, 255);
+        _rumbleHigh = (byte)Math.Clamp(high * k, 0, 255);
+    }
+
+    void RumbleLoop()
+    {
+        // The controller stops rumbling after ~50 ms on its own, so keep resending while active.
+        while (!_stop)
+        {
+            Thread.Sleep(40);
+            byte l = _rumbleLow, h = _rumbleHigh;
+            IPad? d;
+            lock (_lock) d = _active;
+            if (d == null) continue;
+            if (l == 0 && h == 0)
+            {
+                if (_rumbleSentZero) continue;
+                _rumbleSentZero = true;
+            }
+            else _rumbleSentZero = false;
+            d.Rumble((ushort)(l * 257), (ushort)(h * 257));
+        }
+    }
+
+    // ------------------------------------------------------------------ shutdown
+
+    /// <summary>Gives the controller back: removes virtual pads, unhides it from Steam, restores lizard mode.</summary>
+    public void Dispose()
+    {
+        _stop = true;
+        _xinput?.Dispose();
+        _xusb?.Dispose(); GameInputShare.Stop();
+        lock (_lock) { foreach (var x in _extra.Values) try { x.Dispose(); } catch { } _extra.Clear(); }
+        lock (_lock)
+        {
+            try { _output?.Neutral(); _output?.Dispose(); } catch { }
+            _output = null;
+            foreach (var d in _devices.Values) { d.RestoreLizard(); d.Dispose(); }
+            _devices.Clear();
+        }
+        bool wasHiding = Cutoff.IsHiding;
+        var ids = wasHiding ? AllInstanceIds() : new List<string>();
+        Cutoff.Unhide();
+        if (wasHiding) SteamCutoff.RestartDevices(ids);
+    }
+}

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Return to Switch Mode
+Exec=systemctl start switch-mode.service
+Icon=switcher-os
+Categories=System;
+Terminal=false

@@ -1,0 +1,8 @@
+[Unit]
+Description=Switcher OS: programs for special hardware
+After=local-fs.target systemd-udevd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/switcher-os/hardware
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+# What runs on Switcher OS. systemd applies this the first time the USB stick starts.
+enable switcherd.service
+enable switch-mode.service
+enable switcher-hardware.service
+enable switcher-savelogs.service
+enable NetworkManager.service
+enable bluetooth.service
+enable power-profiles-daemon.service
+enable ananicy-cpp.service
+enable systemd-oomd.*
+enable systemd-timesyncd.service
+enable cachyos-iw-set-regdomain.path
+disable systemd-networkd*
+# NetworkManager hands every name lookup to it (cachyos-settings), so without it nothing downloads
+enable systemd-resolved.service
+disable systemd-homed*
+disable NetworkManager-wait-online.service

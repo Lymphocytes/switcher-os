@@ -1,0 +1,12 @@
+[Unit]
+Description=BC-250: apply the saved settings
+After=systemd-modules-load.service local-fs.target
+Before=cyan-skillfish-governor-smu.service switcher-bc250-fan.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/lib/switcher-os/is-bc250
+ExecStart=/usr/lib/switcher-bc250/helper boot
+ExecStop=/usr/lib/switcher-bc250/helper stop
+[Install]
+WantedBy=multi-user.target

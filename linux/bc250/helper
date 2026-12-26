@@ -1,0 +1,164 @@
+#!/bin/bash
+# The system work of the BC-250 program. switcherd runs this as root with separate words, never through a shell; every word is checked here.
+# Lines that start with "% <number> <text>" move the progress bar.
+set -uo pipefail; export LC_ALL=C.UTF-8 PATH=/usr/bin
+H=/usr/lib/switcher-bc250; E=/etc/switcher-bc250; S=$E/settings; V=/var/lib/switcher-bc250; GOV=/etc/cyan-skillfish-governor-smu/config.toml
+step() { echo "% $1 $2"; }
+die() { echo "$*"; exit 1; }
+mkdir -p $E $V; [[ -f $S ]] || : > $S
+get() { local v; v=$(sed -n "s/^$1=//p" $S | tail -1); echo "${v:-${2-}}"; }
+put() { { grep -v "^$1=" $S; echo "$1=$2"; } > $S.new; sync $S.new; mv $S.new $S; }
+note() { echo "$*" > $V/note; }
+governor=cyan-skillfish-governor-smu.service
+has_param() { modinfo -F parm "$1" 2>/dev/null | grep -q "^$2:"; }
+community() { grep -q '^\[bc250-cachyos\]' /etc/pacman.conf; }
+stick() { [[ -d /run/archiso ]]; }
+notstick() { if stick; then die "Install Switcher OS on a drive first. The USB stick forgets this when it restarts."; fi; }
+
+# ---- graphics speed. The voltages are the community's tested points; the board never gets less than 700 or more than 1050 mV.
+POINTS=(500:700 1000:800 1175:850 1500:900 1600:910 1700:920 1850:930 2000:960 2050:980 2100:1000 2125:1020 2150:1035 2200:1050)
+write_gpu() {
+  local max; max=$(get gpuMax 1850); local uv; uv=$(get gpuUv 0); local t; t=$(get gpuTemp 85)
+  mkdir -p "${GOV%/*}"
+  { printf '# Written by the BC-250 program. Changes made here are replaced; use the program.\n[timing.intervals]\nsample = 250\nadjust = 100_000\n[gpu-usage]\nfix-metrics = true\nmethod = "busy-flag"\ntemp-read = "drm"\nflush-every = 10\n[gpu]\nset-method = "smu"\n[dbus]\nenabled = true\n'
+    printf '[frequency-range]\nmin = 1000\nmax = %s\n[timing.ramp-rates]\nnormal = 1\nburst = 50\n[timing]\nburst-samples = 60\ndown-events = 5\n[frequency-thresholds]\nadjust = 10\n[load-target]\nupper = 0.65\nlower = 0.50\n[temperature]\nthrottling = %s\nthrottling_recovery = %s\n' "$max" "$t" $((t-10))
+    local p f v; for p in "${POINTS[@]}"; do f=${p%:*}; v=$(( ${p#*:} + uv )); (( f > max && f > 1000 )) && break; (( v < 700 )) && v=700; (( v > 1050 )) && v=1050; printf '[[safe-points]]\nfrequency = %s\nvoltage = %s\n' "$f" "$v"; done
+  } > $GOV.new && mv $GOV.new $GOV
+}
+restart_governor() { systemctl reset-failed $governor 2>/dev/null; [[ -e /dev/cyan_skillfish_gpu || -e /sys/module/amdgpu ]] && grep -qs 0x13fe /sys/bus/pci/devices/*/device && { systemctl restart $governor || die "The speed control didn't start with these values."; }; return 0; }
+
+# ---- trying things out. New speeds count as good after 15 minutes, or when the PC is shut down normally.
+# If the PC hangs or loses power before that, the next start goes back to what worked.
+trial() { [[ -f $V/trial ]] || { cp $S $V/settings.good; cp $E/cpu.conf $V/cpu.good 2>/dev/null; }; : > $V/trial; sync; systemctl stop switcher-bc250-keep.timer 2>/dev/null; systemd-run --quiet --collect --unit=switcher-bc250-keep --on-active=15min $H/helper keep 2>/dev/null; return 0; }
+keep() { rm -f $V/trial $V/settings.good $V/cpu.good $V/running; sync; }
+
+# ---- options the kernel gets at the start
+kargs() { # kargs add|del <word>
+  local op=$1 w=$2 f n=0
+  for f in /boot/loader/entries/switcher-os*.conf /efi/loader/entries/switcher-os*.conf; do [[ -f $f ]] || continue; sed -i "/^options/s/ ${w//./\\.}\( \|\$\)/\1/g" "$f"; [[ $op == add ]] && sed -i "/^options/s/\$/ $w/" "$f"; n=1; done
+  if [[ -f /etc/default/limine && -x /usr/bin/limine-mkinitcpio ]]; then sed -i "/^KERNEL_CMDLINE\[default\]/s/ ${w//./\\.}\( \|\"\)/\1/g" /etc/default/limine; [[ $op == add ]] && sed -i "0,/^KERNEL_CMDLINE\[default\]/s/^\(KERNEL_CMDLINE\[default\].*\)\"\$/\1 $w\"/" /etc/default/limine; limine-mkinitcpio >/dev/null 2>&1; n=1
+  elif [[ -f /etc/default/grub && -d /boot/grub ]]; then sed -i "/^GRUB_CMDLINE_LINUX_DEFAULT/s/ ${w//./\\.}\( \|[\"']\)/\1/g" /etc/default/grub; [[ $op == add ]] && sed -i "s/^\(GRUB_CMDLINE_LINUX_DEFAULT=.*\)\([\"']\)\$/\1 $w\2/" /etc/default/grub; grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1; n=1; fi
+  (( n )) || die "This PC starts in a way the program doesn't know. Add or remove this start option yourself: $w"
+}
+initramfs() { step "$1" "Making the start files"; mkinitcpio -P > $V/mkinitcpio.log 2>&1; local rc=$?; (( rc == 0 )) || { grep -i error $V/mkinitcpio.log; die "The start files couldn't be made."; }; }
+modopts() { # everything the drivers are told, in one file
+  local f=/etc/modprobe.d/switcher-bc250.conf m; { echo "# Written by the BC-250 program"; echo "blacklist nct6683"; echo "options nct6687 force=true"
+    m=$(get memLimit 0); (( m > 0 )) && echo "options ttm pages_limit=$((m*256)) page_pool_size=$((m*256))"
+    if community; then case $(get units 24) in 40) echo "options amdgpu bc250_cc_write_mode=3";; mask:*) echo "options amdgpu bc250_cc_wgp_mask=$(get units | cut -d: -f2)";; esac; [[ $(get smallSplit 0) == 1 ]] && echo "options amdgpu bc250_dynamic_uma=1"; fi; } > $f.new; if cmp -s $f.new $f; then rm $f.new; return 1; fi; mv $f.new $f; }
+
+# ---- missing tables: without them the processor never rests and never slows down
+acpi_on() {
+  [[ -d /sys/devices/system/cpu/cpufreq/policy0 && $(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null) == acpi_idle ]] && [[ ! -d /etc/initcpio/acpi_override ]] && return 1   # this BIOS brings its own
+  mkdir -p /etc/initcpio/acpi_override && cp $H/acpi/*.aml /etc/initcpio/acpi_override/ && cp $H/mkinitcpio.conf /etc/mkinitcpio.conf.d/zz-switcher-bc250.conf
+}
+OWNMOD=$H/mods/$(uname -r)/nct6687.ko.zst   # comes built for the system version the USB image has
+fans_ready() { modinfo nct6687 >/dev/null 2>&1 || [[ -f $OWNMOD ]]; }
+load_fans() { if fans_ready; then modprobe -r nct6683 2>/dev/null; modprobe nct6687 force=true 2>/dev/null || { modprobe hwmon; insmod "$OWNMOD" force=1; } 2>/dev/null; else modprobe nct6683 force=1 2>/dev/null; fi; return 0; }
+
+pac() { local a=$1 b=$2; shift 2
+  stdbuf -oL pacman --noconfirm "$@" 2>&1 | stdbuf -oL tr '\r' '\n' | while IFS= read -r l; do
+    if [[ $l =~ \(\ *([0-9]+)/([0-9]+)\)\ (.*) ]]; then n=${BASH_REMATCH[1]} m=${BASH_REMATCH[2]} t=${BASH_REMATCH[3]}; (( m > 0 )) && step $(( a + (b-a)/2 + (b-a)/2*n/m )) "${t%% \[*}"
+    elif [[ $l == *"downloading..."* ]]; then step $(( a + (b-a)/4 )) "Downloading ${l%% downloading*}"
+    elif [[ -n ${l// } ]]; then echo "$l"; fi
+  done; return "${PIPESTATUS[0]}"
+}
+got() { pacman -Q "$1" >/dev/null 2>&1; }
+KERNEL=linux-cachyos-bc250
+entry() { # a start entry for the community kernel next to the normal one
+  local d=/boot/loader/entries; [[ -f $d/switcher-os.conf && -f /boot/vmlinuz-$KERNEL && -s /boot/initramfs-$KERNEL.img ]] || return 1
+  sed -e 's/^title.*/title Switcher OS, BC-250 kernel/' -e "s#^linux .*#linux /vmlinuz-$KERNEL#" -e "s#^initrd .*#initrd /initramfs-$KERNEL.img#" $d/switcher-os.conf > $d/switcher-os-bc250.conf
+}
+MASK=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+
+op=${1:-}; shift || true
+case $op in
+  setup)   # after installing: what is safe on every board and can be undone
+    systemctl mask "${MASK[@]}" 2>/dev/null; [[ -s $GOV ]] || write_gpu
+    [[ -n $(get memLimit) ]] || put memLimit "$(awk '/MemTotal/{m=int($2/1024*3/4/16)*16; if(m>14336)m=14336; if(m<2048)m=0; print m}' /proc/meminfo)"
+    modopts; acpi_on
+    systemctl enable switcher-bc250.service switcher-bc250-fan.service $governor 2>/dev/null
+    if [[ ${1:-} != noinit ]]; then if ! stick && [[ -d /run/systemd/system ]]; then initramfs 60; fi; systemctl daemon-reload 2>/dev/null; udevadm control --reload 2>/dev/null; udevadm trigger -s drm 2>/dev/null; systemctl start switcher-bc250.service 2>/dev/null; systemctl start --no-block $governor 2>/dev/null; fi; exit 0 ;;
+  unset)   # before removing
+    systemctl unmask "${MASK[@]}" 2>/dev/null; systemctl disable --now switcher-bc250-fan.service switcher-bc250.service $governor 2>/dev/null; rm -f /etc/modprobe.d/switcher-bc250.conf /etc/mkinitcpio.conf.d/zz-switcher-bc250.conf; rm -rf /etc/initcpio/acpi_override; [[ -d /run/systemd/system ]] && ! stick && mkinitcpio -P >/dev/null 2>&1; exit 0 ;;
+  boot)
+    if [[ -f $V/trial && -f $V/settings.good ]]; then mv $V/settings.good $S; [[ -f $V/cpu.good ]] && mv $V/cpu.good $E/cpu.conf; rm -f $V/trial; write_gpu; note "The PC stopped without shutting down while new settings were being tried, so the last good ones are back."; fi
+    if [[ $(get cores 6) == 8 ]]; then
+      n=$(awk '/^cpu cores/{print $4; exit}' /proc/cpuinfo); tries=$(cat $V/cores 2>/dev/null || echo 0); [[ -f $V/running ]] && bad=$(( $(cat $V/bad 2>/dev/null || echo 0) + 1 )) || bad=0; echo $bad > $V/bad
+      if (( bad >= 2 )); then put cores 6; rm -f $V/bad; note "The PC stopped twice in a row with 8 cores, so they are off again."
+      elif (( n >= 8 )); then echo 0 > $V/cores
+      elif (( tries >= 1 )); then put cores 6; echo 0 > $V/cores; note "The board started with 6 cores although 8 were asked for, so the setting is off again."
+      elif $H/hw cores; then echo $((tries+1)) > $V/cores; sync; echo warm > /sys/kernel/reboot/mode 2>/dev/null; systemctl --no-block reboot; exit 0; fi
+    fi
+    : > $V/running; sync
+    load_fans; write_gpu
+    c=$(get cpu off); if [[ $c != off && -f $E/cpu.conf ]]; then (cd $H/smu && python3 -I -c 'import sys,runpy; sys.path.insert(0,"."); sys.argv=["bc250_apply.py","--apply","'$E'/cpu.conf"]; runpy.run_path("bc250_apply.py",run_name="__main__")') || note "The processor settings couldn't be applied."; fi
+    if [[ $(uname -r) == *bc250* && -f $V/kernel.new ]]; then rm -f $V/kernel.new; (sleep 90; sed -i 's/^default.*/default switcher-os-bc250.conf/' /boot/loader/loader.conf) & disown
+    elif [[ -f $V/kernel.new && $(cat $V/kernel.new) != "$(cat /proc/sys/kernel/random/boot_id)" ]]; then rm -f $V/kernel.new; note "The community kernel didn't start, so the normal one is in use."; fi
+    exit 0 ;;
+  keep) keep ;;
+  stop) keep ;;
+  seen) rm -f $V/note ;;
+  status)
+    $H/hw status; echo "cores $(awk '/^cpu cores/{print $4; exit}' /proc/cpuinfo)"; sed 's/^\([a-zA-Z]*\)=/set.\1 /' $S
+    echo "kernel $(uname -r)"; community && echo "community 1"; got $KERNEL && echo "kernelhere 1"; [[ -f $V/kernel.new ]] && echo "kernelnew 1"; [[ -f $V/trial ]] && echo "trial 1"; [[ -f $V/note ]] && echo "note $(cat $V/note)"
+    [[ -d /sys/devices/system/cpu/cpufreq/policy0 ]] && echo "slows 1"; [[ -d /etc/initcpio/acpi_override ]] && echo "acpi 1"; fans_ready && echo "fans 1"; stick && echo "stick 1"
+    echo "governor $(systemctl is-active $governor)"; has_param amdgpu bc250_cc_write_mode && echo "unitsok 1"; systemctl is-active -q bc250-cec.service && echo "cec 1"
+    for p in bc250-cec bc250-dual-audio proton-cachyos-slr-bc250 proton-cachyos-native-bc250 protonge-latest-bc250; do got $p && echo "pkg $p"; done
+    swapon --show=NAME --noheadings | grep -q '^/swap/swapfile' && echo "swapfile 1"; for w in video=DP-1:e mitigations=off; do grep -qw -- "$w" /proc/cmdline && echo "karg $w"; done; grep -h '^options' /boot/loader/entries/switcher-os.conf 2>/dev/null | grep -qw mitigations=off && echo "kargset mitigations=off"; grep -h '^options' /boot/loader/entries/switcher-os.conf 2>/dev/null | grep -q video=DP-1:e && echo "kargset video=DP-1:e"
+    [[ -s $E/game.env ]] && grep -q nohiz $E/game.env && echo "nohiz 1"; [[ -s $E/game.env ]] && grep -q DIRECTMESH=0 $E/game.env && echo "nomesh 1"; exit 0 ;;
+  gpu) # gpu <MHz> <mV more or less> <°C>
+    [[ ${1:-} =~ ^(1500|1700|1850|2000|2100|2200)$ && ${2:-} =~ ^-?[0-9]+$ && ${3:-} =~ ^[0-9]+$ ]] && (( $2 >= -50 && $2 <= 25 && $3 >= 65 && $3 <= 90 )) || die "Those values aren't allowed."
+    trial; put gpuMax "$1"; put gpuUv "$2"; put gpuTemp "$3"; write_gpu; restart_governor ;;
+  fan) [[ ${1:-} =~ ^(auto|quiet|cool|[3-9]0|100)$ ]] || die "Unknown"; put fan "$1"; systemctl restart switcher-bc250-fan.service ;;
+  fan-driver)
+    notstick; step 5 "Getting the fan driver's parts"; k=$(cat /usr/lib/modules/"$(uname -r)"/pkgbase 2>/dev/null) || die "Restart the PC first; it has a newer system version waiting."
+    pac 5 85 -Syu --needed dkms "$k-headers" || exit 1; step 88 "Building the fan driver"; for d in /usr/lib/modules/*/build; do d=${d%/build}; dkms install -m nct6687d -v 1 -k "${d##*/}" 2>&1 | grep -iE 'error|installed'; done
+    fans_ready && load_fans; ls /usr/lib/modules/*/updates/dkms/nct6687* >/dev/null 2>&1 || fans_ready || die "The driver couldn't be built."; step 100 "Done" ;;
+  cores)
+    case ${1:-} in 8) notstick; [[ $(awk '/^cpu cores/{print $4; exit}' /proc/cpuinfo) == 6 ]] || die "This board already shows more than 6 cores."; systemctl stop $governor; $H/hw cores; rc=$?; systemctl start $governor; (( rc == 0 )) || exit 1; put cores 8; echo 1 > $V/cores; echo 0 > $V/bad; echo warm > /sys/kernel/reboot/mode 2>/dev/null ;;
+      6) put cores 6; echo "They are gone the next time the power has been off." ;; *) die "Unknown" ;; esac ;;
+  cores-test)
+    command -v stress-ng >/dev/null || { step 2 "Getting the test"; pac 2 10 -S --needed stress-ng || die "The test couldn't be downloaded."; }
+    n=$(nproc); bad=(); for ((i=0;i<n;i++)); do step $(( 10 + 90*i/n )) "Testing processor thread $((i+1)) of $n"; taskset -c $i stress-ng --cpu 1 --cpu-method all --verify -t "${SECS:-20}" >$V/test.log 2>&1 || bad+=($((i+1))); done
+    (( ${#bad[@]} == 0 )) || die "Threads that made mistakes: ${bad[*]}. Go back to 6 cores."; step 100 "Done" ;;
+  cpu) # cpu off | cpu <MHz> <mV>
+    if [[ ${1:-} == off ]]; then put cpu off; rm -f $E/cpu.conf; echo "The board's own values are back after a restart."; exit 0; fi
+    [[ "${1:-} ${2:-}" =~ ^(3500\ 1000|3800\ 1200|4000\ 1275)$ ]] || die "Those values aren't allowed."
+    command -v stress-ng >/dev/null || { step 2 "Getting the test"; pac 2 10 -S --needed stress-ng || die "The test couldn't be downloaded."; }
+    trial; systemctl stop $governor; step 15 "Finding what your processor can do"; rm -f $V/cpu.conf; n=$(( ($1-3500)/100+1 )); i=0
+    (cd $H/smu && python3 -uI -c 'import sys,runpy; sys.path.insert(0,"."); sys.argv=["bc250_detect.py","-f","'"$1"'","-v","'"$2"'","-t","85","-k","-c","'$V'/cpu.conf"]; runpy.run_path("bc250_detect.py",run_name="__main__")') 2>&1 | while IFS= read -r l; do [[ $l == "Stress Testing"* ]] && { step $(( 15 + 80*i/n )) "Testing ${l#Stress Testing }"; ((i++)); }; echo "$l"; done; rc=${PIPESTATUS[0]}
+    systemctl start $governor; (( rc == 0 )) && [[ -s $V/cpu.conf ]] || die "The test didn't finish. The board's own values are back after a restart."
+    cp $V/cpu.conf $E/cpu.conf; put cpu "$1"; step 100 "Done" ;;
+  split) [[ ${1:-} =~ ^(512|1024|4096|6144|8192|10240|12288)$ ]] || die "That amount isn't allowed."; $H/hw memory "$1" ;;
+  limit) [[ ${1:-} =~ ^[0-9]+$ ]] && (( $1 == 0 || ($1 >= 2048 && $1 <= 14336) )) || die "That amount isn't allowed."; notstick; put memLimit "$1"; modopts && initramfs 40; step 100 "Done" ;;
+  swapfile)
+    notstick; if [[ ${1:-} == on ]]; then [[ -e /swap/swapfile ]] && die "It's already there."; (( $(df --output=avail -B1M / | tail -1) > 24000 )) || die "The drive needs 24 GB free for this."
+      step 20 "Making it"; if [[ $(stat -f -c %T /) == btrfs ]]; then btrfs -q subvolume create /swap && btrfs filesystem mkswapfile --size 16g /swap/swapfile >/dev/null; else mkdir -p /swap && fallocate -l 16G /swap/swapfile && chmod 600 /swap/swapfile && mkswap -q /swap/swapfile; fi || die "It couldn't be made."
+      swapon -p 1 /swap/swapfile || die "It couldn't be used."; echo "/swap/swapfile none swap defaults,pri=1 0 0" >> /etc/fstab
+    else swapoff /swap/swapfile 2>/dev/null; sed -i '\#^/swap/swapfile #d' /etc/fstab; rm -f /swap/swapfile; btrfs -q subvolume delete /swap 2>/dev/null || rmdir /swap 2>/dev/null; fi; step 100 "Done" ;;
+  start) [[ ${1:-} =~ ^(add|del)$ && ${2:-} =~ ^(video=DP-1:e|mitigations=off)$ ]] || die "Unknown"; notstick; kargs "$1" "$2" ;;
+  game) # game nohiz|nomesh on|off
+    [[ ${1:-} =~ ^(nohiz|nomesh)$ && ${2:-} =~ ^(on|off)$ ]] || die "Unknown"; put "$1" "$2"; { [[ $(get nohiz) == on ]] && echo "RADV_DEBUG=nohiz"; [[ $(get nomesh) == on ]] && echo "RADV_DIRECTMESH=0"; } > $E/game.env; exit 0 ;;
+  units)
+    [[ ${1:-} =~ ^(24|40|mask:[0-9]{1,2},[0-9]{1,2},[0-9]{1,2},[0-9]{1,2})$ ]] || die "Unknown"; notstick; community && got $KERNEL || die "This needs the community kernel first."; put units "$1"; [[ $1 != 24 ]] && (( $(get gpuMax 1850) > 1500 )) && put gpuMax 1500; modopts && initramfs 40; step 100 "Done" ;;
+  community)
+    notstick
+    if [[ ${1:-} == on ]]; then
+      step 3 "Adding the community's packages"; cp -n /etc/pacman.conf $V/pacman.conf.before
+      community || { awk 'BEGIN{d=0} /^\[/&&!/^\[options\]/&&!d{print "[bc250-cachyos]\nSigLevel = Optional TrustAll\nServer = https://github.com/MastaG/linux-cachyos-bc250/releases/download/repo\n"; d=1} {print}' /etc/pacman.conf > $V/pac.new && [[ -s $V/pac.new ]] && cat $V/pac.new > /etc/pacman.conf; }
+      back() { cat $V/pacman.conf.before > /etc/pacman.conf; die "The community packages couldn't be installed. Nothing changed in how the PC starts."; }
+      pac 5 80 -Syu --needed $KERNEL $KERNEL-headers mesa vulkan-radeon lib32-mesa lib32-vulkan-radeon || back
+      echo nct6687 > /etc/modules-load.d/switcher-bc250.conf; modopts; initramfs 88
+      if entry; then sed -i 's/^timeout.*/timeout 0/' /boot/loader/loader.conf; cat /proc/sys/kernel/random/boot_id > $V/kernel.new; bootctl set-oneshot switcher-os-bc250.conf || die "The kernel is installed, but the PC didn't accept a one-time start with it."; else echo "Pick the BC-250 kernel in your start menu."; fi
+    elif [[ ${1:-} == off ]]; then
+      step 5 "Going back"; [[ -f /boot/loader/loader.conf ]] && sed -i 's/^default switcher-os-bc250.conf/default switcher-os.conf/' /boot/loader/loader.conf; rm -f /boot/loader/entries/switcher-os-bc250.conf $V/kernel.new /etc/modules-load.d/switcher-bc250.conf; put units 24; put smallSplit 0
+      sed -i '/^\[bc250-cachyos\]$/,/^$/d' /etc/pacman.conf; modopts
+      mapfile -t p < <(pacman -Qq | grep -E '(^linux-cachyos.*-bc250|^bc250-|^proton.*-bc250$)'); pac 10 60 -Syuu || exit 1; (( ${#p[@]} )) && { pac 60 90 -Rns "${p[@]}" || exit 1; [[ " ${p[*]} " == *" proton-cachyos-native-bc250 "* ]] && pac 90 91 -S --needed proton-cachyos-native; }; initramfs 92
+    else die "Unknown"; fi; step 100 "Done" ;;
+  add|remove)
+    [[ ${1:-} =~ ^(bc250-cec|bc250-dual-audio|proton-cachyos-slr-bc250|proton-cachyos-native-bc250|protonge-latest-bc250)$ ]] || die "Unknown"; notstick; community || die "This needs the community kernel and graphics first."
+    if [[ $op == add ]]; then if [[ $1 == proton-cachyos-*-bc250 ]] && got "${1%-bc250}"; then pacman -Rdd --noconfirm "${1%-bc250}" >/dev/null 2>&1; fi; pac 5 98 -Sy --needed "$1" || { [[ $1 == proton-cachyos-*-bc250 ]] && pacman -S --noconfirm "${1%-bc250}" >/dev/null 2>&1; exit 1; }; else pac 5 90 -Rns "$1" || exit 1; [[ $1 == proton-cachyos-*-bc250 ]] && pac 90 98 -S --needed "${1%-bc250}"; fi; step 100 "Done" ;;
+  small-split) [[ ${1:-} =~ ^[01]$ ]] || die "Unknown"; notstick; community || die "This needs the community kernel first."; put smallSplit "$1"; modopts && initramfs 40; step 100 "Done" ;;
+  reboot) systemctl reboot ;;
+  *) die "Unknown job" ;;
+esac

@@ -1,0 +1,57 @@
+Fonts built into Switcher OS. Each was cut down to the letters used, renamed, and had button pictures added.
+All text fonts are under the SIL Open Font License 1.1 (https://openfontlicense.org), the pictures (Phosphor) under the MIT License.
+
+SW Icons Fill
+Phosphor Icons
+MIT
+https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE
+
+SW Icons Regular
+Phosphor Icons
+MIT
+https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE
+
+SW Icons Light
+Phosphor Icons
+MIT
+https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE
+
+SW Icons Bold
+Phosphor Icons
+MIT
+https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE
+
+SW Main
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Inter UI and Inter is a trademark of rsms.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org
+https://openfontlicense.org
+
+SW Head
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Inter UI and Inter is a trademark of rsms.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org
+https://openfontlicense.org
+
+SW Green
+© 2015 Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik. Selawik is a trademark of Microsoft Corporation in the United States and/or other countries.
+Selawik is a trademark of the Microsoft group of companies.
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+http://opensource.org/licenses/OFL-1.1
+
+SW Midnight
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+Noto is a trademark of Google LLC.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org
+https://openfontlicense.org
+
+SW Slate
+Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org
+https://openfontlicense.org
+
+SW Red
+Copyright 2022 The BIZ UDGothic Project Authors (https://github.com/googlefonts/morisawa-biz-ud-gothic)
+BIZ UDPGothic is a trademark of Morisawa Inc.
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL
+https://scripts.sil.org/OFL

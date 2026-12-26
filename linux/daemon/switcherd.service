@@ -1,0 +1,11 @@
+[Unit]
+Description=Switcher OS controller service
+After=systemd-udevd.service
+[Service]
+ExecStart=/usr/lib/switcher-os/switcherd
+ExecStopPost=/usr/bin/rm -f /run/switcherd/active
+Restart=always
+RestartSec=1
+Nice=-10
+[Install]
+WantedBy=multi-user.target

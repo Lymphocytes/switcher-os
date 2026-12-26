@@ -1,6 +1,6 @@
 # Included software
 
-Each part keeps its own licence. Windows isn't included.
+Our own code, for Windows, Linux and Link to Switch, is under [GPL-3.0-or-later](../LICENSE), and [its source is here](../README.md#source-code). Each part below keeps its own licence. Windows isn't included.
 
 ## Link to Switch
 

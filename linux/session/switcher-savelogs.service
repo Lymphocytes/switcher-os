@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the start-up log on a USB stick named SWITCHERLOG
+ConditionPathExists=/run/archiso
+[Service]
+ExecStart=/usr/lib/switcher-os/savelogs
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

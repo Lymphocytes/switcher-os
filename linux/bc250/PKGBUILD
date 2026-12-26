@@ -1,0 +1,34 @@
+pkgname=switcher-bc250
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Switcher OS program for the AMD BC-250: speed control, fans, cores, memory and the community's extras"
+arch=(x86_64)
+license=(GPL-3.0-or-later MIT GPL-2.0-only)
+depends=(switcher-os python libdrm mkinitcpio)
+makedepends=(nlohmann-json cargo acpica)
+optdepends=('dkms: fan control after system updates' 'stress-ng: core and processor tests')
+conflicts=(cyan-skillfish-governor-smu cyan-skillfish-governor)
+backup=(etc/switcher-bc250/settings)
+options=(!debug !strip)
+install=switcher-bc250.install
+source=()
+S=${SWITCHER_SRC:-/sw}/bc250; GOVERNOR=${GOVERNOR_BIN:-/tmp/governor/target/release/cyan-skillfish-governor-smu}
+build() {
+  "$S/build.sh" "$srcdir/switcher-bc250"; strip switcher-bc250
+  mkdir -p aml; for f in "$S"/up/acpi/*.dsl; do (cd aml && iasl -p "$(basename "$f" .dsl)" "$f" >/dev/null); done
+  # the fan driver, ready for the system version the USB image has; later versions build their own with dkms
+  for k in /usr/lib/modules/*/build; do [[ -f $k/Makefile ]] || continue; v=$(basename "$(dirname "$k")"); rm -rf nct; cp -r "$S/up/nct6687d" nct; make -C "$k" $(grep -q "^CONFIG_CC_IS_CLANG=y" "$k/.config" && echo LLVM=1) M="$srcdir/nct" modules >/dev/null; strip --strip-debug nct/nct6687.ko; mkdir -p "mods/$v"; zstd -qf nct/nct6687.ko -o "mods/$v/nct6687.ko.zst"; done
+}
+package() {
+  local l="$pkgdir/usr/lib/switcher-bc250" u="$pkgdir/usr/lib/systemd/system"
+  install -Dm755 -t "$l" switcher-bc250 "$S"/{helper,hw}; install -Dm644 "$S/mkinitcpio.conf" -t "$l"
+  cp -r "$S/up/smu" mods "$l/"; find "$l/smu" -name __pycache__ -prune -exec rm -r {} +
+  install -Dm644 aml/*.aml -t "$l/acpi"; install -Dm755 "$GOVERNOR" -t "$pkgdir/usr/bin"
+  install -Dm644 "$S"/switcher-bc250{,-fan}.service "$S/up/governor/cyan-skillfish-governor-smu.service" -t "$u"
+  install -Dm644 "$S/up/governor/70-cyan-skillfish-governor.rules" -t "$pkgdir/usr/lib/udev/rules.d"
+  install -Dm644 "$S/up/governor/com.cyanskillfish.Governor.conf" -t "$pkgdir/usr/share/dbus-1/system.d"
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/50-switcher-bc250.preset" <<< $'enable switcher-bc250.service\nenable switcher-bc250-fan.service\nenable cyan-skillfish-governor-smu.service'
+  mkdir -p "$pkgdir/usr/src/nct6687d-1"; install -m644 "$S"/up/nct6687d/{Kbuild,Makefile,nct6687.c,dkms.conf} "$pkgdir/usr/src/nct6687d-1"
+  install -Dm644 "$S/switcher-bc250.desktop" -t "$pkgdir/usr/share/applications"; install -Dm644 "$S/switcher-bc250.png" -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+  local d="$pkgdir/usr/share/licenses/switcher-bc250"; for n in governor smu acpi nct6687d; do install -Dm644 "$S/up/$n/LICENSE" "$d/$n"; done; install -Dm644 "$S"/up/LICENSE.* "$S/../LICENSE" -t "$d"
+}

@@ -1,0 +1,89 @@
+#include "pages.h"
+App app; static Uint32 EV; static std::mutex qm; static std::deque<std::function<void()>> qq;
+void post(std::function<void()> f){{std::lock_guard l(qm);qq.push_back(std::move(f));}SDL_Event e{};e.type=EV;SDL_PushEvent(&e);}
+void App::gotGames(const Steam&s,const vector<AppE>&a){app.steam=s;app.apps=a;app.home->opened();app.dirty=true;}
+// Steam's first start closes its set-up window long before the next one opens. Say what it's doing instead of showing a quiet Home.
+static void steamSettingUp(){if(!app.launching.empty()||(app.launchKey.rfind("steam:",0)&&app.launchKey.rfind("app:steam",0))||steamReady()||SDL_GetTicks()-app.launchAt>1800000||!steamOn())return;
+  app.main.resize(1);auto s=std::make_shared<LoadS>();s->name="Steam";s->setup=true;app.launching="Steam";app.launchAt=SDL_GetTicks();app.push(s);}
+static void windowsChanged(){Window f=app.front;bool gameFront=false;if(Win*w=App::win(f))gameFront=!App::isSteam(*w);std::erase_if(app.order,[](Window w){return !App::win(w);});std::set<Window> now;Window bring=0;
+  for(auto&w:wins.list){now.insert(w.w);if(wins.known.count(w.w))continue;if(App::isSteam(w)&&(gameFront||(w.title.empty())))continue;bring=w.w;}
+  std::erase_if(wins.known,[&](auto&k){return !now.count(k.first);});for(auto w:now)wins.known[w]=true;
+  if(bring){app.launching.clear();if(app.main.size()>1&&dynamic_cast<LoadS*>(app.main.back().get()))app.main.resize(1);if(app.interactive())app.closeOv();app.returnTo=0;app.setFront(bring);}
+  else if(f&&!App::win(f)){Window n=0;if(!app.order.empty()){Win*w=App::win(app.order.back());if(w&&!App::isSteam(*w))n=w->w;}app.setFront(n);if(!n){app.main.resize(1);app.refreshGames();steamSettingUp();}}
+  else if(app.front)app.applyFront();app.dirty=true;}
+static Uint64 padAt=0;
+static void usedNow(In i){if(i==In::Pad)padAt=SDL_GetTicks();if(gIn==i)return;gIn=i;if(i==In::Mouse)SDL_ShowCursor();else SDL_HideCursor();app.dirty=true;}
+static void nav(const string&b,bool rep){app.gm.hits.clear();app.go.hits.clear();app.lastNav=SDL_GetTicks();app.dirty=true;if(app.booting){if(b=="A"||b=="B")app.boot.t0-=5000;return;}
+  if(app.ov==Ov::Keys){if(app.kb.nav(b)){svc.send("click");sfx.tick("move");}else if(b=="B"){sfx.tick("back");app.closeOv();}return;}
+  if(app.ov==Ov::Modes){navModes(b,rep);return;}if(app.ov==Ov::Menu){if(b=="QAM"){app.openModes();return;}if(b=="Menu"&&!rep){sfx.tick("back");app.closeOv();return;}SP s=app.panel.back();s->nav(b,rep);return;}
+  if(app.front)return;if(b=="QAM"){app.openModes();return;}SP s=app.main.back();s->nav(b,rep);}
+static void service(const string&l){auto v=split(l,' ');const string&k=v[0];app.dirty=true;if(k=="nav"||k=="home"||k=="qam"||k=="qamhold")usedNow(In::Pad);
+  if(k=="nav"&&v.size()>1)nav(v[1],v.size()>2);
+  else if(k=="home"){app.lastNav=SDL_GetTicks();if(app.booting)return;if(app.away)return;if(app.ov!=Ov::None)app.closeOv();else app.openMenu();}
+  else if(k=="qam"){app.lastNav=SDL_GetTicks();if(!app.booting&&!app.away){if(app.ov==Ov::None)app.openModes();}}
+  else if(k=="qamhold"){if(app.front&&app.ov==Ov::None)app.openKeys();}
+  else if(k=="clicked"){app.clickAt=SDL_GetTicks();SDL_AddTimer(180,[](void*,SDL_TimerID,Uint32)->Uint32{post([]{if(app.textOn&&app.front&&app.ov==Ov::None&&SDL_GetTicks()-app.clickAt<700&&conf.get("autoKb",true))app.openKeys();});return 0;},nullptr);}
+  else if(k=="stick"&&v.size()>4){if(auto*t=dynamic_cast<TestS*>(app.main.back().get())){t->lx=atoi(v[1].c_str());t->ly=atoi(v[2].c_str());t->rx=atoi(v[3].c_str());t->ry=atoi(v[4].c_str());}else svc.send("sticks 0");}
+  else if(k=="connected"){app.captured=false;app.applyFront();app.capture();}
+  else if(k=="status"){applyTheme();static std::map<string,bool> low;for(auto&p:svc.pads){bool b=p.battery>=0&&p.battery<=15&&!p.charging;if(b&&!low[p.name])app.note({"Controller",p.name+" is running low",fmt("%d%% left",p.battery),time(nullptr),true});low[p.name]=b;}}
+  else if(k=="shot"&&v.size()>1&&getenv("SWITCHER_TEST"))app.wantShot=l.substr(5);
+  else if(k=="quit"&&getenv("SWITCHER_TEST"))app.running=false;}
+static void drawOver(Gfx&g){Kit k(g);if(app.ov!=Ov::None)g.hit({-g.ox/g.u,-g.oy/g.u,g.W/g.u,g.H/g.u},[](float){app.closeOv();});   // a click next to the menu closes it
+  bool m=app.ov==Ov::Menu;float in=g.m.to("panel",m?1:0,m?260:170);app.panelIn=in;if(in>.001f){g.tx=-760*(1-in);Rect p{-g.ox/g.u-400,-g.oy/g.u,704+g.ox/g.u+400,g.H/g.u};g.fill({704,p.y,14,p.h},0,{0,0,0,.12f*in});g.fill(p,0,L.panel);auto&s=app.panel.back();s->draw(g,k,true);g.tx=0;g.unclip();}
+  float md=g.m.to("modes",app.ov==Ov::Modes?1:0,app.ov==Ov::Modes?300:140);if(md>.001f){drawModes(g,k,md);app.panelIn=std::max(app.panelIn,md);}
+  float kb=g.m.to("keys",app.ov==Ov::Keys?1:0,220);if(kb>.001f){app.kb.draw(g,k,1080-(Keyboard::H+20)*kb);app.panelIn=std::max(app.panelIn,kb);}
+  if(!app.toasts.empty()){auto&t=app.toasts.back();float a=(SDL_GetTicks()-t.at)/1000.f,f=ease(cl(a/.2f))*(1-ease(cl((a-3.4f)/.3f)));if(a<.2f||a>3.4f)g.m.busy=true;float w=std::min(k.tw(t.text,28,true),1100.f)+118;Rect r{1824-w,1014-34+(1-ease(cl(a/.2f)))*30,w,68};g.ga=f;g.fill(r,34*std::min(1.f,L.corner*1.2f),fade(L.panel,.95f));k.knob({r.x+12,r.y+10,48,48},t.icon,t.hue);k.tin(t.text,28,true,L.text,{r.x+76,r.y,w-100,r.h});g.ga=1;}}
+static void drawMain(Gfx&g){Kit k(g);if(!app.booting||app.boot.sceneAt>=0){auto&s=app.main.back();bool raw=s->raw()||s==app.home;if(!raw)backdrop(g,.45f);float in=raw?1:g.m.from("in",0,1,260);g.tx=(1-in)*70;g.ga=in;s->draw(g,k,false);g.tx=0;g.ga=1;}
+  if(app.booting){app.boot.draw(g);if(app.boot.over){app.booting=false;app.dirty=true;app.capture();}}}
+static bool makeWin(Gfx&g,const char*title,bool over){SDL_PropertiesID p=SDL_CreateProperties();SDL_SetStringProperty(p,SDL_PROP_WINDOW_CREATE_TITLE_STRING,title);int w=1920,h=1080;const SDL_DisplayMode*m=SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());if(m){w=m->w;h=m->h;}if(wins.d&&wins.gs){w=DisplayWidth(wins.d,DefaultScreen(wins.d));h=DisplayHeight(wins.d,DefaultScreen(wins.d));}SDL_SetNumberProperty(p,SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER,w);SDL_SetNumberProperty(p,SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER,h);SDL_SetBooleanProperty(p,SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN,true);SDL_SetBooleanProperty(p,SDL_PROP_WINDOW_CREATE_TRANSPARENT_BOOLEAN,over);SDL_SetBooleanProperty(p,SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN,over);if(!over&&!wins.gs)SDL_SetBooleanProperty(p,SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN,true);
+  g.win=SDL_CreateWindowWithProperties(p);SDL_DestroyProperties(p);if(!g.win){SDL_Log("window: %s",SDL_GetError());return false;}g.r=SDL_CreateRenderer(g.win,nullptr);if(!g.r){SDL_Log("renderer: %s",SDL_GetError());return false;}SDL_SetRenderVSync(g.r,over?0:1);SDL_SetRenderDrawBlendMode(g.r,SDL_BLENDMODE_BLEND);SDL_Log("%s: %dx%d, %s",title,w,h,SDL_GetRendererName(g.r));return true;}
+static Window xid(Gfx&g){return (Window)SDL_GetNumberProperty(SDL_GetWindowProperties(g.win),SDL_PROP_WINDOW_X11_WINDOW_NUMBER,0);}
+static void takeShot(Gfx&g,const string&f){SDL_Surface*s=SDL_RenderReadPixels(g.r,nullptr);if(s){SDL_Surface*q=SDL_ConvertSurface(s,SDL_PIXELFORMAT_RGBA32);IMG_SavePNG(q,f.c_str());SDL_DestroySurface(q);SDL_DestroySurface(s);}}
+int main(int c,char**v){for(int i=1;i<c;i++)if(!strcmp(v[i],"--single"))app.single=true;signal(SIGPIPE,SIG_IGN);XInitThreads();XSetErrorHandler([](Display*,XErrorEvent*){return 0;});
+  if(!app.single)SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"x11");SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR,"0");SDL_SetHint(SDL_HINT_APP_ID,"switcher-os");SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"0");
+  if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO)&&!SDL_Init(SDL_INIT_VIDEO)){SDL_Log("SDL: %s",SDL_GetError());return 1;}TTF_Init();EV=SDL_RegisterEvents(1);
+  gFonts.dir=env("SWITCHER_DATA","/usr/share/switcher-os")+"/fonts";conf.load();gStill=conf.get("still",false);sfx.on=conf.get("sfx",true)&&SDL_WasInit(SDL_INIT_AUDIO);{string t=themeSet();L=findLook(t=="Match"?"Switcher":t);}
+  perfStart();setenv("GTK_IM_MODULE","switcher",1);
+  if(!app.single){wins.start();if(!wins.gs)app.single=true;}
+  if(!makeWin(app.gm,"Switcher OS",false))return 1;SDL_HideCursor();
+  if(!app.single){if(!makeWin(app.go,"Switcher OS menu",true))app.single=true;else{app.mainXid=xid(app.gm);app.overXid=xid(app.go);wins.put("STEAM_OVERLAY",1,app.overXid);app.overlayProps();SDL_ShowWindow(app.go.win);app.lastOpacity=9;app.lastFocus=9;app.overlayProps();app.go.clear({0,0,0,0});SDL_RenderPresent(app.go.r);wins.front(app.mainXid);}}
+  app.home=std::make_shared<HomeS>();app.main={app.home};app.panel={std::make_shared<MenuS>()};wins.changed=windowsChanged;gPress=[](const string&b){nav(b,false);};svc.onLine=service;svc.start();textWatch.got=[](bool on){app.textOn=on;};textWatch.start();bus.got=[](Note n){app.note(n);app.refreshGames();};bus.start();
+  st.battery();st.network();st.blue();st.sound();st.soundDevs();applyScreen();app.refreshGames();app.boot.sound=[]{sfx.boot();};if(conf.get("boot",true)&&!getenv("SWITCHER_NOBOOT"))app.boot.start();else app.booting=false;app.capture();if(conf.get("replay",false)&&have("gpu-screen-recorder")&&!app.single)startGsr(true);
+  if(st.live&&conf.first)SDL_AddTimer(6000,[](void*,SDL_TimerID,Uint32)->Uint32{post([]{app.toast("You're trying Switcher OS from the USB stick. To keep it, pick Install in Apps",I_info,Blue);});return 0;},nullptr);
+  Uint64 lastPoll=0,readyAt=SDL_GetTicks()+1200,lastMin=0,minute=0;bool overShown=true;app.lastNav=SDL_GetTicks();
+  while(app.running)try{SDL_Event e;bool anim=app.gm.m.busy||app.go.m.busy;int wait=anim||app.dirty?0:1000;if(!anim&&!app.dirty){auto now=time(nullptr);wait=std::min<int>(wait*20,(int)((60-now%60)*1000));int ev=app.ov==Ov::Menu?app.panel.back()->every():app.front?0:app.main.back()->every();if(ev)wait=std::min(wait,ev);if(!app.toasts.empty()||sfx.s)wait=std::min(wait,250);if(!app.launching.empty())wait=std::min(wait,1000);}
+    bool got=wait?SDL_WaitEventTimeout(&e,wait):SDL_PollEvent(&e);for(;got;got=SDL_PollEvent(&e)){if(e.type==SDL_EVENT_QUIT)app.running=false;else if(app.single&&(e.type==SDL_EVENT_WINDOW_FOCUS_LOST||e.type==SDL_EVENT_WINDOW_FOCUS_GAINED)){bool a=e.type==SDL_EVENT_WINDOW_FOCUS_LOST;if(a!=app.away){app.away=a;if(a){if(!app.launchKey.empty())app.awayKey=app.launchKey;app.closeOv();app.launching.clear();if(app.main.size()>1&&dynamic_cast<LoadS*>(app.main.back().get()))app.main.resize(1);}else{app.refreshGames();steamSettingUp();}app.applyFront();app.capture();app.dirty=true;}}else if(e.type==SDL_EVENT_WINDOW_EXPOSED||e.type==SDL_EVENT_WINDOW_RESIZED||e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)app.dirty=true;
+      else if(e.type==SDL_EVENT_RENDER_DEVICE_RESET||e.type==SDL_EVENT_RENDER_TARGETS_RESET){app.gm.drop();app.go.drop();app.dirty=true;}
+      else if(e.type==SDL_EVENT_MOUSE_MOTION){static float far=0;static Uint64 last=0;Uint64 n=SDL_GetTicks();if(n-last>500)far=0;last=n;far+=std::fabs(e.motion.xrel)+std::fabs(e.motion.yrel);if(far>12&&n-padAt>2000&&!app.booting)usedNow(In::Mouse);}
+      else if(e.type==SDL_EVENT_MOUSE_WHEEL){if(!app.booting&&e.wheel.y){usedNow(In::Mouse);nav(e.wheel.y>0?"Up":"Down",true);}}
+      else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN){usedNow(In::Mouse);app.lastNav=SDL_GetTicks();if(app.booting)nav("A",false);else if(e.button.button==SDL_BUTTON_RIGHT){if(app.ov!=Ov::None||app.main.size()>1)nav("B",false);}
+        else if(static Scr*was=nullptr;e.button.button==SDL_BUTTON_LEFT){Scr*top=app.ov==Ov::Menu?app.panel.back().get():app.main.back().get();if(e.button.clicks>1&&top!=was)continue;was=top;   // the second half of a double click never reaches the screen that the first half opened
+          Gfx&g=!app.single&&e.button.windowID==SDL_GetWindowID(app.go.win)?app.go:app.gm;float d=SDL_GetWindowPixelDensity(g.win);SDL_FPoint p{e.button.x*d,e.button.y*d};std::function<void(float)> f;for(auto&h:g.hits)if(SDL_PointInRectFloat(&p,&h.r))f=h.f;if(f){f(p.x);app.gm.hits.clear();app.go.hits.clear();app.dirty=true;}}}
+      else if(e.type==SDL_EVENT_KEY_DOWN){usedNow(In::Keys);app.lastNav=SDL_GetTicks();static const std::map<SDL_Keycode,const char*> m{{SDLK_UP,"Up"},{SDLK_DOWN,"Down"},{SDLK_LEFT,"Left"},{SDLK_RIGHT,"Right"},{SDLK_RETURN,"A"},{SDLK_KP_ENTER,"A"},{SDLK_ESCAPE,"B"},{SDLK_BACKSPACE,"X"},{SDLK_DELETE,"X"},{SDLK_INSERT,"Y"},{SDLK_F2,"View"},{SDLK_F3,"QAM"},{SDLK_PAGEUP,"LB"},{SDLK_PAGEDOWN,"RB"},{SDLK_MENU,"Menu"},{SDLK_F1,"Menu"},{SDLK_TAB,"RB"}};
+        auto*t=dynamic_cast<Type*>(app.main.back().get());if(t&&t->kbOn&&app.ov==Ov::None&&!app.booting){auto q=e.key.key;if(q==SDLK_BACKSPACE)t->kb.key("Backspace",0);else if(q==SDLK_RETURN)t->kb.done();else if(q==SDLK_ESCAPE)nav("B",false);else if(e.key.mod&SDL_KMOD_CTRL){}else{SDL_Keycode ch=SDL_GetKeyFromScancode(e.key.scancode,e.key.mod,false);if(ch>=32&&ch<0x110000&&ch!=127)t->text+=u8((int)ch);}app.dirty=true;}
+        else if(e.key.key==SDLK_LGUI||e.key.key==SDLK_HOME){if(!e.key.repeat){Uint64 pad=padAt;service("home");padAt=pad;usedNow(In::Keys);}}else if(auto i=m.find(e.key.key);i!=m.end())nav(i->second,e.key.repeat);}}
+    for(;;){std::function<void()> f;{std::lock_guard l(qm);if(qq.empty())break;f=std::move(qq.front());qq.pop_front();}f();app.dirty=true;}
+    Uint64 t=SDL_GetTicks();if(t>=readyAt)app.boot.ready=true;if(static Uint64 net=0;(!st.online||!st.inet.empty())&&t<120000&&t-net>5000&&!app.front&&!app.away){net=t;st.network();}   // the connection often comes up after Home does
+   if(time(nullptr)/60!=(time_t)minute){minute=time(nullptr)/60;st.battery();if(!app.front&&!app.away)st.network();app.dirty=true;static bool had=State::bcApp();if(bool h=State::bcApp();h!=had){had=h;app.refreshGames();}int sl=st.bc?0:conf.get("sleep",0);if(sl&&!app.front&&t-app.lastNav>(Uint64)sl*60000&&app.launching.empty()&&t-lastMin>60000){lastMin=t;app.lastNav=t;run({"systemctl","suspend"});}}
+    {Scr*s=app.ov==Ov::Menu?app.panel.back().get():app.front?nullptr:app.main.back().get();if(s&&s->every()&&t-lastPoll>=(Uint64)s->every()){lastPoll=t;s->poll();}}
+    {static string f;static Uint64 look=0,ended=0;if(app.launching.empty()){if(!f.empty()){unlink(f.c_str());f.clear();}}
+      else if(t-look>1000){look=t;if(f!=endedFile()){if(!f.empty())unlink(f.c_str());f=endedFile();ended=0;}
+        if(string r=slurp(f);!r.empty()){bool ok=atoi(r.c_str())==0,win=!app.launchKey.rfind("app:win-",0),viaSteam=!app.launchKey.rfind("steam:",0)||!app.launchKey.rfind("app:steam",0);if(!ended)ended=t;
+          // a program that hands over to one that's already open ends well at once, and its window follows
+          bool on=viaSteam&&steamOn();
+          if(!ok||win||(!on&&t-ended>(viaSteam?4000:15000))){string n=app.launching;ok=ok&&win;app.launching.clear();if(dynamic_cast<LoadS*>(app.main.back().get()))app.main.resize(1);app.toast(ok?n+" has finished":n+" didn't open",ok?I_check:I_warn,ok?Green:Red);app.refreshGames();app.dirty=true;}}}}
+    if(auto*l=dynamic_cast<LoadS*>(app.main.back().get());l&&l->setup){static Uint64 look=0,seen=0,at=0;if(at!=app.launchAt){at=app.launchAt;seen=at+(steamOn()?0:50000);}if(t>look+2000){look=t;if(steamOn())seen=t;else if(t>seen+8000){app.launching.clear();app.main.resize(1);app.toast("Steam didn't open",I_warn,Red);app.refreshGames();app.dirty=true;}}}
+    if(auto*l=dynamic_cast<LoadS*>(app.main.back().get());!app.launching.empty()&&t-app.launchAt>(l&&l->setup?1800000u:240000u)){app.launching.clear();if(dynamic_cast<LoadS*>(app.main.back().get())){app.main.resize(1);app.toast("It didn't open",I_warn,Red);}}if(!app.launching.empty()&&t-app.launchAt>45000&&t-app.launchAt<47000)app.dirty=true;
+    if(t=SDL_GetTicks();!app.toasts.empty()&&t-app.toasts.back().at>3750){app.toasts.clear();app.overlayProps();app.dirty=true;}else if(!app.toasts.empty()&&t-app.toasts.back().at>3380)app.dirty=true;
+    sfx.idle();int ws;while(app.rec>0&&waitpid(app.rec,&ws,WNOHANG)==app.rec){app.rec=0;if(WIFEXITED(ws)&&WEXITSTATUS(ws))app.toast("The recording stopped",I_warn,Red);app.replay=false;}while(waitpid(-1,&ws,WNOHANG)>0&&false){}
+    if(!(app.dirty||app.gm.m.busy||app.go.m.busy))continue;app.dirty=false;Uint64 f0=SDL_GetTicks();
+    if(app.single){app.gm.begin();app.gm.clear(L.ink);drawMain(app.gm);drawOver(app.gm);if(!app.wantShot.empty()){takeShot(app.gm,app.wantShot);app.wantShot.clear();}SDL_RenderPresent(app.gm.r);}
+    else{if(!app.front){app.gm.begin();app.gm.clear(L.ink);drawMain(app.gm);if(!app.wantShot.empty()&&app.ov==Ov::None){takeShot(app.gm,app.wantShot);app.wantShot.clear();}SDL_RenderPresent(app.gm.r);}else app.gm.m.busy=false;
+      bool need=app.ov!=Ov::None||app.panelIn>.001f||!app.toasts.empty();if(need||overShown){app.go.begin();app.go.clear({0,0,0,0});drawOver(app.go);if(!app.wantShot.empty()){takeShot(app.go,app.wantShot);app.wantShot.clear();}SDL_RenderPresent(app.go.r);overShown=need;if(app.front&&app.go.m.busy)SDL_Delay(6);}else app.go.m.busy=false;app.overlayProps();}
+    // Slow frames mean the processor is drawing (no graphics driver): leave it time for other work, above all while a job runs.
+    // After a few in a row the loading picture stands still, too.
+    Uint64 c=SDL_GetTicks()-f0;static int slow=0;if(c>60)slow=std::min(slow+1,8);else if(c<25)slow=std::max(slow-1,0);if(slow>=6)gSlow=true;else if(!slow)gSlow=false;
+    if(c>28)SDL_Delay((Uint32)std::min<Uint64>(c*(dynamic_cast<Job*>(app.main.back().get())?3:1),gSlow?1200:350));
+  }catch(const std::exception&x){   // one screen's trouble must never close the whole shell
+    SDL_Log("screen error: %s",x.what());if(app.main.size()>1)app.main.resize(1);app.closeOv();app.launching.clear();app.toast("That screen had a problem",I_warn,Red);app.dirty=true;}
+  if(app.rec>0)kill(app.rec,SIGINT);svc.send("capture 0");SDL_Quit();fflush(nullptr);_exit(0);}   // not return: the picture loader still waits for work, and tidying up under it could hang for good

@@ -1,0 +1,4 @@
+// The "Return to Switch Mode" button on the desktop may start Switch Mode without a password.
+polkit.addRule(function(a, s) {
+  if (a.id == "org.freedesktop.systemd1.manage-units" && a.lookup("unit") == "switch-mode.service" && a.lookup("verb") == "start" && s.local && s.active) return polkit.Result.YES;
+});

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Use Switch Mode
+Comment=Start this PC in Switch Mode instead of the login screen or Gaming Mode
+Exec=pkexec /usr/bin/switch-mode-setup enable
+Icon=switcher-os
+Categories=System;
+Terminal=false

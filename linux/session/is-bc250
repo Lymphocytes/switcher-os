@@ -1,0 +1,5 @@
+#!/bin/bash
+# Says yes (0) when this PC is an AMD BC-250: by its graphics chip (1002:13fe) or by the board's own name.
+for d in /sys/bus/pci/devices/*; do [[ $(<"$d/vendor") == 0x1002 && $(<"$d/device") == 0x13fe ]] && exit 0; done 2>/dev/null
+for f in board_name product_name; do read -r n < /sys/class/dmi/id/$f && [[ ${n^^} =~ BC-?250 ]] && exit 0; done 2>/dev/null
+exit 1

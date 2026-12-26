@@ -1,0 +1,5 @@
+#!/bin/bash
+# Runs inside gamescope or cage: hands the screen's address to background services, then starts the shell.
+export SDL_AUDIODRIVER=pipewire
+dbus-update-activation-environment --systemd DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null
+exec /usr/lib/switcher-os/switcher-shell "$@"

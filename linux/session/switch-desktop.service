@@ -1,0 +1,32 @@
+[Unit]
+Description=Desktop, started from Switch Mode
+After=systemd-user-sessions.service switcherd.service systemd-logind.service dbus.service getty@tty1.service plymouth-quit.service
+Wants=dbus.socket systemd-logind.service
+Conflicts=getty@tty1.service display-manager.service switch-mode.service
+ConditionPathExists=/dev/tty0
+OnSuccess=switch-mode.service
+OnFailure=switch-mode.service
+[Service]
+Type=simple
+# User= comes from /etc/systemd/system/switch-mode.service.d/user.conf (switch-mode-setup writes it)
+WorkingDirectory=~
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
+# While this file is there, the controller works as the mouse
+ExecStartPre=+/usr/bin/touch /run/switcher-desktop
+ExecStartPre=-/usr/lib/switcher-os/desktop-setup
+ExecStart=/usr/bin/startplasma-wayland
+ExecStop=-/usr/lib/switcher-os/desktop-stop
+ExecStopPost=-/usr/lib/switcher-os/desktop-stop
+ExecStopPost=+/usr/bin/rm -f /run/switcher-desktop
+Restart=no
+TimeoutStopSec=30

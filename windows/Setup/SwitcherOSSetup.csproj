@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SwitcherOS-Setup</AssemblyName>
+    <RootNamespace>SwitcherOSSetup</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <Version>2.0.2</Version>
+    <!-- Which edition this setup installs. Set at build time with -p:Edition=...; a setup never replaces another edition. -->
+    <Edition Condition="'$(Edition)' == ''">standard</Edition>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="Edition" Value="$(Edition)" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\upgrade-payload.zip" LogicalName="payload.zip" />
+    <EmbeddedResource Include="main-r.ttf" LogicalName="main-r.ttf" />
+    <EmbeddedResource Include="main-b.ttf" LogicalName="main-b.ttf" />
+    <EmbeddedResource Include="pe\SwitcherPE.exe" LogicalName="SwitcherPE.exe" />
+    <EmbeddedResource Include="autounattend.xml" LogicalName="autounattend.xml" />
+    <EmbeddedResource Include="first-start.xml" LogicalName="first-start.xml" />
+    <EmbeddedResource Include="stick-readme.txt" LogicalName="stick-readme.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Where "Report a problem" sends to: -p:ReportMailbox=https://... Without it, reports are only saved on the PC. -->
+    <AssemblyMetadata Include="ReportMailbox" Value="$(ReportMailbox)" Condition="'$(ReportMailbox)' != ''" />
+  </ItemGroup>
+</Project>

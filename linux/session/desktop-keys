@@ -1,0 +1,8 @@
+#!/bin/bash
+# Run by switcherd after a click made with the controller on the desktop: opens the desktop's on-screen keyboard if that click landed in a text box.
+exec 9>/run/switcher-desktop-keys; flock -n 9 || exit 0
+sleep .3; u=$(systemctl show -P User switch-desktop.service); id=$(id -u "$u" 2>/dev/null) || exit 0
+vk() { timeout 3 runuser -u "$u" -- env XDG_RUNTIME_DIR=/run/user/$id busctl --user "$1" org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard "${@:2}"; }
+mapfile -t v < <(vk get-property active visible 2>/dev/null)
+[[ ${v[0]} == "b true" && ${v[1]} == "b false" ]] && vk call forceActivate
+exit 0

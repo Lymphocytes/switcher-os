@@ -1,0 +1,9 @@
+{
+  "ShellMode": false,
+  "PinnedApps": [
+    { "Name": "File Explorer", "Id": "Microsoft.Windows.Explorer" }
+  ],
+  "Profiles": [
+    { "Name": "Default", "Executables": [], "Mode": "Xbox" }
+  ]
+}

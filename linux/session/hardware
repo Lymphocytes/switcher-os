@@ -1,0 +1,9 @@
+#!/bin/bash
+# Gives a BC-250 its own program, from the copy that comes with Switcher OS. On every other PC it does nothing.
+export PATH=/usr/bin LC_ALL=C.UTF-8
+/usr/lib/switcher-os/is-bc250 || exit 0
+f=$(ls /usr/share/switcher-os/extra/switcher-bc250-*.pkg.tar.zst 2>/dev/null | tail -1); [[ -f $f ]] || exit 0
+new=$(pacman -Qp "$f" | awk '{print $2}'); old=$(pacman -Q switcher-bc250 2>/dev/null | awk '{print $2}')
+[[ -z $old && -e /etc/switcher-os/no-bc250 ]] && exit 0   # removed on purpose
+[[ -n $old ]] && (( $(vercmp "$new" "$old") <= 0 )) && exit 0
+pacman -U --noconfirm "$f"

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Switch Mode: gamescope with the Switcher OS shell in it. Comes back by itself when it ends.
+# When the graphics card can't run gamescope, the shell runs in the small "cage" compositor instead.
+# The login passes on a right (cap_wake_alarm) that Steam's sandbox refuses, so start again without it
+[[ -n ${SWITCHER_NOCAPS:-} ]] || SWITCHER_NOCAPS=1 exec setpriv --inh-caps=-all --ambient-caps=-all "$0" "$@"
+unset SWITCHER_NOCAPS
+export XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=switch-mode DESKTOP_SESSION=switch-mode
+export QT_QPA_PLATFORM=xcb GDK_BACKEND=x11 SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0 ENABLE_GAMESCOPE_WSI=1 vk_xwayland_wait_ready=false
+export GAMESCOPE_DISABLE_ASYNC_FLIPS=1 VKD3D_SWAPCHAIN_LATENCY_FRAMES=3 GTK_IM_MODULE=switcher _JAVA_AWT_WM_NONREPARENTING=1
+if [[ -f /etc/switcher-bc250/game.env ]]; then set -a; . /etc/switcher-bc250/game.env; set +a; fi   # set in the BC-250 program
+ulimit -n 524288 2>/dev/null
+L=/usr/lib/switcher-os; conf="${XDG_CONFIG_HOME:-$HOME/.config}/switcher-os/config.json"
+val() { jq -r "(.$1 // $2)|tostring" "$conf" 2>/dev/null || echo "$2"; }
+say() { echo "$*" | systemd-cat -t switch-mode; }
+mkdir -p "$(dirname "$conf")"
+bad=0
+[[ -e /dev/dri ]] || for i in 1 2 3 4 5 6 7 8 9 10; do sleep .5; [[ -e /dev/dri ]] && break; done
+grep -qw switcher.simple /proc/cmdline && bad=2
+while :; do
+  start=$SECONDS
+  if (( bad < 2 )); then
+    a=(--xwayland-count 1 --hide-cursor-delay 3000 --default-touch-mode 4)
+    w=$(val resW 0); h=$(val resH 0); hz=$(val hz 0)
+    [[ $w =~ ^[1-9][0-9]*$ && $h =~ ^[1-9][0-9]*$ ]] && a+=(-W "$w" -H "$h")
+    [[ $hz =~ ^[1-9][0-9]*$ ]] && a+=(-r "$hz")
+    [[ $(val hdr false) == true ]] && a+=(--hdr-enabled)
+    [[ $(val vrr false) == true ]] && a+=(--adaptive-sync)
+    say "starting gamescope ${a[*]}"
+    gamescope "${a[@]}" -- $L/run-shell 2>&1 | systemd-cat -t switch-mode
+    rc=${PIPESTATUS[0]}; took=$((SECONDS-start)); say "gamescope ended: $rc after ${took}s"
+    if (( took < 15 && rc != 0 )); then ((bad++)); else bad=0; fi
+  else
+    say "starting the simple mode"
+    # gamescope's Vulkan layer stops every program that starts without gamescope
+    env -u ENABLE_GAMESCOPE_WSI -u QT_QPA_PLATFORM -u GDK_BACKEND LP_NUM_THREADS=$(( ($(nproc)+1)/2 )) WLR_RENDERER_ALLOW_SOFTWARE=1 cage -s -- $L/run-shell --single 2>&1 | systemd-cat -t switch-mode
+    say "the simple mode ended after $((SECONDS-start))s"
+  fi
+  (( SECONDS-start < 5 )) && sleep 2
+done

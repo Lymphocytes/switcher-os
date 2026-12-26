@@ -1,0 +1,16 @@
+bin/
+obj/
+dist/
+upgrade-payload.zip
+windows/Setup/pe/SwitcherPE.exe
+.gradle/
+.kotlin/
+build/
+local.properties
+*.keystore
+*.jks
+*.apk
+*.user
+.vs/
+.idea/
+__pycache__/

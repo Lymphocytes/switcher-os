@@ -1,0 +1,149 @@
+#!/bin/bash
+# The system jobs the shell may ask for. switcherd runs this as root with a fixed list of jobs; nothing here takes a free-form command.
+# Lines that start with "% <number> <text>" move the progress bar.
+set -uo pipefail; export LC_ALL=C.UTF-8 PATH=/usr/bin
+D=${SWITCHER_ETC:-/etc/switcher-os}
+step() { echo "% $1 $2"; }
+die() { echo "$*"; exit 1; }
+# The first download sets up the keys that packages are checked with. The mark stays when the PC is switched off halfway, and then it starts over.
+keys() {
+  local g=/etc/pacman.d/gnupg w=/etc/pacman.d/gnupg.unfinished
+  [[ ! -e $w ]] || rm -rf $g
+  [[ -s $g/pubring.gpg || -s $g/pubring.kbx ]] || { step 3 "Preparing safe downloads"; touch $w; { pacman-key --init && pacman-key --populate; } >/dev/null 2>&1 && rm -f $w || die "Safe downloads couldn't be set up"; }
+}
+ALLOWED=" steam brave-bin heroic-games-launcher-bin lutris protonplus discord spotify-launcher mangohud lib32-mangohud gpu-screen-recorder desktop windows proton-cachyos-slr noto-fonts-cjk nordvpn "
+DESKTOP=(plasma-desktop plasma-workspace kwin plasma-nm plasma-pa bluedevil powerdevil kscreen dolphin konsole xdg-desktop-portal-kde plasma-keyboard)
+pac() { # pac <from%> <to%> <args>: pacman with its progress on the bar
+  local a=$1 b=$2; shift 2
+  stdbuf -oL pacman --noconfirm "$@" 2>&1 | stdbuf -oL tr '\r' '\n' | while IFS= read -r l; do
+    if [[ $l =~ \(\ *([0-9]+)/([0-9]+)\)\ (.*) ]]; then n=${BASH_REMATCH[1]} m=${BASH_REMATCH[2]} t=${BASH_REMATCH[3]}; (( m > 0 )) && step $(( a + (b-a)/2 + (b-a)/2*n/m )) "${t%% \[*}"
+    elif [[ $l == *"downloading..."* ]]; then step $(( a + (b-a)/4 )) "Downloading ${l%% downloading*}"
+    elif [[ -n ${l// } ]]; then echo "$l"; fi
+  done; return "${PIPESTATUS[0]}"
+}
+part() { [[ $1 =~ [0-9]$ ]] && echo "${1}p$2" || echo "$1$2"; }
+
+install_os() {
+  local n=$1 d=/dev/$1 T=/run/switcher-install src=/run/archiso/airootfs
+  [[ $n =~ ^[a-z0-9]+$ && -b $d && $(lsblk -dno TYPE "$d") == disk ]] || die "$n is not a drive"
+  [[ -d $src/usr ]] || die "This only works from the USB stick"
+  if lsblk -nro MOUNTPOINTS "$d" | grep -q /run/archiso; then die "That is the USB stick itself"; fi
+  # with enough memory the stick is let go after the start, so its mount point alone doesn't give it away
+  [[ $(blkid -p -s TYPE -o value "$d" 2>/dev/null) != iso9660 ]] || die "That is a USB stick with a system image on it"
+  (( $(blockdev --getsize64 "$d") >= 20000000000 )) || die "The drive is too small. 20 GB is the least"
+  exec 9>/run/switcher-install.lock; flock -n 9 || die "An installation is already running"
+  trap 'umount -R /run/switcher-install 2>/dev/null' EXIT
+  step 1 "Preparing the drive"
+  lsblk -nrpo NAME "$d" | tail -n +2 | while read -r p; do swapoff "$p" 2>/dev/null; umount "$p" 2>/dev/null; done
+  if lsblk -nro MOUNTPOINTS "$d" | grep -q .; then die "The drive is in use"; fi
+  wipefs -aq "$d" || die "The drive can't be written"
+  printf 'label: gpt\nsize=2GiB, type=U, name="SWITCHER_ESP"\ntype=L, name="switcher-os"\n' | sfdisk -q -w always -W always "$d" || die "The drive couldn't be divided up"
+  udevadm settle; local e r; e=$(part "$d" 1); r=$(part "$d" 2); for _ in {1..20}; do [[ -b $r ]] && break; sleep .3; done
+  mkfs.fat -F32 -n SWITCHERESP "$e" >/dev/null && mkfs.btrfs -qf -L switcher-os "$r" || die "The drive couldn't be formatted"
+  step 4 "Preparing the drive"
+  mkdir -p $T && mount "$r" $T || die "The new drive couldn't be opened"
+  for s in @ @home @log @pkg; do btrfs -q subvolume create $T/$s || die "The new drive couldn't be set up"; done; umount $T
+  local o=noatime,compress=zstd:1
+  mount -o $o,subvol=@ "$r" $T && mkdir -p $T/{boot,home,var/log,var/cache/pacman/pkg} && mount -o $o,subvol=@home "$r" $T/home && mount -o $o,subvol=@log "$r" $T/var/log && mount -o $o,subvol=@pkg "$r" $T/var/cache/pacman/pkg && mount -o umask=0077 "$e" $T/boot || die "The new drive couldn't be opened"
+  step 5 "Copying the system"
+  local sfs rc; sfs=$(losetup -nO BACK-FILE "$(findmnt -no SOURCE $src)" 2>/dev/null); prog() { stdbuf -oL tr '\r' '\n' | while IFS= read -r l; do if [[ $l =~ ([0-9]+)%? ]] && [[ $l =~ ^[[:space:]0-9,.%B]+([kKMG]?B/s.*)?$ ]]; then [[ $l =~ ([0-9]+)% ]] || [[ $l =~ ([0-9]+) ]]; step $(( 5 + BASH_REMATCH[1]*75/100 )) "Copying the system"; elif [[ -n ${l// } ]]; then echo "$l"; fi; done; }
+  # straight from the packed file on every processor core: many times quicker than file by file
+  if [[ -r $sfs ]] && command -v unsquashfs >/dev/null; then unsquashfs -f -percentage -dest $T -excludes "$sfs" boot 2>&1 | prog; rc=${PIPESTATUS[0]}
+  else rsync -aHAX --info=progress2 --no-inc-recursive '--exclude=/boot/*' $src/ $T/ 2>&1 | prog; rc=${PIPESTATUS[0]}; fi
+  step 81 "Setting up the start"
+  # leave behind what only the USB stick needs
+  rm -rf $T/etc/mkinitcpio.conf.d/archiso.conf $T/etc/switcher-os/live $T/etc/systemd/system/switcher-live.service $T/etc/systemd/system/multi-user.target.wants/{switcher-live,switcher-savelogs}.service $T/version $T/root/.[!.]* 2>/dev/null
+  rm -f $T/etc/machine-id; : > $T/etc/machine-id
+  # keep what was set up while trying it: Wi-Fi, time zone, name, look
+  mkdir -p $T/etc/NetworkManager/system-connections; cp -a /etc/NetworkManager/system-connections/. $T/etc/NetworkManager/system-connections/ 2>/dev/null
+  cp -a /etc/localtime /etc/hostname $T/etc/ 2>/dev/null; mkdir -p $T/var/lib/bluetooth; cp -a /var/lib/bluetooth/. $T/var/lib/bluetooth/ 2>/dev/null
+  # Windows keeps the PC's clock in local time. Without Windows, use UTC like other Linux systems
+  efibootmgr 2>/dev/null | grep -q 'Windows Boot Manager' || rm -f $T/etc/adjtime
+  local u; u=$(cat $T/etc/switcher-os/user); local h=/home/$u
+  mkdir -p "$T$h/.config" && [[ -d $h/.config/switcher-os ]] && cp -a "$h/.config/switcher-os" "$T$h/.config/"
+  arch-chroot $T chown -R "$u:$u" "$h"
+  local ru eu; ru=$(blkid -s UUID -o value "$r"); eu=$(blkid -s UUID -o value "$e"); [[ -n $ru && -n $eu ]] || die "The new drive has no name"
+  { for m in "/ @" "/home @home" "/var/log @log" "/var/cache/pacman/pkg @pkg"; do set -- $m; echo "UUID=$ru $1 btrfs $o,subvol=$2 0 0"; done; echo "UUID=$eu /boot vfat umask=0077 0 2"; } > $T/etc/fstab
+  local k; k=$(ls -d $T/usr/lib/modules/*/vmlinuz | tail -1); [[ -f $k ]] || die "The kernel is missing"
+  install -m644 "$k" $T/boot/vmlinuz-linux-cachyos
+  mkdir -p $T/etc/mkinitcpio.d $T/etc/mkinitcpio.conf.d
+  printf 'ALL_kver="/boot/vmlinuz-linux-cachyos"\nPRESETS=("default")\ndefault_image="/boot/initramfs-linux-cachyos.img"\n' > $T/etc/mkinitcpio.d/linux-cachyos.preset
+  printf 'MODULES=(btrfs)\nHOOKS=(base systemd autodetect microcode modconf kms keyboard block filesystems)\n' > $T/etc/mkinitcpio.conf.d/switcher.conf
+  # drivers for every PC, not only this one, so the drive can move to another
+  sed -i 's/ autodetect//' $T/etc/mkinitcpio.conf.d/switcher.conf
+  step 83 "Checking what this PC is"; arch-chroot $T /usr/lib/switcher-os/hardware 2>&1 | grep -iE "error|warning"
+  step 84 "Making the start files"; arch-chroot $T mkinitcpio -P 2>&1 | grep -vE '^(==>|  ->)' ; [[ -s $T/boot/initramfs-linux-cachyos.img ]] || die "The start files couldn't be made"
+  step 94 "Making it start by itself"
+  arch-chroot $T bootctl install --esp-path=/boot 2>&1 | grep -iE 'error|fail'
+  [[ -f $T/boot/EFI/BOOT/BOOTX64.EFI ]] || die "The start menu couldn't be set up"
+  mkdir -p $T/boot/loader/entries; printf 'default switcher-os.conf\ntimeout 0\nconsole-mode max\n' > $T/boot/loader/loader.conf
+  local q="quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog"
+  printf 'title Switcher OS\nlinux /vmlinuz-linux-cachyos\ninitrd /initramfs-linux-cachyos.img\noptions root=UUID=%s rootflags=subvol=@ rw %s\n' "$ru" "$q" > $T/boot/loader/entries/switcher-os.conf
+  printf 'title Switcher OS, simple graphics\nlinux /vmlinuz-linux-cachyos\ninitrd /initramfs-linux-cachyos.img\noptions root=UUID=%s rootflags=subvol=@ rw switcher.simple %s\n' "$ru" "$q" > $T/boot/loader/entries/switcher-os-simple.conf
+  # make this the first thing the PC starts (Windows on another drive stays in the PC's start menu, and in Power here)
+  if [[ -d /sys/firmware/efi/efivars ]]; then
+    mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+    efibootmgr 2>/dev/null | sed -nE 's/^Boot([0-9A-F]{4})\*? Switcher OS(\t.*)?$/\1/p' | while read -r b; do efibootmgr -q -b "$b" -B; done
+    efibootmgr -q -c -d "$d" -p 1 -L "Switcher OS" -l '\EFI\systemd\systemd-bootx64.efi' || echo "The PC's own start list couldn't be changed. If it doesn't start by itself, pick this drive in the PC's start menu."
+  fi
+  step 97 "Finishing"; sync; umount -R $T || die "The new drive is still busy"; step 100 "Done"
+}
+
+# NordVPN makes no package for this system. Its own Debian package is fetched from its own servers, checked against
+# the sum in their list, and wrapped as a normal package, so it can be updated and removed like the others.
+NORD=${NORD_REPO:-https://repo.nordvpn.com/deb/nordvpn/debian}
+nordvpn_get() {
+  local w l v f sum u; w=$(mktemp -d /var/tmp/nordvpn.XXXXXX) || die "There's no room for the download"; trap "rm -rf $w" EXIT
+  step 10 "Looking up NordVPN"
+  curl -fsSL --retry 2 "$NORD/dists/stable/main/binary-amd64/Packages" -o $w/list || die "NordVPN's download server can't be reached"
+  l=$(awk -v RS= '/(^|\n)Package: nordvpn(\n|$)/{v="";f="";s="";n=split($0,a,"\n");for(i=1;i<=n;i++){if(a[i]~/^Version: /)v=substr(a[i],10);if(a[i]~/^Filename: /)f=substr(a[i],11);if(a[i]~/^SHA256: /)s=substr(a[i],9)}print v,f,s}' $w/list | sort -V | tail -1)
+  read -r v f sum <<< "$l"; [[ $v =~ ^[0-9][0-9.]*$ && $f =~ ^[A-Za-z0-9_./+-]+$ && $f != *..* && $sum =~ ^[0-9a-f]{64}$ ]] || die "NordVPN's list couldn't be read"
+  [[ $(pacman -Q nordvpn 2>/dev/null) != "nordvpn $v-1" ]] || { step 95 "NordVPN is up to date"; return 0; }
+  step 20 "Downloading NordVPN $v"; curl -fsSL --retry 2 "$NORD/$f" -o $w/n.deb || die "NordVPN couldn't be downloaded"
+  echo "$sum  $w/n.deb" | sha256sum -c --quiet || die "The download is damaged"
+  step 60 "Unpacking"; mkdir -p $w/p/usr/bin $w/p/usr/lib/sysusers.d; bsdtar -xOf $w/n.deb 'data.tar*' | bsdtar -C $w/p -xpf - || die "NordVPN couldn't be unpacked"
+  # this system keeps every program in /usr/bin and every library and service in /usr/lib
+  [[ ! -d $w/p/usr/sbin ]] || { cp -a $w/p/usr/sbin/. $w/p/usr/bin/; rm -r $w/p/usr/sbin; }; [[ ! -d $w/p/lib ]] || { cp -a $w/p/lib/. $w/p/usr/lib/; rm -r $w/p/lib; }; rm -rf $w/p/etc/init.d
+  # what its own Debian set-up script does: a name for the database library that it looks for, its log folder, and no
+  # terminal for the link that brings the sign-in back from the web browser (there is none in Switch Mode)
+  ln -sf ../libsqlite3.so.0 $w/p/usr/lib/nordvpn/libsqlite3.so; chmod 644 $w/p/usr/lib/nordvpn/lib*[!3].so
+  [[ ! -f $w/p/usr/lib/tmpfiles.d/nordvpn.conf ]] || echo 'd /var/log/nordvpn 0750 root nordvpn' >> $w/p/usr/lib/tmpfiles.d/nordvpn.conf
+  [[ ! -f $w/p/usr/share/applications/nordvpn.desktop ]] || sed -i 's/^Terminal=true/Terminal=false/' $w/p/usr/share/applications/nordvpn.desktop
+  rmdir $w/p/etc 2>/dev/null; echo 'g nordvpn - -' > $w/p/usr/lib/sysusers.d/nordvpn.conf; chown -R root:root $w/p; chmod -R go-w $w/p
+  if compgen -G "$w/p/usr/lib/nordvpn/*.so*" >/dev/null; then mkdir -p $w/p/etc/ld.so.conf.d; echo /usr/lib/nordvpn > $w/p/etc/ld.so.conf.d/nordvpn.conf; fi
+  u=$(du -sb $w/p | cut -f1); printf '%s\n' 'pkgname = nordvpn' 'pkgbase = nordvpn' "pkgver = $v-1" 'pkgdesc = NordVPN, repacked from its Debian package by Switcher OS' 'url = https://nordvpn.com' "builddate = $(date +%s)" 'packager = Switcher OS' "size = $u" 'arch = x86_64' 'license = GPL-3.0-only' 'depend = iproute2' 'depend = nftables' 'depend = libxslt' 'depend = libnl' 'depend = libidn2' 'depend = sqlite' 'depend = libcap-ng' 'depend = procps-ng' > $w/p/.PKGINFO
+  (cd $w/p && bsdtar --zstd -cf $w/nordvpn-$v-1-x86_64.pkg.tar.zst .PKGINFO *) || die "NordVPN couldn't be set up"
+  if [[ -d /run/archiso ]]; then pacman -Sy >/dev/null 2>&1; fi
+  pac 70 92 -U $w/nordvpn-$v-1-x86_64.pkg.tar.zst || return 1; ldconfig; systemctl daemon-reload; systemd-sysusers >/dev/null 2>&1; systemd-tmpfiles --create nordvpn.conf >/dev/null 2>&1
+  step 95 "Starting NordVPN"; usermod -aG nordvpn "$(cat $D/user)"; systemctl enable nordvpnd-killswitch.service >/dev/null 2>&1; systemctl enable --now nordvpnd.socket nordvpnd.service 2>&1 || die "NordVPN is installed, but its service didn't start"
+}
+
+# timedatectl also writes the PC's clock when that is kept in local time. That is only right once the time itself is right.
+# While the stick runs, or before the first sync next to Windows, the PC's clock is what is right: keep it and read it again with the new zone.
+timezone() {
+  local win=0; efibootmgr 2>/dev/null | grep -q 'Windows Boot Manager' && win=1
+  if [[ -e $D/live ]] || { (( win )) && [[ ! -e /run/systemd/timesync/synchronized ]]; }; then
+    ln -sfn "/usr/share/zoneinfo/$1" /etc/localtime || die "The time zone couldn't be set"
+    (( ! win )) || { hwclock --systz --localtime; date -s "$(< /sys/class/rtc/rtc0/date) $(< /sys/class/rtc/rtc0/time)" >/dev/null; } || die "The clock couldn't be read"
+    [[ -e $D/live ]] || systemctl --no-block restart systemd-timesyncd
+  else timedatectl set-timezone "$1"; fi
+}
+
+op=${1:-}; shift || true
+case $op in
+  update) keys; step 5 "Looking for updates"; pac 5 95 -Syu || exit 1; if pacman -Qi nordvpn 2>/dev/null | grep -q "Packager.*Switcher OS"; then (nordvpn_get) || echo "NordVPN wasn't updated"; fi; [[ -x /usr/bin/flatpak ]] && { step 98 "Updating Flatpak apps"; flatpak update -y --noninteractive 2>&1; }; step 100 "Done" ;;
+  extra)
+    what=${1:-}; shift || true
+    if [[ ${1:-} == nordvpn ]]; then case $what in install) keys; nordvpn_get || exit 1 ;; remove) step 10 "Removing"; systemctl disable --now nordvpnd.service nordvpnd.socket nordvpnd-killswitch.service >/dev/null 2>&1; chattr -i /var/lib/nordvpn/data/* 2>/dev/null; pac 10 98 -Rns nordvpn || exit 1 ;; esac; step 100 "Done"; exit 0; fi
+    p=(); for x in "$@"; do [[ $ALLOWED == *" $x "* ]] || die "$x isn't on the list"; if [[ $x == desktop ]]; then p+=("${DESKTOP[@]}"); elif [[ $x == windows ]]; then keys; pacman -Sy >/dev/null 2>&1; for y in proton-cachyos-native umu-launcher wine-staging wine-mono wine-gecko winetricks libarchive; do pacman -Si "$y" >/dev/null 2>&1 && p+=("$y"); done; else p+=("$x"); fi; done; (( ${#p[@]} )) || die "Nothing to do"
+    case $what in install) keys; step 5 "Looking it up"; if [[ -d /run/archiso ]]; then pac 5 98 -Sy --needed "${p[@]}"; else pac 5 98 -Syu --needed "${p[@]}"; fi || exit 1 ;; remove) step 10 "Removing"; pac 10 98 -Rns "${p[@]}" || exit 1 ;; *) die "Unknown" ;; esac; step 100 "Done" ;;
+  clean) step 30 "Removing old update files"; pacman -Scc --noconfirm >/dev/null 2>&1; find /var/cache/pacman/pkg -maxdepth 1 -name '*.pkg.tar*' -delete; journalctl --vacuum-size=100M 2>&1 | tail -1; step 100 "Done" ;;
+  timezone) [[ ${1:-} =~ ^[A-Za-z0-9_+/-]+$ && -f /usr/share/zoneinfo/$1 ]] || die "Unknown time zone"; timezone "$1" ;;
+  hostname) [[ ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "That name can't be used"; hostnamectl set-hostname "$1" ;;
+  password) u=$(cat $D/user); [[ -n ${1:-} && ${1} != *$'\n'* ]] || die "No password"; printf '%s:%s\n' "$u" "$1" | chpasswd ;;
+  restart-controller) systemd-run --collect --quiet systemctl restart switcherd ;;
+  desktop) [[ -x /usr/bin/startplasma-wayland ]] || die "The desktop isn't installed"; systemd-run --collect --quiet systemctl start switch-desktop.service ;;
+  windows) b=$(efibootmgr | sed -nE 's/^Boot([0-9A-F]{4})\*? Windows Boot Manager.*/\1/p' | head -1); [[ -n $b ]] || die "Windows isn't on this PC"; efibootmgr -q -n "$b" || die "The PC didn't accept it"; systemctl reboot ;;
+  install-os) install_os "${1:-}" ;;
+  *) die "Unknown job" ;;
+esac

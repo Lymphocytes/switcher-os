@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Switcher OS wallpaper
+Exec=/usr/lib/switcher-os/desktop-first
+OnlyShowIn=KDE;
+NoDisplay=true

@@ -1,0 +1,224 @@
+#!/usr/bin/python3 -I
+"""What only the BC-250's own chips can answer or do. Runs as root, called by helper.
+  hw status            cores and memory split, as "key value" lines
+  hw cores             asks the board to show its two hidden cores after a warm restart
+  hw memory <MB>       sets how much memory the board gives to graphics alone
+  hw fand              follows the fan curve in /etc/switcher-bc250/settings
+The register work follows bc250-core-unlock (rw-r-r-0644), bc250_memcfg (fanoush) and bc250_smu (bc250-collective), all MIT.
+Every write checks first that the board looks exactly as expected, and reads back what it wrote."""
+import glob, os, signal, struct, sys, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SETTINGS = '/etc/switcher-bc250/settings'
+MASK_REG = 0x5A870
+
+
+def die(text):
+    print(text)
+    sys.exit(1)
+
+
+# ---- the two hidden cores
+def smu():
+    sys.path.insert(0, HERE + '/smu')
+    from bc250_smu import Bc250Smu
+    return Bc250Smu(use_flock=True, timeout=5000)
+
+
+def core_mask(s):
+    return s._transport.read_smu_reg(MASK_REG) & 0xFF
+
+
+def unlock_cores(s):
+    before = core_mask(s)
+    if before == 0xFF:
+        print('The two extra cores are already on. They show up after a restart.')
+        return
+    if before != 0x77:
+        die('This board has other cores switched off than usual (%02X), which often means they are broken. Nothing was changed.' % before)
+    s.check_test_message()
+    if s.raw_send(3, 0x98, arg=MASK_REG) != 1:
+        die("The board's power chip refused. Nothing was changed.")
+    time.sleep(.2)
+    if core_mask(s) != 0xFF:
+        die("The board didn't take the change.")
+    print('Done. The two extra cores show up after a restart.')
+
+
+# ---- the memory split, kept by the board's battery
+class Cmos:
+    def __init__(self, path='/dev/port'):
+        self.fd = os.open(path, os.O_RDWR)
+
+    def get(self, off):
+        os.pwrite(self.fd, bytes([off]), 0x72)
+        return os.pread(self.fd, 1, 0x73)[0]
+
+    def put(self, off, v):
+        os.pwrite(self.fd, bytes([off]), 0x72)
+        os.pwrite(self.fd, bytes([v]), 0x73)
+
+
+BASE, SIZE = 0x90, 28
+OWN, ABL = 0x42435041, 0x4C424124
+# offset in the block, size, lowest and highest value the board's own firmware allows
+FIELDS = [(6, 2, 450, 1750), (8, 1, 8, 0x21), (9, 1, 0x15, 0x3A), (10, 1, 8, 0x1B), (11, 1, 8, 0x1B), (12, 1, 0x28, 0x5A),
+          (13, 1, 0, 0x0B), (14, 1, 8, 0x1B), (15, 1, 0, 0x0B), (16, 1, 4, 0x0C), (17, 1, 4, 0x0C), (18, 1, 0, 0x0E), (19, 1, 4, 0x22),
+          (26, 2, 256, 12288)]
+
+
+def checksum(b):
+    return sum(b[6:SIZE]) & 0xFFFF
+
+
+def split_read(c):
+    """The block, or None when it isn't the one this program knows."""
+    b = bytes(c.get(BASE + i) for i in range(SIZE))
+    sig, total = struct.unpack_from('<IH', b)
+    if sig not in (OWN, ABL) or total != checksum(b):
+        return None
+    for off, size, lo, hi in FIELDS:
+        if not lo <= int.from_bytes(b[off:off + size], 'little') <= hi:
+            return None
+    return b
+
+
+def split_write(c, mb):
+    if mb % 16 or not 256 <= mb <= 12288 or mb == 2048:   # boards don't start with exactly 2048
+        die("That amount isn't safe. Nothing was changed.")
+    old = split_read(c)
+    if old is None or split_read(c) != old:
+        die("The board's memory settings look different from what this program knows, so nothing was changed.")
+    new = bytearray(old)
+    struct.pack_into('<H', new, 26, mb)
+    struct.pack_into('<I', new, 0, OWN)
+    struct.pack_into('<H', new, 4, checksum(new))
+    for i, v in enumerate(new):
+        c.put(BASE + i, v)
+    if split_read(c) != bytes(new):
+        for i, v in enumerate(old):
+            c.put(BASE + i, v)
+        die("The board didn't keep the change, so the old values were put back.")
+    print('Done. It takes effect after a restart.')
+
+
+# ---- fans
+def hwmon(*names):
+    for p in sorted(glob.glob('/sys/class/hwmon/hwmon*')):
+        try:
+            if open(p + '/name').read().strip() in names:
+                return p
+        except OSError:
+            pass
+
+
+def num(path):
+    try:
+        return int(open(path).read())
+    except (OSError, ValueError):
+        return None
+
+
+CURVES = {'quiet': [(45, 25), (60, 35), (70, 55), (78, 80), (84, 100)], 'cool': [(40, 40), (55, 60), (65, 80), (75, 100)]}
+
+
+def duty(mode, temp):
+    """Fan speed in % for a temperature. Unknown or hot always means full speed."""
+    if temp is None or temp >= 85:
+        return 100
+    if mode.isdigit():
+        return min(100, max(20, int(mode)))
+    pts = CURVES[mode]
+    if temp <= pts[0][0]:
+        return pts[0][1]
+    for (a, x), (b, y) in zip(pts, pts[1:]):
+        if temp <= b:
+            return round(x + (y - x) * (temp - a) / (b - a))
+    return 100
+
+
+def fan_mode():
+    try:
+        for l in open(SETTINGS):
+            k, _, v = l.strip().partition('=')
+            if k == 'fan':
+                return v
+    except OSError:
+        pass
+    return 'auto'
+
+
+def hottest():
+    seen = []
+    for name in ('amdgpu', 'k10temp', 'nct6686', 'nct6687'):
+        p = hwmon(name)
+        for f in glob.glob(p + '/temp[12]_input') if p else []:
+            t = num(f)
+            if t is not None and 5000 < t < 125000:
+                seen.append(t / 1000)
+    return max(seen) if seen else None
+
+
+def fand():
+    mode = fan_mode()
+    fan = hwmon('nct6686', 'nct6687')
+    if mode == 'auto' or not fan or not os.path.exists(fan + '/pwm2'):
+        return
+    if mode not in CURVES and not mode.isdigit():
+        die('unknown fan setting')
+
+    def put(f, v):
+        with open(fan + '/' + f, 'w') as h:
+            h.write(str(v))
+
+    def leave(*_):
+        try:
+            put('pwm2_enable', 2)
+        finally:
+            os._exit(0)
+    signal.signal(signal.SIGTERM, leave)
+    signal.signal(signal.SIGINT, leave)
+    now, bad = None, 0
+    put('pwm2_enable', 1)
+    try:
+        while True:
+            t = hottest()
+            want = duty(mode, t)
+            # up at once, down slowly, so it doesn't hunt
+            now = want if now is None or want > now else max(want, now - 2)
+            put('pwm2', round(now * 255 / 100))
+            rpm = num(fan + '/fan2_input')
+            bad = bad + 1 if rpm == 0 and now > 30 else 0
+            if bad == 10:
+                print('the fan is not turning; giving it back to the board')
+                break
+            time.sleep(2)
+    finally:
+        put('pwm2_enable', 2)
+
+
+def status():
+    try:
+        s = smu()
+        print('mask %02X' % core_mask(s))
+    except Exception:
+        print('mask ?')
+    try:
+        b = split_read(Cmos())
+        print('split %s' % (struct.unpack_from('<H', b, 26)[0] if b else '?'))
+    except Exception:
+        print('split ?')
+
+
+if __name__ == '__main__':
+    op = sys.argv[1] if len(sys.argv) > 1 else ''
+    if op == 'status':
+        status()
+    elif op == 'cores':
+        unlock_cores(smu())
+    elif op == 'memory' and len(sys.argv) == 3 and sys.argv[2].isdigit():
+        split_write(Cmos(), int(sys.argv[2]))
+    elif op == 'fand':
+        fand()
+    else:
+        die('Unknown')

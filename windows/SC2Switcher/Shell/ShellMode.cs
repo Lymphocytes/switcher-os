@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace SC2Switcher.Shell;
+
+/// <summary>
+/// Shell mode: the Home screen stands in for the taskbar and Start menu.
+/// Explorer keeps running underneath (File Explorer, notifications and Store apps need it);
+/// its taskbar is set to auto-hide and hidden, and put back exactly as it was when shell mode ends,
+/// when the app exits or crashes, and by the --watch helper if the app was killed.
+/// </summary>
+internal static class ShellMode
+{
+    static readonly string StateFile = Path.Combine(Config.Dir, "taskbar-hidden.txt");
+    static bool _hidden;
+
+    public static bool TaskbarHidden => _hidden;
+
+    /// <summary>Set by the tray app: turns shell mode on or off (used by the settings screen).</summary>
+    public static Action<bool>? SetEnabled;
+    /// <summary>Set by the tray app: opens the built-in file manager (null = Home of Files). Used instead of File Explorer windows.</summary>
+    public static Action<string?>? OpenFiles;
+
+    /// <summary>Hide the taskbar(s). Safe to call repeatedly (a timer calls it to keep explorer from bringing it back).</summary>
+    public static void HideTaskbar()
+    {
+        try
+        {
+            if (!_hidden)
+            {
+                // Remember the user's own auto-hide setting once, on disk, so a crash can't lose it.
+                if (!File.Exists(StateFile))
+                {
+                    Directory.CreateDirectory(Config.Dir);
+                    File.WriteAllText(StateFile, GetAutoHide() ? "autohide" : "normal");
+                }
+                SetAutoHide(true); // frees the screen space maximized windows would otherwise leave for the bar
+                _hidden = true;
+            }
+            foreach (var h in Taskbars()) if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
+        }
+        catch (Exception e) { Program.Trace("HideTaskbar: " + e.Message); }
+    }
+
+    /// <summary>Put the taskbar back the way the user had it.</summary>
+    public static void RestoreTaskbar(bool desktop = true)
+    {
+        // No desktop running (game mode turned it off, or a Switcher OS install that never starts it): start it, as you.
+        if (desktop && !WindowsParts.Explorer.TrayThere) WindowsParts.Explorer.Start(WindowsParts.Explorer.ShellValue);
+        try
+        {
+            foreach (var h in Taskbars()) ShowWindow(h, SW_SHOWNA);
+            bool wasAutoHide = File.Exists(StateFile) && File.ReadAllText(StateFile).Trim() == "autohide";
+            if (File.Exists(StateFile) || _hidden) SetAutoHide(wasAutoHide);
+            if (File.Exists(StateFile)) File.Delete(StateFile);
+        }
+        catch { }
+        _hidden = false;
+    }
+
+    /// <summary>Used by the --watch helper and at startup: if a previous run hid the taskbar and died, put it back.</summary>
+    public static void RestoreIfLeftHidden(bool desktop = true)
+    {
+        if (File.Exists(StateFile)) RestoreTaskbar(desktop);
+    }
+
+    static IEnumerable<IntPtr> Taskbars()
+    {
+        var list = new List<IntPtr>();
+        var main = FindWindow("Shell_TrayWnd", null);
+        if (main != IntPtr.Zero) list.Add(main);
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) list.Add(h);
+        return list;
+    }
+
+    static bool GetAutoHide()
+    {
+        var abd = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>() };
+        return ((long)SHAppBarMessage(ABM_GETSTATE, ref abd) & ABS_AUTOHIDE) != 0;
+    }
+
+    static void SetAutoHide(bool on)
+    {
+        var abd = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = FindWindow("Shell_TrayWnd", null) };
+        abd.lParam = on ? ABS_AUTOHIDE : ABS_ALWAYSONTOP;
+        SHAppBarMessage(ABM_SETSTATE, ref abd);
+    }
+
+    // ------------------------------------------------------------------ launching
+
+    /// <summary>
+    /// Starts an app, file or link through Explorer, so it runs as a normal (non-admin) program
+    /// even though this app itself runs elevated.
+    /// </summary>
+    /// <summary>Set by the tray app: the controller-friendly Steam screen. Opening Steam itself goes there.</summary>
+    public static Action? OpenSteam;
+    /// <summary>Set by the tray app: the search screen (apps, settings, files, web).</summary>
+    public static Action? OpenSearch;
+    public static Action<string>? SearchFor;
+    /// <summary>Set by the tray app: the Home wallpaper picker.</summary>
+    public static Action? OpenWallpaper;
+    /// <summary>Lets the person choose a file in Files: what it's for, the kinds allowed, where to start, and what to do with it.</summary>
+    public static Action<string, string[], string?, Action<string>>? PickFile;
+    /// <summary>Set by the tray app: the Steam screen, which Home also draws as a panel.</summary>
+    public static SteamScreen? SteamPanel;
+
+    /// <summary>When something was last opened (so a moment of bare desktop while it starts isn't mistaken for "everything closed").</summary>
+    public static long LastLaunch;
+
+    public static void Launch(string target, string args = "", string? dir = null)
+    {
+        if (Simulator.Blocks(target)) return;
+        LastLaunch = Environment.TickCount64;
+        Program.Trace("launch: " + target);
+        if (OpenSteam != null && string.IsNullOrEmpty(args) && string.Equals(Path.GetFileName(target), "steam.exe", StringComparison.OrdinalIgnoreCase)) { OpenSteam(); return; }
+        // Folders and File Explorer open in the built-in file manager.
+        if (OpenFiles != null && string.IsNullOrEmpty(args))
+        {
+            if (string.Equals(Path.GetFileName(target), "explorer.exe", StringComparison.OrdinalIgnoreCase) || string.Equals(target, "explorer", StringComparison.OrdinalIgnoreCase)) { OpenFiles(null); return; }
+            if (!target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target)) { OpenFiles(target); return; }
+        }
+        // This app runs as administrator, so it never starts a program itself: the desktop, the starter or your own sign-in token does.
+        if (!WindowsParts.Explorer.TrayThere && WindowsParts.NeedsDesktop(target)) WindowsParts.DesktopFor(target);
+        if (string.IsNullOrEmpty(args) && WindowsParts.Explorer.TrayThere)
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = false }); return; }
+            catch (Exception e) { Program.Trace("launch: not through Explorer (" + e.GetType().Name + ")"); }
+        }
+        StartAsYou(target, args, dir);
+    }
+
+    static void StartAsYou(string target, string args, string? dir)
+    {
+        if (LaunchViaBroker(target, args, dir)) return;
+        if (!Unelevated.Start(target, args, dir)) Program.Trace("launch: couldn't start " + target + " as you, so it wasn't started");
+    }
+
+    /// <summary>
+    /// Sends a launch request to the unelevated launch service (shell.ps1 in the Switcher OS kit) over a named pipe,
+    /// so apps start as a normal user even when Explorer isn't running. False if the service isn't there.
+    /// </summary>
+    /// <summary>Starts a program with arguments as you, not as administrator: File Explorer's desktop is asked to do it, since it runs as you.</summary>
+    public static void LaunchAs(string exe, string args, string? dir = null)
+    {
+        if (args.Length == 0) { Launch(exe, "", dir); return; }
+        if (Simulator.Blocks(exe + " " + args)) return;
+        LastLaunch = Environment.TickCount64;
+        Program.Trace("launch: " + exe + " " + args);
+        if (!WindowsParts.Explorer.TrayThere && WindowsParts.NeedsDesktop(exe)) WindowsParts.DesktopFor(exe);
+        if (!WindowsParts.Explorer.TrayThere) { StartAsYou(exe, args, dir); return; }
+        try
+        {
+            dynamic windows = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"))!)!;
+            object at = 0, none = 0; int h;
+            dynamic desktop = windows.FindWindowSW(ref at, ref none, 8, out h, 1);
+            desktop.Document.Application.ShellExecute(exe, args, dir ?? "", "open", 1);
+            return;
+        }
+        catch (Exception e) { Program.Trace("launch: not through Explorer (" + e.GetType().Name + ")"); }
+        StartAsYou(exe, args, dir);
+    }
+
+    static bool LaunchViaBroker(string target, string args, string? dir)
+    {
+        try
+        {
+            if (Directory.GetFiles(@"\\.\pipe\", "SC2SwitcherLaunch").Length == 0) return false;
+            using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "SC2SwitcherLaunch", System.IO.Pipes.PipeDirection.Out);
+            pipe.Connect(1500);
+            using var w = new StreamWriter(pipe, new System.Text.UTF8Encoding(false));
+            w.WriteLine(target.Replace("\t", " ") + "\t" + (args ?? "").Replace("\t", " ") + "\t" + (dir ?? ""));
+            w.Flush();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Outside shell mode: a normal File Explorer window.</summary>
+    public static void OpenFilesFallback(string? folder)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", folder == null ? "" : "\"" + folder + "\"") { UseShellExecute = false }); } catch { }
+    }
+
+    public static void LaunchApp(string appId)
+    {
+        if (Simulator.Blocks(appId)) return;
+        if (OpenFiles != null && (appId.Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase) || appId.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase)))
+        { OpenFiles(null); return; }
+        if (OpenSteam != null && (appId.EndsWith("\\steam.exe", StringComparison.OrdinalIgnoreCase) || appId.Equals("Valve.Steam.Client", StringComparison.OrdinalIgnoreCase))) { OpenSteam(); return; }
+        // a program pinned by its own path that isn't in the Start menu: Windows' app list doesn't know it and opens Explorer instead
+        if (Path.IsPathRooted(appId) && File.Exists(appId)) { Launch(appId, "", Path.GetDirectoryName(appId)); return; }
+        Launch("shell:AppsFolder\\" + appId);
+    }
+
+    // ------------------------------------------------------------------ power
+
+    public static void Sleep() => Application.SetSuspendState(PowerState.Suspend, false, false);
+    public static void Restart() => Run("shutdown.exe", "/r /t 0");
+    public static void ShutDown() => Run("shutdown.exe", "/s /hybrid /t 0");
+    public static void SignOut() => Run("shutdown.exe", "/l");
+
+    static void Run(string exe, string args)
+    {
+        try { Process.Start(new ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+    }
+
+    // ------------------------------------------------------------------ interop
+    const int SW_HIDE = 0, SW_SHOWNA = 8;
+    const uint ABM_GETSTATE = 4, ABM_SETSTATE = 10;
+    const int ABS_AUTOHIDE = 1, ABS_ALWAYSONTOP = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage, uEdge; public RECT rc; public IntPtr lParam; }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+
+    [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+}
+
+

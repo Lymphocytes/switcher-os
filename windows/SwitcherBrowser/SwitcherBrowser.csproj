@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>SwitcherBrowser</AssemblyName>
+    <RootNamespace>SwitcherBrowser</RootNamespace>
+    <Version>2.0.2</Version>
+    <Product>Switcher Browser</Product>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Starts quicker and stays small: machine code made ahead of time, one thread's garbage collector, no memory kept back -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the switcher's own look, fonts and drawing -->
+    <Compile Include="..\SC2Switcher\UI\Theme.cs;..\SC2Switcher\UI\LookHook.cs;..\SC2Switcher\UI\Kit.cs;..\SC2Switcher\UI\ListStep.cs;..\SC2Switcher\UI\Motion.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="..\SC2Switcher\Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+</Project>

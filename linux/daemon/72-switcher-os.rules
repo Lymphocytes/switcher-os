@@ -1,0 +1,15 @@
+# While Switch Mode's controller service runs, real controllers belong to it alone: Steam and games only see the virtual pad.
+ACTION=="remove", GOTO="switcher_end"
+SUBSYSTEM!="hidraw|input", GOTO="switcher_end"
+TEST!="/run/switcherd/active", GOTO="switcher_end"
+# our own virtual devices stay visible
+SUBSYSTEM=="input", ATTRS{phys}=="switcherd*", GOTO="switcher_end"
+SUBSYSTEM=="hidraw", IMPORT{parent}="HID_*"
+SUBSYSTEM=="hidraw", ENV{HID_PHYS}=="switcherd*", GOTO="switcher_end"
+# the 2026 Steam Controller: USB, Bluetooth and puck
+SUBSYSTEM=="hidraw", ENV{HID_ID}=="*:000028DE:0000130[2345]", TAG-="uaccess", MODE="0600", GROUP="root"
+# PlayStation and Nintendo pads talk to Steam over hidraw too
+SUBSYSTEM=="hidraw", ENV{HID_ID}=="*:0000054C:*", TAG-="uaccess", MODE="0600", GROUP="root"
+SUBSYSTEM=="hidraw", ENV{HID_ID}=="*:0000057E:*", TAG-="uaccess", MODE="0600", GROUP="root"
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", TAG-="uaccess", MODE="0600", GROUP="root"
+LABEL="switcher_end"

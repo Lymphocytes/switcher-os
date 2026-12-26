@@ -1,0 +1,7 @@
+<resources>
+    <string name="app">Link to Switch</string>
+    <string name="send_to_pc">Send to PC</string>
+    <string name="clip_tile">Copy to PC</string>
+    <string name="control">Link to Switch: control from PC</string>
+    <string name="control_about">Lets your own PC tap, swipe and type on this phone while you show its screen there. It only acts on what you do in Link to Switch on a PC you paired. It doesn\'t read or save what\'s on the screen.</string>
+</resources>

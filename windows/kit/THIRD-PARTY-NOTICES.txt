@@ -1,0 +1,41 @@
+Switcher OS includes these programs by other people. Each keeps its own licence.
+
+ViGEmBus 1.22.0 (virtual Xbox / DualShock 4 driver)   payload\drivers\
+  by Nefarius Software Solutions e.U. BSD-3-Clause. Unmodified installer.
+  Licence: licenses\ViGEmBus-BSD-3-Clause.txt
+  Source:  https://github.com/nefarius/ViGEmBus  (the project is retired upstream; this is its last release)
+
+HidHide 1.5.230 (hides the physical controller from other apps)   payload\drivers\
+  by Eric Korff de Gidts and Benjamin Höglinger-Stelzer. MIT. Unmodified installer.
+  Licence: licenses\HidHide-MIT.txt
+  Source:  https://github.com/nefarius/HidHide
+
+Microsoft Visual C++ Redistributable 14.44 (x64)   payload\drivers\VC_redist.x64.exe
+  Microsoft, redistributed unmodified under Microsoft's redistribution terms for Visual Studio. Installed only when missing.
+
+BreezeX Black cursor v2.0.1                      payload\breeze-cursor\BreezeX-Black\
+  by ful1e5, based on KDE's Breeze cursor. GPL-3.0. Unmodified cursor files.
+  Licence: licenses\GPL-3.0.txt
+  Source:  https://github.com/ful1e5/BreezeX_Cursor
+
+Microsoft Edge WebView2 loader (WebView2Loader.dll)   SC2Switcher\
+  Microsoft, redistributed under the WebView2 SDK licence: https://www.nuget.org/packages/Microsoft.Web.WebView2
+
+ShakeCursor.exe (payload\breeze-cursor) is part of Switcher OS; its source is payload\breeze-cursor\src\ShakeCursor.cs.
+
+.NET 8 runtime (when the switcher is built to bring its own)   SC2Switcher\
+  Microsoft and the .NET Foundation. MIT. https://github.com/dotnet/runtime
+
+Fonts   SC2Switcher\Fonts\ and inside SwitcherOS-Setup.exe and SwitcherPE.exe's folder
+  Inter (SIL OFL 1.1), Selawik (MIT), Noto Sans (SIL OFL 1.1), Figtree (SIL OFL 1.1), BIZ UDPGothic (SIL OFL 1.1),
+  icons from Phosphor Icons (MIT). They are renamed ("SW ...") and some letters were adjusted, as their licences allow.
+  Full texts: SC2Switcher\Fonts\LICENSES.txt
+
+SwitcherPE.exe (the installer pages on an install stick) is part of Switcher OS; its source is setup-src\pe\pe.c.
+  Built with mingw-w64 (runtime: public domain / ZPL 2.1; libgcc under GPL-3.0 with the GCC Runtime Library Exception).
+
+Windows itself is NOT included. An install stick is made on your PC from the Windows file you download from Microsoft,
+and it needs your own Windows licence.
+
+Link to Switch 1.2 (PC program, folder SC2Switcher\Link to Switch) is part of this project.
+  The software by others inside it is listed with its licences in SC2Switcher\Link to Switch\NOTICES.txt.

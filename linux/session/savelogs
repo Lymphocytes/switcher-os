@@ -1,0 +1,19 @@
+#!/bin/bash
+# While Switcher OS runs from its USB stick: keeps the start-up log on a second USB stick named SWITCHERLOG, if there is one.
+# Nothing else is ever written to, so without that stick this does nothing. Made for PCs where the screen stays black.
+export PATH=/usr/bin LC_ALL=C.UTF-8
+M=/run/switcher-log
+while :; do
+  p=$(blkid -L SWITCHERLOG)
+  if [[ -b $p && $(readlink -f "/sys/class/block/${p##*/}") == */usb[0-9]* ]]; then
+    mkdir -p $M
+    if mount -o noatime "$p" $M 2>/dev/null; then
+      journalctl -b --no-pager -o short-monotonic > $M/switcher-log.txt 2>&1
+      { uname -r; cat /proc/cmdline; for f in /sys/class/dmi/id/{board_vendor,board_name,bios_version}; do cat $f; done
+        for d in /sys/bus/pci/devices/*; do echo "${d##*/} $(<$d/class) $(<$d/vendor):$(<$d/device) $(basename "$(readlink "$d/driver")" 2>/dev/null)"; done
+        for c in /sys/class/drm/*/status; do echo "$c $(<$c)"; done; systemctl --failed --no-pager; } > $M/switcher-pc.txt 2>&1
+      sync; umount $M
+    fi
+  fi
+  sleep 20
+done

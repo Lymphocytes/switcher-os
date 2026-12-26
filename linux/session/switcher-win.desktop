@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Windows program
+Comment=Opens Windows programs and installers with Proton or Wine
+Exec=/usr/lib/switcher-os/win open %f
+Icon=switcher-os
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msdos-program;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-shortcut;application/x-bat;application/x-msix;application/vnd.ms-appx;application/appx;application/msix;

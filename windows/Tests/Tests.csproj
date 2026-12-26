@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Quick checks of the rules that keep controllers from disturbing each other: dotnet run -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><Compile Include="..\SC2Switcher\Controller\PadChoice.cs" /><Compile Include="..\SC2Switcher\UI\LauncherFiles.cs" /><Compile Include="..\SC2Switcher\Shell\PartsJournal.cs" /><Compile Include="..\SC2Switcher\Shell\GoneRule.cs" /><Compile Include="..\SC2Switcher\UI\ListStep.cs" /><Compile Include="..\SC2Switcher\Shell\Perf\FrameTimes.cs" /><Compile Include="..\SC2Switcher\Shell\Perf\VdfEdit.cs" /><Compile Include="..\SC2Switcher\Controller\TritonState.cs" /></ItemGroup>
+</Project>

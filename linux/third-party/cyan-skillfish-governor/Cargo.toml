@@ -1,0 +1,35 @@
+[package]
+name = "cyan-skillfish-governor-smu"
+version = "0.4.0"
+license = "MIT"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+libdrm_amdgpu_sys = "0.8"
+toml = "1"
+nix = { version = "0.31", features = ["fs"] }
+thiserror = "2"
+signal-hook = { version = "0.4", features = ["iterator"] }
+clap = { version = "4", features = ["derive"] }
+clap-verbosity-flag = ">=2, <4"
+env_logger = "0.11"
+log = "0.4"
+zbus = { version = "5", features = ["blocking"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_imports = "deny"
+
+[package.metadata.deb]
+maintainer-scripts = "debian/scripts"
+depends = "libdrm2, libdrm-amdgpu1"
+assets = [
+    ["target/release/cyan-skillfish-governor-smu", "usr/bin/", "755"],
+    { source = "com.cyanskillfish.Governor.conf", dest = "etc/dbus-1/system.d/com.cyanskillfish.Governor.conf"},
+    { source = "default-config.toml", dest = "etc/cyan-skillfish-governor-smu/config.toml", mode = "644"},
+    { source = "70-cyan-skillfish-governor.rules", dest = "usr/lib/udev/rules.d/70-cyan-skillfish-governor.rules", mode = "644"}
+]
+systemd-units = [
+    { unit-name = "cyan-skillfish-governor-smu", unit-scripts = ".", enable = true },
+]

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Runs as the player just before the desktop starts: a button that leads back, and the desktop's own on-screen keyboard.
+/usr/lib/switcher-os/desktop-stop
+d=$(xdg-user-dir DESKTOP 2>/dev/null); d=${d:-$HOME/Desktop}; f="$d/Return to Switch Mode.desktop"; seen="${XDG_CONFIG_HOME:-$HOME/.config}/switcher-os/desktop-button"
+if [[ ! -e $seen ]]; then mkdir -p "$d" "$(dirname "$seen")"; install -m755 /usr/share/applications/switch-mode-return.desktop "$f" && touch "$seen"; fi   # once, so it stays gone when it's deleted
+k=/usr/share/applications/org.kde.plasma.keyboard.desktop
+if [[ -f $k && -z $(kreadconfig6 --file kwinrc --group Wayland --key InputMethod 2>/dev/null) ]]; then kwriteconfig6 --file kwinrc --group Wayland --key InputMethod $k; kwriteconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled true; fi
+# The player has no password to start with and only a controller in hand, so the desktop doesn't lock itself unless they ask it to.
+if [[ -z $(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock 2>/dev/null) ]]; then kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false; kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume false; fi
+xdg-mime default switcher-win.desktop application/x-ms-dos-executable application/vnd.microsoft.portable-executable application/x-msi application/x-msdownload application/x-ms-shortcut 2>/dev/null
+exit 0

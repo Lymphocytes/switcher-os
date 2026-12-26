@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=BC-250
+Comment=Speed, fans, cores and memory of this board
+Exec=/usr/lib/switcher-bc250/switcher-bc250
+Icon=switcher-bc250
+Categories=System;Settings;

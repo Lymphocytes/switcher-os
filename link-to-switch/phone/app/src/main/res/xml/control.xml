@@ -1,0 +1,3 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:description="@string/control_about"
+    android:accessibilityEventTypes="typeViewFocused" android:accessibilityFeedbackType="feedbackGeneric" android:notificationTimeout="200"
+    android:canPerformGestures="true" android:canRetrieveWindowContent="true" android:settingsActivity="os.switcher.link.app.MainActivity" />

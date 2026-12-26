@@ -6,7 +6,7 @@
 
 Sit down, press Home, play. Switcher OS puts your games, apps, browser and settings on one screen made for a controller. It runs on top of Windows 11, or as its own system based on Linux.
 
-**[Download for Windows](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/SwitcherOS-Setup.exe)** · **[Download for Linux](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0.iso)** · [Which one?](#windows-or-linux) · [What's been tested](#whats-been-tested) · [Help](docs/help.md) · [Website](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
+**[Download for Windows](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/SwitcherOS-Setup.exe)** · **[Download for Linux](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0.iso)** · [Which one?](#windows-or-linux) · [What's been tested](#whats-been-tested) · [Help](docs/help.md) · [Source code](#source-code) · [Website](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
 
 Your PC still starts on the normal Windows desktop. Open **Game mode** when you want Home, or choose to start there. Only a fresh PC set up from the USB stick starts on Home by itself.
 
@@ -141,8 +141,21 @@ Windows 11 on a 64-bit Intel or AMD PC, and an administrator account. Setup adds
 
 Uninstalling, controllers that do nothing, sending a report, what's in a report: it's all on the [help page](docs/help.md).
 
+<a name="source-code"></a>
+## Source code
+
+Switcher OS is open source. You can read it, build it, change it and pass it on.
+
+| Folder | What's in it |
+|---|---|
+| [`windows/`](windows) | The Windows version and its setup |
+| [`link-to-switch/`](link-to-switch) | Link to Switch, the PC app and the Android app |
+| [`linux/`](linux) | The Linux version and its USB image |
+
+Each folder's README says how to build it. The code we wrote is under the [GNU General Public License, version 3](LICENSE) or later: if you pass on your own version, its source has to be open too.
+
 ## Included software
 
-Switcher OS uses other people's work, and each part keeps its own licence. The Windows version includes ViGEmBus, HidHide, the Breeze cursor and several open fonts. Link to Switch includes AndroidX, ZXing, QRCoder and Bouncy Castle. The Linux image includes CachyOS and Arch Linux packages, Proton, Wine, firmware and the Steam installer. The code we wrote for the Linux version is under GPL-3.0-or-later, and [its source](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0-source.zip) is next to the image. [Full list, licences and source links](docs/included-software.md).
+Switcher OS uses other people's work, and each part keeps its own licence. The Windows version includes ViGEmBus, HidHide, the Breeze cursor and several open fonts. Link to Switch includes AndroidX, ZXing, QRCoder and Bouncy Castle. The Linux image includes CachyOS and Arch Linux packages, Proton, Wine, firmware and the Steam installer. Our own code is under GPL-3.0-or-later. [Full list, licences and source links](docs/included-software.md).
 
 Windows isn't included. Switcher OS is a personal project, and isn't made or endorsed by Microsoft, Valve, Sony, Nintendo, Brave, AMD or CachyOS. Pictures and videos show Switcher OS's own screens with made-up games. The "before" scenes are drawn.

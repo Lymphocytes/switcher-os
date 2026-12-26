@@ -1,0 +1,135 @@
+using System.Diagnostics;
+using SC2Switcher.Controller;
+using SC2Switcher.Native;
+
+namespace SC2Switcher;
+
+/// <summary>
+/// "SC2Switcher.exe --watch": a tiny headless process with no window and no UI framework loaded.
+/// While the main app is closed it watches the controller, and a press of the Home button starts the app again.
+/// It is started (elevated) by the app itself, so the app it launches is elevated too, with no UAC prompt.
+/// </summary>
+internal static class Watcher
+{
+    public const string MainMutex = @"Global\SC2Switcher.SingleInstance";
+    const string WatcherMutex = @"Global\SC2Switcher.Watcher";
+    const string StopEvent = @"Global\SC2Switcher.WatcherStop";
+
+    public static int Run()
+    {
+        using var mutex = new Mutex(true, WatcherMutex, out bool first);
+        if (!first) return 0;
+        using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StopEvent);
+        stop.Reset();
+        SC2Switcher.Shell.SessionEnd.Hold();
+        long goneSince = -1;
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+
+        while (!stop.WaitOne(0))
+        {
+            if (MainRunning()) { goneSince = -1; stop.WaitOne(1000); continue; }
+            // Gone. Windows closing it for a restart, shutdown or sign-out is no crash: then everything stays as it is for the next sign-in.
+            if (goneSince < 0) goneSince = Environment.TickCount64;
+            if (!SC2Switcher.Shell.GoneRule.PutBack(false, SC2Switcher.Shell.SessionEnd.Flag, SC2Switcher.Shell.SessionEnd.IsNoted, Environment.TickCount64 - goneSince)) { stop.WaitOne(250); continue; }
+            SC2Switcher.Shell.SessionEnd.Note(false); // a shutdown that was cancelled
+            if (SC2Switcher.Shell.WindowsParts.Pending) Program.Trace("helper: the switcher is gone and Windows isn't closing: putting Windows back");
+            // The app is gone (exited, crashed or was killed). If it had hidden the taskbar for shell mode, bring it back.
+            try { SC2Switcher.Shell.WindowsParts.PutBack(); } catch { }
+            try { SC2Switcher.Shell.ShellMode.RestoreIfLeftHidden(); SC2Switcher.Native.PointerHider.RestoreIfLeftHidden(); } catch { }
+
+            var devices = new List<Hid.Device>();
+            try
+            {
+                foreach (var info in Hid.Enumerate(TritonDevice.IsSteamController).Where(TritonDevice.IsCandidate))
+                    try { devices.Add(new Hid.Device(info)); } catch { }
+                if (devices.Count == 0)
+                {
+                    // No Steam Controller: watch the other controllers (Xbox Guide, PS button, Home) for a few seconds at a time.
+                    if (OtherControllersOn() && WaitOtherHome(stop))
+                    {
+                        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false }); } catch { }
+                        for (int i = 0; i < 20 && !MainRunning(); i++) stop.WaitOne(500);
+                    }
+                    else stop.WaitOne(2000);
+                    continue;
+                }
+
+                if (WaitForHomeRelease(devices, stop))
+                {
+                    try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false }); } catch { }
+                    // Give the app time to start before watching again.
+                    for (int i = 0; i < 20 && !MainRunning(); i++) stop.WaitOne(500);
+                }
+            }
+            finally { foreach (var d in devices) d.Dispose(); }
+        }
+        return 0;
+    }
+
+    /// <summary>Reads controller reports until Home is pressed and released. False if stopped, the app started, or the device went away.</summary>
+    static bool WaitForHomeRelease(List<Hid.Device> devices, WaitHandle stop)
+    {
+        var buf = new byte[128];
+        bool homeDown = false;
+        long lastAppCheck = Environment.TickCount64;
+        while (!stop.WaitOne(0))
+        {
+            foreach (var d in devices.ToList())
+            {
+                int n;
+                try { n = d.Read(buf, devices.Count == 1 ? 250 : 40); }
+                catch { return false; } // unplugged or restarted: rescan
+                if (n > 0 && TritonState.TryParse(buf.AsSpan(0, n), out var s))
+                {
+                    bool home = s.Has(TritonButtons.Steam);
+                    if (home) homeDown = true;
+                    else if (homeDown) return true; // launch on release, so the new app doesn't see the press as a tap
+                }
+            }
+            if (Environment.TickCount64 - lastAppCheck > 1500)
+            {
+                lastAppCheck = Environment.TickCount64;
+                if (MainRunning()) return false;
+            }
+        }
+        return false;
+    }
+
+    static bool OtherControllersOn() { try { return Config.Load().OtherControllers; } catch { return true; } }
+
+    static bool WaitOtherHome(WaitHandle stop)
+    {
+        var hid = Pads.OpenNew(_ => false);
+        var xin = Enumerable.Range(0, 4).Where(i => XInputPad.Present((uint)i)).Select(i => new XInputPad(i)).ToList();
+        var all = hid.Concat<IPad>(xin).ToList();
+        if (all.Count == 0) { foreach (var p in all) p.Dispose(); return false; }
+        bool down = false, fire = false;
+        void On(IPad p, TritonState s) { if (s.Has(TritonButtons.Steam)) down = true; else if (down) fire = true; }
+        try
+        {
+            foreach (var p in all) { p.StateReceived += On; p.Start(); }
+            long end = Environment.TickCount64 + 4000;
+            while (!fire && Environment.TickCount64 < end && !stop.WaitOne(8))
+                foreach (var p in xin) p.Poll();
+        }
+        finally { foreach (var p in all) p.Dispose(); }
+        return fire && !MainRunning();
+    }
+
+    public static bool MainRunning() => Mutex.TryOpenExisting(MainMutex, out var m) && Dispose(m);
+    static bool Dispose(Mutex m) { m.Dispose(); return true; }
+
+    /// <summary>Starts the watcher if it isn't running yet.</summary>
+    public static void Ensure()
+    {
+        if (Mutex.TryOpenExisting(WatcherMutex, out var m)) { m.Dispose(); return; }
+        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--watch") { UseShellExecute = false, CreateNoWindow = true }); } catch { }
+    }
+
+    /// <summary>Tells a running watcher to exit.</summary>
+    public static void StopRunning()
+    {
+        if (EventWaitHandle.TryOpenExisting(StopEvent, out var e)) { e.Set(); e.Dispose(); }
+    }
+}
+

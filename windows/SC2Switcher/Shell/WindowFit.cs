@@ -1,0 +1,318 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace SC2Switcher.Shell;
+
+/// <summary>
+/// Console-style window handling for programs (never games, windowed or not). The first time a program's window comes
+/// to the front it's made full screen with no border (its old size and border are remembered, so turning this off puts
+/// every window back). Dialog boxes and other windows that can't be resized are left at their size. Also notices when you close the last
+/// app and only the bare desktop is left, so Home can come back.
+/// </summary>
+internal static class WindowFit
+{
+    sealed record Saved(long Style, long ExStyle, RECT Rect, bool Maximized);
+    static readonly Dictionary<IntPtr, Saved> _fitted = new();
+    static readonly HashSet<IntPtr> _seen = new();
+    static Engine? _engine;
+    static WinEventProc? _proc; // keep the delegate alive
+    static IntPtr _hook;
+    static readonly System.Windows.Forms.Timer _later = new() { Interval = 450 };
+    static IntPtr _pending;
+
+    /// <summary>Raised (on the UI thread) when the plain desktop ends up in front, e.g. after closing the last app.</summary>
+    public static event Action? DesktopInFront;
+
+    static readonly string[] Skip =
+    {
+        "explorer", "ApplicationFrameHost", "TextInputHost", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "LockApp",
+        "SC2Switcher", "SwitcherBrowser", "brave", "steam", "steamwebhelper", "LosslessScaling", "osk", "TabTip", "Taskmgr", "mmc",
+        "SystemSettings", "WindowsTerminal", "conhost", "powershell", "cmd", "claude", "Claude", "Magnify", "Narrator",
+    };
+
+    /// <summary>The last program window you were in (not ours, not Windows' own pop-ups), for the controller menu.</summary>
+    public static IntPtr LastApp;
+    static IntPtr _prevFg;
+    static WinEventProc? _showProc;
+    static IntPtr _showHook;
+    static readonly Dictionary<IntPtr, long> _opening = new();
+    static readonly HashSet<IntPtr> _focused = new();
+    static readonly System.Windows.Forms.Timer _openTick = new() { Interval = 120 };
+
+    public static void Start(Engine engine)
+    {
+        _engine = engine;
+        _proc = OnEvent;
+        _hook = SetWinEventHook(3 /*EVENT_SYSTEM_FOREGROUND*/, 3, IntPtr.Zero, _proc, 0, 0, 0 /*OUTOFCONTEXT*/);
+        _later.Tick += (_, _) => { _later.Stop(); var h = _pending; _pending = IntPtr.Zero; Consider(h); };
+        _showProc = OnShow;
+        _showHook = SetWinEventHook(0x8002 /*EVENT_OBJECT_SHOW*/, 0x8002, IntPtr.Zero, _showProc, 0, 0, 0);
+        _openTick.Tick += (_, _) => OpeningTick();
+    }
+
+    static void OnEvent(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || h == IntPtr.Zero) return;
+        Track(h);
+        // let the window finish appearing (and the app size itself) first
+        _pending = h; _later.Stop(); _later.Start();
+    }
+
+    static string ProcName(IntPtr h, out uint pid)
+    {
+        GetWindowThreadProcessId(h, out pid);
+        try { using var p = Process.GetProcessById((int)pid); return p.ProcessName; } catch { return ""; }
+    }
+
+    /// <summary>Remembers the program you're in. A Windows notification pop-up that grabs the keyboard gives it back
+    /// to where you were, so the mouse, keyboard and controller keep working there.</summary>
+    static void Track(IntPtr h)
+    {
+        var name = ProcName(h, out uint pid);
+        if (name == "ShellExperienceHost")
+        {
+            var back = _prevFg;
+            if (back == IntPtr.Zero || !IsWindow(back)) return;
+            var t = new System.Windows.Forms.Timer { Interval = 400 };
+            t.Tick += (_, _) =>
+            {
+                t.Stop(); t.Dispose();
+                if (GetForegroundWindow() == h && IsWindow(back) && IsWindowVisible(back)) { Program.Trace("notification took the focus: giving it back"); Foreground.Bring(back); }
+            };
+            t.Start();
+            return;
+        }
+        if (name is "" or "TextInputHost" or "StartMenuExperienceHost" or "SearchHost" or "LockApp") return;
+        _prevFg = h;
+        if (pid != Environment.ProcessId && ClassName(h) is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) LastApp = h;
+    }
+
+    // ------------------------------------------------------------------ bring new windows to the front
+
+    static void OnShow(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || h == IntPtr.Zero || _focused.Contains(h)) return;
+        if (GetAncestor(h, 2 /*GA_ROOT*/) != h) return;
+        lock (_opening) _opening[h] = Environment.TickCount64 + 350;
+        if (!_openTick.Enabled) _openTick.Start();
+    }
+
+    /// <summary>A program or dialog box that just opened comes to the front, so you can use it straight away.
+    /// Not games, not Windows' own pop-ups, and never over a game you're playing (unless it's that game's own box).</summary>
+    static void OpeningTick()
+    {
+        List<IntPtr> due;
+        long now = Environment.TickCount64;
+        lock (_opening)
+        {
+            due = _opening.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList();
+            foreach (var d in due) _opening.Remove(d);
+            if (_opening.Count == 0) _openTick.Stop();
+        }
+        foreach (var h in due)
+        {
+            if (!IsWindow(h) || !IsWindowVisible(h) || GetForegroundWindow() == h) continue;
+            var cls = ClassName(h);
+            var kind = Kind(h, cls);
+            if (kind == WinKind.None) continue;
+            var name = ProcName(h, out uint pid);
+            if (pid == Environment.ProcessId || name.Length == 0 || Skip.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+            string path = ""; try { using var p = Process.GetProcessById((int)pid); path = p.MainModule?.FileName ?? ""; } catch { }
+            if (IsGame(path)) continue;
+            var fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero && IsGameWindow(fg)) { ProcName(fg, out uint fpid); if (fpid != pid) continue; }
+            _focused.Add(h); if (_focused.Count > 400) _focused.Clear();
+            Program.Trace($"opened: {name} [{cls}] {kind}, brought to the front");
+            Foreground.Bring(h);
+        }
+    }
+
+    static void Consider(IntPtr h)
+    {
+        if (_engine == null || h == IntPtr.Zero || !IsWindow(h) || GetForegroundWindow() != h) return;
+        var cls = ClassName(h);
+        if (cls is "Progman" or "WorkerW")
+        {
+            // only when the bare desktop really stays in front: not for a moment while an app you just opened is starting
+            if (Environment.TickCount64 - ShellMode.LastLaunch < 10_000) return;
+            var t = new System.Windows.Forms.Timer { Interval = 1500 };
+            t.Tick += (_, _) =>
+            {
+                t.Stop(); t.Dispose();
+                var f = GetForegroundWindow();
+                if (ClassName(f) is "Progman" or "WorkerW" && Environment.TickCount64 - ShellMode.LastLaunch >= 10_000) { Program.Trace("desktop in front: back to Home"); DesktopInFront?.Invoke(); }
+            };
+            t.Start();
+            return;
+        }
+        var cfg = _engine.Config;
+        if (!cfg.AppsFullScreen) return;
+        if (_seen.Contains(h)) return; // only the first time: if you resize it yourself afterwards, it stays as you left it
+        GetWindowThreadProcessId(h, out uint pid);
+        if (pid == Environment.ProcessId) return;
+        string name = "", path = "";
+        try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; try { path = p.MainModule?.FileName ?? ""; } catch { } } catch { return; }
+        if (Skip.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
+        // Installers, permission and sign-in prompts are left exactly as they are.
+        if (name.Contains("setup", StringComparison.OrdinalIgnoreCase) || name.Contains("install", StringComparison.OrdinalIgnoreCase)
+            || name is "msiexec" or "consent" or "CredentialUIBroker" or "UserAccountControlSettings" or "gh" or "git" || IsElevated(pid)) { _seen.Add(h); return; }
+        if (IsGame(path)) { _seen.Add(h); return; } // games are left exactly as they are
+        var kind = Kind(h, cls);
+        if (kind == WinKind.None) return;
+        _seen.Add(h);
+        if (_seen.Count > 400) _seen.Clear();
+        if (CoversScreen(h)) return;
+        Program.Trace($"window: {name} [{cls}] {kind}");
+        if (kind == WinKind.Resizable && !Config.Has(cfg.AppsNoFullScreen, name)) Fit(h);
+    }
+
+    enum WinKind { None, Resizable, Dialog }
+
+    /// <summary>Whether a process runs as administrator (installers, tools you approved): those windows are left alone.</summary>
+    static bool IsElevated(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+        if (p == IntPtr.Zero) return true;   // can't even look: treat as elevated
+        try
+        {
+            if (!OpenProcessToken(p, 0x0008 /* TOKEN_QUERY */, out var t)) return true;
+            try { return GetTokenInformation(t, 20 /* TokenElevation */, out int elevated, 4, out _) && elevated != 0; }
+            finally { CloseHandle(t); }
+        }
+        finally { CloseHandle(p); }
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr token);
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int cls, out int value, int len, out int ret);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    /// <summary>
+    /// Resizable: a normal program window with a title bar that can be resized (made full screen).
+    /// Dialog: a dialog box or other titled window that can't be resized (scaled up instead).
+    /// </summary>
+    static WinKind Kind(IntPtr h, string cls)
+    {
+        if (!IsWindowVisible(h) || IsIconic(h)) return WinKind.None;
+        if (cls is "Shell_TrayWnd" or "ConsoleWindowClass" or "Windows.UI.Core.CoreWindow" or "#32768" /*menus*/) return WinKind.None;
+        long st = GetWindowLongPtr(h, -16).ToInt64(), ex = GetWindowLongPtr(h, -20).ToInt64();
+        if ((ex & 0x80 /*TOOLWINDOW*/) != 0 || (ex & 0x8000000 /*NOACTIVATE*/) != 0) return WinKind.None;
+        if ((st & 0x00C00000 /*CAPTION*/) != 0x00C00000) return WinKind.None; // pop-ups, splash screens, borderless (often games)
+        GetWindowRect(h, out var r);
+        int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+        bool owned = GetWindow(h, 4 /*GW_OWNER*/) != IntPtr.Zero;
+        bool sizable = (st & 0x00040000 /*THICKFRAME*/) != 0;
+        // dialog boxes: the standard dialog class, or a fixed-size window that belongs to another window
+        if (cls == "#32770" || (owned && !sizable)) return w >= 200 && hh >= 100 ? WinKind.Dialog : WinKind.None;
+        if (owned || !sizable) return WinKind.None; // other owned or fixed-size windows (launchers, players, tool panels) are left alone
+        return w >= 300 && hh >= 200 ? WinKind.Resizable : WinKind.None;
+    }
+
+    static bool IsGame(string path)
+    {
+        if (path.Length == 0) return false;
+        if (path.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)) return true;
+        if (Environment.TickCount64 - _gamesAt > 300_000 || _games == null)
+        {
+            _gamesAt = Environment.TickCount64;
+            try
+            {
+                _games = SC2Switcher.UI.GameLibrary.Load(_engine!.Config)
+                    .SelectMany(g => new[] { g.ExePath, g.InstallDir }).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+            }
+            catch { _games = new(); }
+        }
+        return _games.Any(g => path.StartsWith(g, StringComparison.OrdinalIgnoreCase));
+    }
+    static List<string>? _games;
+    static long _gamesAt;
+
+    static Rectangle ScreenOf(IntPtr h) => Screen.FromHandle(h).Bounds;
+
+    static bool CoversScreen(IntPtr h)
+    {
+        GetWindowRect(h, out var r);
+        var b = ScreenOf(h);
+        return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+    }
+
+    /// <summary>Makes a window full screen with no border, remembering how it was.</summary>
+    public static void Fit(IntPtr h)
+    {
+        if (_fitted.ContainsKey(h)) return;
+        long st = GetWindowLongPtr(h, -16).ToInt64(), ex = GetWindowLongPtr(h, -20).ToInt64();
+        GetWindowRect(h, out var r);
+        bool max = IsZoomed(h);
+        _fitted[h] = new Saved(st, ex, r, max);
+        if (max) ShowWindow(h, 9 /*SW_RESTORE*/);
+        SetWindowLongPtr(h, -16, new IntPtr(st & ~(0x00C00000L | 0x00040000L | 0x00020000L | 0x00010000L))); // caption, sizing frame, min/max boxes
+        SetWindowLongPtr(h, -20, new IntPtr(ex & ~(0x1L | 0x200L | 0x20000L))); // dialog/client/static edges
+        var b = ScreenOf(h);
+        SetWindowPos(h, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height, 0x0020 /*FRAMECHANGED*/ | 0x0004 /*NOZORDER*/ | 0x0040 /*SHOWWINDOW*/);
+        Program.Trace($"window fit: {ClassName(h)}");
+    }
+
+    public static bool IsFitted(IntPtr h) => _fitted.ContainsKey(h);
+
+    /// <summary>Whether a window belongs to a game (Steam game folder or a game in your library).</summary>
+    public static bool IsGameWindow(IntPtr h)
+    {
+        GetWindowThreadProcessId(h, out uint pid);
+        try { using var p = Process.GetProcessById((int)pid); return IsGame(p.MainModule?.FileName ?? ""); } catch { return false; }
+    }
+
+    /// <summary>Puts a window back the way it was before it was made full screen.</summary>
+    public static void Unfit(IntPtr h)
+    {
+        if (!_fitted.Remove(h, out var s) || !IsWindow(h)) return;
+        SetWindowLongPtr(h, -16, new IntPtr(s.Style));
+        SetWindowLongPtr(h, -20, new IntPtr(s.ExStyle));
+        SetWindowPos(h, IntPtr.Zero, s.Rect.Left, s.Rect.Top, s.Rect.Right - s.Rect.Left, s.Rect.Bottom - s.Rect.Top, 0x0020 | 0x0004);
+        if (s.Maximized) ShowWindow(h, 3 /*SW_MAXIMIZE*/);
+    }
+
+    /// <summary>Turning the option off: every window goes back.</summary>
+    public static void UnfitAll() { foreach (var h in _fitted.Keys.ToList()) Unfit(h); _seen.Clear(); }
+
+    /// <summary>The window in front, full screen or back again (for the controller menu).</summary>
+    public static void ToggleFit(IntPtr h)
+    {
+        if (_fitted.ContainsKey(h)) Unfit(h);
+        else if (IsWindow(h)) { _seen.Add(h); Fit(h); }
+    }
+
+    // ------------------------------------------------------------------ the old scaler
+
+    /// <summary>
+    /// Up to 1.2 small windows were scaled up with a Magpie copy bundled in the app's "magpie" folder. That's gone:
+    /// a Magpie still running from that folder is closed. A Magpie you installed yourself, anywhere else, is left alone.
+    /// </summary>
+    public static void StopBundledMagpie()
+    {
+        var ours = Path.Combine(AppContext.BaseDirectory, "magpie") + Path.DirectorySeparatorChar;
+        foreach (var p in Process.GetProcessesByName("Magpie"))
+            try { var path = p.MainModule?.FileName ?? ""; if (path.StartsWith(ours, StringComparison.OrdinalIgnoreCase)) { p.Kill(); Program.Trace("closed the old bundled Magpie"); } }
+            catch { }
+            finally { p.Dispose(); }
+    }
+
+    static string ClassName(IntPtr h) { var sb = new System.Text.StringBuilder(128); GetClassName(h, sb, 128); return sb.ToString(); }
+
+    // ------------------------------------------------------------------ interop
+    delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int idx);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowLongPtr(IntPtr h, int idx, IntPtr v);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int max);
+}

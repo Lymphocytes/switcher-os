@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(TestHook)' == 'true'">$(DefineConstants);TEST_HOOK</DefineConstants>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>SC2Switcher</AssemblyName>
+    <RootNamespace>SC2Switcher</RootNamespace>
+    <!-- Must stay above the newest published release, or the public updater would put the older one back. Another number: -p:Version=x.y.z. -->
+    <Version>2.0.2</Version>
+    <Product>Steam Controller 2 Mode Switcher</Product>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Starts quicker and stays small: machine code made ahead of time, one thread's garbage collector, no memory kept back -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
+    <Content Include="startup.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Nefarius.Drivers.HidHide" Version="3.5.1" />
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Where "Report a problem" sends to: -p:ReportMailbox=https://... Without it, reports are only saved on the PC. -->
+    <AssemblyMetadata Include="ReportMailbox" Value="$(ReportMailbox)" Condition="'$(ReportMailbox)' != ''" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,34 @@
+pkgname=switcher-os
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Switch Mode: a controller-first screen for games and apps, in place of Gaming Mode"
+arch=(x86_64)
+license=(GPL-3.0-or-later OFL-1.1 MIT)
+depends=(sdl3 sdl3_ttf sdl3_image libx11 systemd-libs gamescope cage xorg-xwayland jq networkmanager bluez bluez-utils wireplumber pipewire-pulse libpulse playerctl polkit udisks2 glib2 rsync squashfs-tools ttf-dejavu dosfstools btrfs-progs xdg-utils gtk3 python)
+makedepends=(nlohmann-json)
+optdepends=('steam: games' 'gpu-screen-recorder: clips' 'mangohud: frame rate' 'mpv: play captures' 'proton-cachyos-native: Windows programs' 'umu-launcher: Windows programs' 'wine-staging: Windows programs' 'winetricks: Microsoft extras for Windows programs' 'libarchive: open zip files and installers')
+options=(!debug)
+source=()
+S=${SWITCHER_SRC:-/sw}
+build() { g++ -std=c++20 -O2 -o "$srcdir/switcherd" "$S/daemon/main.cpp" -ludev; "$S/shell/build.sh" "$srcdir/switcher-shell"; gcc -O2 -shared -fPIC -o "$srcdir/im-switcher.so" "$S/im/im-switcher.c" $(pkg-config --cflags --libs gtk+-3.0); }
+package() {
+  local l="$pkgdir/usr/lib/switcher-os" s="$S/session"
+  install -Dm755 -t "$l" switcherd switcher-shell "$s"/{session,run-shell,helper,desktop-setup,desktop-stop,desktop-first,desktop-keys,is-bc250,hardware,savelogs} "$S/win/win"
+  install -Dm755 im-switcher.so "$pkgdir/usr/lib/gtk-3.0/3.0.0/immodules/im-switcher.so"
+  install -Dm755 "$s/switch-mode-setup" -t "$pkgdir/usr/bin"
+  install -Dm644 "$S/daemon/switcherd.service" "$s"/switch-{mode,desktop}.service "$s/switcher-hardware.service" "$s/switcher-savelogs.service" -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 "$S/daemon/72-switcher-os.rules" -t "$pkgdir/usr/lib/udev/rules.d"
+  install -Dm644 "$s/50-switcher-os.rules" -t "$pkgdir/usr/share/polkit-1/rules.d"
+  install -Dm644 "$s/modules.conf" "$pkgdir/usr/lib/modules-load.d/switcher-os.conf"
+  install -Dm644 "$s"/{switch-mode-return,switch-mode-setup,switcher-win}.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 "$s/switch-mode.desktop" -t "$pkgdir/usr/share/wayland-sessions"
+  install -Dm644 "$S"/fonts/*.ttf -t "$pkgdir/usr/share/switcher-os/fonts"
+  install -Dm644 "$S/LICENSE" "$S/fonts/LICENSES.txt" -t "$pkgdir/usr/share/licenses/switcher-os"
+  install -Dm644 "$s/switcher-desktop-first.desktop" -t "$pkgdir/etc/xdg/autostart"
+  install -Dm644 "$S/logo/desktop-wallpaper.jpg" -t "$pkgdir/usr/share/switcher-os"
+  for z in 32 48 64 128 256 512; do install -Dm644 "$S/logo/switcher-os-logo-$z.png" "$pkgdir/usr/share/icons/hicolor/${z}x$z/apps/switcher-os.png"; done
+  install -Dm644 "$s/sysctl.conf" "$pkgdir/usr/lib/sysctl.d/60-switcher-os.conf"
+  # kept here and only installed when the PC is a BC-250
+  [[ -z ${BC250_PKG:-} ]] || install -Dm644 "$BC250_PKG" -t "$pkgdir/usr/share/switcher-os/extra"
+  echo "$pkgver" > "$pkgdir/usr/share/switcher-os/version"
+}

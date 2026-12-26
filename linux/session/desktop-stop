@@ -1,0 +1,7 @@
+#!/bin/bash
+# The desktop's own parts run under the player's service manager, outside switch-desktop.service. Left behind, they'd keep the next desktop from starting.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}
+timeout 20 systemctl --user stop graphical-session.target plasma-workspace-wayland.target plasma-workspace.target plasma-core.target 'plasma-*.service' 2>/dev/null
+systemctl --user reset-failed 2>/dev/null
+systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP QT_QPA_PLATFORM GDK_BACKEND DESKTOP_SESSION 2>/dev/null
+exit 0

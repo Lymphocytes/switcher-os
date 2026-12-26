@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Switch Mode
+Comment=The Switcher OS controller-first screen
+Exec=/usr/lib/switcher-os/session
+Type=Application
+DesktopNames=gamescope
