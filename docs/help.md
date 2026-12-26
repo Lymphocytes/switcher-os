@@ -30,6 +30,8 @@ If we can make a fix, it arrives in **Fix controller**. You try it for 30 second
 
 ![The Fix controller menu, with quick fixes and fixes sent to you](help-fix-controller.jpg)
 
+**Something's missing after an update, or the menu opens at every sign-in.** An update to 2.0.1 or older may have stopped halfway, most likely on a slow or busy PC. Download [Setup 2.0.2](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.2/SwitcherOS-Setup.exe) and run it once. It finishes the update.
+
 **How do I stop automatic updates?** Turn them off in **Controller settings > App > Updates**. You can also check for an update or install one from there.
 
 **The keyboard keeps popping up.** Turn off **Controller settings > App > Keyboard > Keyboard pops up by itself**. You can still open it from the controller menu.

@@ -6,7 +6,7 @@
 
 Sit down, press Home, play. Switcher OS puts your games, apps, browser and settings on one screen made for a controller. It runs on top of Windows 11, or as its own system based on Linux.
 
-**[Download for Windows](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/SwitcherOS-Setup.exe)** · **[Download for Linux](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0.iso)** · [Which one?](#windows-or-linux) · [What's been tested](#whats-been-tested) · [Help](docs/help.md) · [Source code](#source-code) · [Website](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
+**[Download for Windows](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.2/SwitcherOS-Setup.exe)** · **[Download for Linux](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0.iso)** · [Which one?](#windows-or-linux) · [What's been tested](#whats-been-tested) · [Help](docs/help.md) · [Source code](#source-code) · [Website](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV)
 
 Your PC still starts on the normal Windows desktop. Open **Game mode** when you want Home, or choose to start there. Only a fresh PC set up from the USB stick starts on Home by itself.
 
@@ -56,7 +56,7 @@ Your PC still starts on the normal Windows desktop. Open **Game mode** when you 
 
 <img src="docs/menu-phone.jpg" width="420" alt="The Phone section of the menu, with a phone linked">
 
-That's **Link to Switch**, our own app for Android phones, new in 2.0.1. It also turns the phone into a spare controller, a touchpad and keyboard, or a microphone. It works over your own Wi-Fi, with no account and no cloud. [How to set it up](docs/help.md#link-to-switch). **It hasn't been tried with a real phone yet.**
+That's **Link to Switch**, our own app for Android phones, new in 2.0.1. It also turns the phone into a spare controller, a touchpad and keyboard, or a microphone. It works over your own Wi-Fi, with no account and no cloud. [How to set it up](docs/help.md#link-to-switch). It has been used with two real phones so far.
 
 [See every feature on the website](https://claude.ai/artifact/Vn4pHm4ubUJ7ckoWd6rSLV).
 
@@ -74,11 +74,11 @@ That's **Link to Switch**, our own app for Android phones, new in 2.0.1. It also
 
 ## Downloads
 
-The files are on the [2.0.1 release page](https://github.com/Lymphocytes/switcher-os/releases/tag/v2.0.1).
+Setup is on the [2.0.2 release page](https://github.com/Lymphocytes/switcher-os/releases/tag/v2.0.2). The Linux and Link to Switch files haven't changed since 2.0.1, so they're on the [2.0.1 page](https://github.com/Lymphocytes/switcher-os/releases/tag/v2.0.1).
 
 | File | What it does |
 |---|---|
-| [`SwitcherOS-Setup.exe`](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/SwitcherOS-Setup.exe) (267 MB) | Adds Switcher OS to a PC with Windows 11, and keeps your files and apps. It can also make a USB install drive for a fresh PC, from a Windows 11 file you download from Microsoft. **That erases the stick, and installing from it erases the disk you pick.** You need your own Windows licence. |
+| [`SwitcherOS-Setup.exe`](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.2/SwitcherOS-Setup.exe) (267 MB) | Adds Switcher OS to a PC with Windows 11, and keeps your files and apps. It can also make a USB install drive for a fresh PC, from a Windows 11 file you download from Microsoft. **That erases the stick, and installing from it erases the disk you pick.** You need your own Windows licence. |
 | [`switcher-os-linux-2.0.0.iso`](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0.iso) (2.1 GB) | Starts a PC from a USB stick. You can look around first, then install it. **Installing erases the whole drive you pick.** |
 | [`switcher-os-linux-2.0.0-source.zip`](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/switcher-os-linux-2.0.0-source.zip) | The source of the Linux version, for people who want to read or build it. You don't need it to install. |
 | [`LinkToSwitch-1.2.apk`](https://github.com/Lymphocytes/switcher-os/releases/download/v2.0.1/LinkToSwitch-1.2.apk) (4.3 MB) | Link to Switch for the phone, Android 10 or newer. The PC gives it to your phone when you add one, so you rarely need this link. |
@@ -95,7 +95,7 @@ Setup needs no internet connection, except to add Steam and Brave.
 **Check your download.** Setup isn't code-signed, so Windows shows "Windows protected your PC". First check that your copy is the original, then choose **More info** and **Run anyway**. To check, run `Get-FileHash .\SwitcherOS-Setup.exe` in PowerShell and compare:
 
 ```
-SwitcherOS-Setup.exe  SHA-256  f8db41d28cf9c07703de2cc68103031571906ea08f0928b9b26be7f8c89ca1b4
+SwitcherOS-Setup.exe  SHA-256  45631f7e59df8671cf40e041c7067f48076282f0051daa165c902e285d106d37
 LinkToSwitch-1.2.apk  SHA-256  18167d788be66ac04e2364abbefa0546444992dfe8c6df31b2c3d34dbb9c7118
 LinkToSwitch-PC-1.2.zip  SHA-256  b215a9297db173c1022dbbb9c8ddc2fb6c332399e40934ba95136461e6edd088
 switcher-os-linux-2.0.0.iso  SHA-256  45f32484068cad1c4df7085749d8d61968e83936eca1e7822a56691a20e38c24
@@ -109,9 +109,9 @@ switcher-os-linux-2.0.0-source.zip  SHA-256  286c5b821242f8e33a1c2217b6b8d259e79
 | Home, menu, themes and controller modes on Windows | Works | Used on one real PC, with a Steam Controller (2026) |
 | Setup: install, update and uninstall | Partly tested | Passed on a fresh Windows 11 in a virtual PC. Not on a real one yet |
 | A fresh Windows PC from the USB stick | Partly tested | Passed in a virtual PC, without internet. Never from a real stick, and not with a controller on the install pages |
-| Updating by itself from 1.2, 1.3 or 2.0 | Partly tested | Going from 1.3 and from 2.0 to 2.0.1 worked and kept the settings, but the update was started by hand |
+| Updating by itself | Partly tested | Going from 1.3, 2.0 and 2.0.1 to 2.0.2 worked in a virtual PC, but the update was started by hand |
 | Steam's row, and its performance display | Partly tested | The row works. The display's setting was checked with the real Steam, but not over a real game |
-| Link to Switch | Partly tested | **Never with a real phone.** Both apps work together in software. On a real PC, the PC app passed its own check of video, sound and the virtual controller |
+| Link to Switch | Partly tested | Used with two real phones so far. Not every feature has been checked on them |
 | Rows for the ten other launchers | Partly tested | Only with made-up games |
 | Xbox, PlayStation, Switch and other controllers | Not tested | Not confirmed on a real one |
 | The Linux version | Partly tested | **It has never run on a real PC or graphics card.** Starting, installing and adding apps worked in a virtual PC |
