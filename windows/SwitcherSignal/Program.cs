@@ -20,7 +20,7 @@ static class P
         // Not running: start it, then wait up to 20 s for it to be ready.
         try { using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"SC2 Switcher at logon\"") { CreateNoWindow = true, UseShellExecute = false }); p?.WaitForExit(10000); } catch { }
         for (int i = 0; i < 80; i++) { Thread.Sleep(250); if (Signal(name)) return 0; }
-        MessageBoxW(IntPtr.Zero, "The switcher isn't running and couldn't be started.\nStart it from the Start menu, or sign out and in again.", "Switcher", 0x40);
+        MessageBoxW(IntPtr.Zero, "The switcher isn't running and couldn't be started.\nSign out and in again, or restart the PC. If that doesn't help, run SwitcherOS-Setup.exe again.", "Switcher", 0x40);
         return 1;
     }
 

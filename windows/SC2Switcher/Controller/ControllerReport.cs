@@ -34,6 +34,9 @@ internal static class ControllerReport
             L("  this app allowed: " + svc.ApplicationPaths.Any(p => string.Equals(p, exe, StringComparison.OrdinalIgnoreCase)));
         }
         catch (Exception e) { L("HidHide: not available (" + e.GetType().Name + ")"); }
+        // The driver behind Xbox and PlayStation modes. Only opened, no virtual controller is made.
+        try { using var bus = new Nefarius.ViGEm.Client.ViGEmClient(); L("ViGEmBus: installed and answering"); }
+        catch (Exception e) { L("ViGEmBus: not available (" + e.GetType().Name + ")"); }
         L("");
         // Share button (Xbox Series) through GameInput: start it, give it 3 s to find the controllers, report what it says.
         GameInputShare.Start();
