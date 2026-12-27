@@ -224,12 +224,16 @@ internal sealed class FilesScreen : ScreenForm
     static string When(DateTime t)
     {
         int days = (DateTime.Today - t.Date).Days;
-        return days == 0 ? "Today" : days == 1 ? "Yesterday" : days is > 1 and < 7 ? t.ToString("dddd") : t.Year == DateTime.Today.Year ? t.ToString("MMMM d") : t.ToString("d MMM yyyy");
+        return days == 0 ? "Today" : days == 1 ? "Yesterday" : days is > 1 and < 7 ? t.ToString("dddd") : t.Year == DateTime.Today.Year ? t.ToString("d MMM") : t.ToString("d MMM yyyy");
     }
+
+    /// <summary>File Explorer's own order for names: "File 2" before "File 10".</summary>
+    static readonly IComparer<string> ByName = Comparer<string>.Create(StrCmpLogicalW);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
 
     static IEnumerable<Entry> Sorted(IEnumerable<Entry> e, SortBy sort, bool desc)
     {
-        var cmp = StringComparer.CurrentCultureIgnoreCase;
+        var cmp = ByName;
         IOrderedEnumerable<Entry> o = sort switch
         {
             SortBy.Date => e.OrderBy(x => x.Modified),
@@ -261,6 +265,8 @@ internal sealed class FilesScreen : ScreenForm
         catch { }
     }
 
+    const int MostHits = 500;
+
     void Search(string text)
     {
         text = text.Trim();
@@ -286,7 +292,7 @@ internal sealed class FilesScreen : ScreenForm
                 var hit = new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" };
                 try { hit.Modified = File.GetLastWriteTime(p); if (!isDir) hit.Size = new FileInfo(p).Length; } catch { } // for Sort by
                 hits.Add(hit);
-                if (hits.Count >= 500 || gen != _loadGen) break;
+                if (hits.Count >= MostHits || gen != _loadGen) break;
             }
             return Sorted(hits.Where(h => h.IsDir), sort, desc).Concat(Sorted(hits.Where(h => !h.IsDir), sort, desc)).ToList();
         }).ContinueWith(t =>
@@ -333,7 +339,7 @@ internal sealed class FilesScreen : ScreenForm
             case NavKey.Y: if (Cur is { IsPlace: false } y) { if (!_picked.Remove(y.Path)) _picked.Add(y.Path); if (_sel + 1 < n) _sel++; } break;
             case NavKey.X: ShowActions(); break;
             case NavKey.Menu: ShowViewMenu(); break;
-            case NavKey.View: AskText(_path == null ? "Search your files" : InBin ? "Search the Recycle Bin" : "Search in " + System.IO.Path.GetFileName(_path.TrimEnd('\\')), "", Search); break;
+            case NavKey.View: AskSearch(); break;
             case NavKey.QAM: UpFolder(); break;
             case NavKey.B: Back(); break;
         }
@@ -350,8 +356,11 @@ internal sealed class FilesScreen : ScreenForm
             case NavKey.A: var p = _places[_side]; Go(p.Path == "" ? null : p.Path); break;
             case NavKey.B: CloseScreen(); break;
             case NavKey.Menu: ShowViewMenu(); break;
+            case NavKey.View: AskSearch(); break;
         }
     }
+
+    void AskSearch() => AskText(_path == null ? "Search your files" : InBin ? "Search the Recycle Bin" : "Search in " + System.IO.Path.GetFileName(_path.TrimEnd('\\')), "", text => { _inSide = false; Search(text); });
 
     /// <summary>B: undo a selection or search, else go back to the folder you were in before, else close.
     /// Opened straight into a folder (an app or game asked for it), the first B closes it.</summary>
@@ -697,10 +706,10 @@ internal sealed class FilesScreen : ScreenForm
                 var size = items[^1];
                 Task.Run(() =>
                 {
-                    long bytes = 0; int files = 0, dirs = 0;
+                    long bytes = 0; int files = 0, dirs = 0; bool more = false;
                     var o = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = 0 };
-                    foreach (var f in d.EnumerateFileSystemInfos("*", o)) { if (f is FileInfo fi) { bytes += fi.Length; files++; } else dirs++; if (files > 300000 || !items.Contains(size)) break; }
-                    return $"{Human(bytes)}, {files:N0} files in {dirs:N0} folders";
+                    foreach (var f in d.EnumerateFileSystemInfos("*", o)) { if (f is FileInfo fi) { bytes += fi.Length; files++; } else dirs++; if (more = files >= 300000) break; }
+                    return (more ? "More than " : "") + $"{Human(bytes)}, {files:N0} files in {dirs:N0} folders";
                 }).ContinueWith(t => Later(() => { size.Sub = t.IsCompletedSuccessfully ? t.Result : "Couldn't read everything"; Invalidate(); }));
                 _menu = items; _menuTitle = title; _menuSel = 0;
             }
@@ -866,7 +875,7 @@ internal sealed class FilesScreen : ScreenForm
         var title = _search != null ? $"Results for {_search}" : InBin ? "Recycle Bin" : _path == null ? "Home" : System.IO.Path.GetFileName(_path.TrimEnd('\\')) is { Length: > 0 } n ? n : _path;
         var hf = Theme.H(46 * u); float tw = Math.Min(Theme.Width(g, title, hf) + 4 * u, w * 0.6f);
         Theme.Line(g, title, hf, Theme.L.Text, new RectangleF(x, 176 * u, tw, 58 * u));
-        string note = _busy ?? (_picked.Count > 0 ? $"{_picked.Count} selected" : _path == null ? "" : $"{_entries.Count} item{(_entries.Count == 1 ? "" : "s")}");
+        string note = _busy ?? (_picked.Count > 0 ? $"{_picked.Count} selected" : _path == null && _search == null ? "" : _search != null && !InBin && _entries.Count >= MostHits ? $"The first {MostHits} found. Search for more of the name to see the rest" : $"{_entries.Count} item{(_entries.Count == 1 ? "" : "s")}");
         if (_busy == null && _clip.Count > 0) note += (note.Length > 0 ? ", " : "") + $"{_clip.Count} {(_clipCut ? "cut" : "copied")} and ready to paste";
         Theme.Line(g, note, Theme.T(27 * u), Theme.L.Mist, new RectangleF(x + tw + 24 * u, 182 * u, w - tw - 24 * u, 52 * u));
 
