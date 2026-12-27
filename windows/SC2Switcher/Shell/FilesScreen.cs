@@ -600,21 +600,14 @@ internal sealed class FilesScreen : ScreenForm
     void Zip(List<string> items)
     {
         var dest = _path!;
-        var baseName = items.Count == 1 ? System.IO.Path.GetFileNameWithoutExtension(items[0].TrimEnd('\\')) : System.IO.Path.GetFileName(dest.TrimEnd('\\'));
+        var first = items[0].TrimEnd('\\');
+        // only a file has a type to leave out: a folder called "Game v1.2" makes "Game v1.2.zip"
+        var baseName = items.Count > 1 ? System.IO.Path.GetFileName(dest.TrimEnd('\\')) : File.Exists(first) ? System.IO.Path.GetFileNameWithoutExtension(first) : System.IO.Path.GetFileName(first);
+        if (baseName.Length == 0) baseName = "Files"; // the top of a drive has no name
         Busy("Compressing…", () =>
         {
             var zipPath = Unique(dest, baseName + ".zip");
-            using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
-            foreach (var p in items)
-            {
-                if (File.Exists(p)) zip.CreateEntryFromFile(p, System.IO.Path.GetFileName(p));
-                else if (Directory.Exists(p))
-                {
-                    var root = System.IO.Path.GetDirectoryName(p.TrimEnd('\\'))!;
-                    foreach (var f in Directory.EnumerateFiles(p, "*", System.IO.SearchOption.AllDirectories))
-                        zip.CreateEntryFromFile(f, System.IO.Path.GetRelativePath(root, f));
-                }
-            }
+            ZipMaker.Make(zipPath, items);
             return "Made " + System.IO.Path.GetFileName(zipPath);
         });
     }
@@ -622,7 +615,12 @@ internal sealed class FilesScreen : ScreenForm
     void Unzip(string zip)
     {
         var dir = Unique(System.IO.Path.GetDirectoryName(zip)!, System.IO.Path.GetFileNameWithoutExtension(zip));
-        Busy("Extracting…", () => { ZipFile.ExtractToDirectory(zip, dir); return "Extracted to " + System.IO.Path.GetFileName(dir); });
+        Busy("Extracting…", () =>
+        {
+            try { ZipFile.ExtractToDirectory(zip, dir); }
+            catch { try { Directory.Delete(dir, true); } catch { } throw; } // no folder that looks complete but isn't
+            return "Extracted to " + System.IO.Path.GetFileName(dir);
+        });
     }
 
     void Busy(string what, Func<string> work)
