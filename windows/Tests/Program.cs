@@ -256,6 +256,9 @@ Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRu
 }
 
 // Locked: the menu and Home don't listen
+Is("desktop in front: Settings or Home was open, so it gets the keyboard back at once", DesktopFrontRule.WaitMs(true, 600_000) == 0 && DesktopFrontRule.WaitMs(true, 3000) == 0);
+Is("desktop in front: an app was closed", DesktopFrontRule.WaitMs(false, 600_000) == 1500);
+Is("desktop in front: an app is still starting", DesktopFrontRule.WaitMs(false, 3000) == 7200);
 Is("locked: a locked PC", AwayRule.Away((AwayRule.Active, AwayRule.Locked)));
 Is("locked: another user is on the screen", AwayRule.Away((AwayRule.Disconnected, AwayRule.Unlocked)));
 Is("locked: signed in and in use", !AwayRule.Away((AwayRule.Active, AwayRule.Unlocked)));
@@ -287,9 +290,6 @@ Is("locked: Windows doesn't say, so the controller keeps working", !AwayRule.Awa
     Is("sign-in task: a missing trigger is made for the task's account", SignInTask.IsOn(SignInTask.With(Made(""), true)) && SignInTask.With(Made(""), true).IndexOf("Zo\u00eb") < SignInTask.With(Made(""), true).IndexOf("<Principals>"));
     Is("sign-in task: another program's task isn't ours", SignInTask.Runs(on, @"c:\switcheros\sc2switcher\sc2switcher.exe") && !SignInTask.Runs(on, @"D:\SC2Switcher.exe"));
 }
-Is("desktop in front: Settings or Home was open, so it gets the keyboard back at once", DesktopFrontRule.WaitMs(true, 600_000) == 0 && DesktopFrontRule.WaitMs(true, 3000) == 0);
-Is("desktop in front: an app was closed", DesktopFrontRule.WaitMs(false, 600_000) == 1500);
-Is("desktop in front: an app is still starting", DesktopFrontRule.WaitMs(false, 3000) == 7200);
 
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
 return failed;
