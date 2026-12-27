@@ -325,6 +325,17 @@ static BOOLEAN (WINAPI *HidD_GetPreparsedData)(HANDLE, void **); static LONG (WI
 static LONG (WINAPI *HidP_GetUsages)(int, USHORT, USHORT, USHORT *, ULONG *, void *, char *, ULONG); static LONG (WINAPI *HidP_GetUsageValue)(int, USHORT, USHORT, USHORT, ULONG *, void *, char *, ULONG);
 static void (WINAPI *HidD_GetHidGuid)(GUID *); typedef struct { ULONG size; USHORT vid, pid, ver; } HATTR; static BOOLEAN (WINAPI *HidD_GetAttributes)(HANDLE, HATTR *);
 
+// A Switch Pro controller says nothing over USB until it is greeted, and then in a form of its own (dekuNukem's Nintendo_Switch_Reverse_Engineering).
+static void Greet(HANDLE h, int outLen) {
+    static const BYTE hello[3][12] = { { 0x80, 0x02 }, { 0x80, 0x04 }, { 0x01, 0, 0, 0x01, 0x40, 0x40, 0, 0x01, 0x40, 0x40, 0x03, 0x30 } }; // handshake; stay on USB; send full reports
+    BYTE b[128]; OVERLAPPED ov; if (outLen < 12 || outLen > (int)sizeof b) return;
+    for (int i = 0; i < 3; i++) {
+        memset(b, 0, sizeof b); memcpy(b, hello[i], 12); memset(&ov, 0, sizeof ov); ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL); DWORD got;
+        if (!WriteFile(h, b, outLen, &got, &ov) && GetLastError() == ERROR_IO_PENDING && WaitForSingleObject(ov.hEvent, 200) != WAIT_OBJECT_0) { CancelIo(h); GetOverlappedResult(h, &ov, &got, TRUE); }
+        CloseHandle(ov.hEvent); Sleep(50);
+    }
+}
+
 static void ClosePad(Pad *p) {
     DWORD got; if (p->pending) { CancelIo(p->h); GetOverlappedResult(p->h, &p->ov, &got, TRUE); } // wait until Windows is done with buf
     CloseHandle(p->h); CloseHandle(p->ov.hEvent); memset(p, 0, sizeof *p);
@@ -341,11 +352,14 @@ static void OpenPads(void) {
         if (!SetupDiGetDeviceInterfaceDetailW(set, &d, det, sizeof b, NULL, NULL)) continue;
         Pad *p = NULL; int open = 0; for (int j = 0; j < MAXPADS; j++) { if (!pads[j].h) { if (!p) p = &pads[j]; } else if (!_wcsicmp(pads[j].path, det->DevicePath)) open = 1; }
         if (open) continue; if (!p) break;
-        HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL); if (h == INVALID_HANDLE_VALUE) continue;
+        HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        if (h == INVALID_HANDLE_VALUE) h = CreateFileW(det->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        if (h == INVALID_HANDLE_VALUE) continue;
         void *prep; HCAPS c; HATTR a = { sizeof a };
         if (HidD_GetPreparsedData(h, &prep) && HidP_GetCaps(prep, &c) == 0x110000 && c.UsagePage == 1 && (c.Usage == 4 || c.Usage == 5) && c.InLen <= 128) {
             p->h = h; wcsncpy(p->path, det->DevicePath, 511); p->prep = prep; p->len = c.InLen; p->ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
             HidD_GetAttributes(h, &a); p->vid = a.vid; p->kind = a.vid == 0x054C ? 2 : a.vid == 0x057E ? 3 : 1;
+            if (a.vid == 0x057E && a.pid == 0x2009) Greet(h, c.OutLen);
         } else CloseHandle(h);
     }
     SetupDiDestroyDeviceInfoList(set);
@@ -354,6 +368,10 @@ static void OpenPads(void) {
 static int lastBits = 0, repeatAt = 0, heldOk = 0;
 static int armed = 0; // the erase page only counts a hold that STARTED on that page, never one carried over from choosing the disk
 static void ReadReport(Pad *p) { // takes the buttons out of the report that just came in
+    if (p->vid == 0x057E && (p->buf[0] == 0x30 || p->buf[0] == 0x21)) { // the Switch Pro's own form: its description to Windows doesn't match what it sends
+        BYTE right = p->buf[3], left = p->buf[5]; p->bits = (left & 0x02 ? 1 : 0) | (left & 0x01 ? 2 : 0) | (right & 0x08 ? 4 : 0) | (right & 0x04 ? 8 : 0);
+        if (!(p->bits & 4)) p->rested = 1; return;
+    }
     USHORT u[32]; ULONG n = 32, v = 8; int b = p->bits; // a report of another kind says nothing about the buttons: they stay as they were
     if (HidP_GetUsages(0, 9, 0, u, &n, p->prep, (char *)p->buf, p->len) == 0x110000) {
         int ok = p->kind == 2 ? 2 : p->kind == 3 ? 2 : 1, back = p->kind == 2 ? 3 : p->kind == 3 ? 1 : 2; b &= ~(4 | 8);
