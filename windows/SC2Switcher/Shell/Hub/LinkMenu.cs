@@ -15,7 +15,7 @@ internal sealed class LinkRow
     public bool A, X, Y, Adjust; public string ALabel = "", XLabel = "", YLabel = "";
     /// <summary>A small picture for the front, or with PicHeight (in units) a big one that is the whole row.</summary>
     public Image? Pic; public float PicHeight;
-    internal string Go = "", Ask = "", Start = "", AskY = "";
+    internal string Go = "", Ask = "", Start = "", AskY = "", StartY = "", Phone = "";
 }
 
 /// <summary>
@@ -89,10 +89,10 @@ internal static class LinkMenu
         else if (r.A) Do(r, "a", null);
     }
     public static void PressX(LinkRow r) { if (r.X) Do(r, "x", null); }
-    public static void PressY(LinkRow r) { if (r.AskY.Length > 0) Ask?.Invoke(r.AskY, "", t => Do(r, "y", t)); else if (r.Y) Do(r, "y", null); }
+    public static void PressY(LinkRow r) { if (r.AskY.Length > 0) Ask?.Invoke(r.AskY, r.StartY, t => Do(r, "y", t)); else if (r.Y) Do(r, "y", null); }
     public static void Step(LinkRow r, int d) { if (r.Adjust) Do(r, d < 0 ? "left" : "right", null); }
 
-    static void Do(LinkRow r, string b, string? text) { if (text == null) Send(new { @do = r.Id, b }); else Send(new { @do = r.Id, b, text }); }
+    static void Do(LinkRow r, string b, string? text) { if (text == null) Send(new { @do = r.Id, b, phone = r.Phone }); else if (_p == null) Said?.Invoke("Not sent, Link to Switch isn't answering"); else Send(new { @do = r.Id, b, phone = r.Phone, text }); }
     static void Ask_() { Rows = new(); Waiting = true; Send(new { open = Page }); Changed?.Invoke(); }
     static readonly object _w = new();
     static void Send(object o)
@@ -147,7 +147,7 @@ internal static class LinkMenu
             {
                 Id = S(r, "id"), Glyph = S(r, "glyph"), Title = S(r, "title"), Sub = S(r, "sub"), End = S(r, "end"), Hue = S(r, "hue"), Head = B(r, "head"), Info = B(r, "info"), Long = B(r, "long"), Sure = B(r, "sure"),
                 On = r.TryGetProperty("on", out var on) ? on.ValueKind == JsonValueKind.True : null, Level = r.TryGetProperty("level", out _) ? F(r, "level") : null,
-                A = B(r, "a"), X = B(r, "x"), Y = B(r, "y"), Adjust = B(r, "adj"), ALabel = S(r, "al"), XLabel = S(r, "xl"), YLabel = S(r, "yl"), Go = S(r, "go"), Ask = S(r, "ask"), Start = S(r, "start"), AskY = S(r, "asky"),
+                A = B(r, "a"), X = B(r, "x"), Y = B(r, "y"), Adjust = B(r, "adj"), ALabel = S(r, "al"), XLabel = S(r, "xl"), YLabel = S(r, "yl"), Go = S(r, "go"), Ask = S(r, "ask"), Start = S(r, "start"), AskY = S(r, "asky"), StartY = S(r, "starty"), Phone = S(m, "phone"),
                 Pic = _pics.GetValueOrDefault(S(r, "pic")), PicHeight = F(r, "pich"),
             });
         Rows = l; Title = S(m, "title"); Waiting = false; Changed?.Invoke();
