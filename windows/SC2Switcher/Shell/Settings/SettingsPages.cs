@@ -154,9 +154,13 @@ internal sealed partial class SettingsHub
             var c = _engine.Config;
             var list = new List<Item> { Header("Output") };
             var outs = AudioApi.Devices(true);
-            list.Add(Pick("Play sound through", outs.Select(d => d.Name).ToArray(), outs.FindIndex(d => d.IsDefault), i => { if (!AudioApi.SetDefault(outs[i].Id)) Toast("Windows refused that"); }));
-            list.Add(Slider("Volume", () => AudioApi.GetVolume(true), d => AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.04f), () => $"{AudioApi.GetVolume(true) * 100:0}%"));
-            list.Add(Toggle("Mute", () => AudioApi.GetMute(true), on => AudioApi.SetMute(true, on)));
+            if (outs.Count == 0) list.Add(Info("Speakers or headphones", "None plugged in"));
+            else
+            {
+                list.Add(Pick("Play sound through", outs.Select(d => d.Name).ToArray(), outs.FindIndex(d => d.IsDefault), i => { if (!AudioApi.SetDefault(outs[i].Id)) Toast("Windows refused that"); }));
+                list.Add(Slider("Volume", () => AudioApi.GetVolume(true), d => AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.04f), () => $"{AudioApi.GetVolume(true) * 100:0}%"));
+                list.Add(Toggle("Mute", () => AudioApi.GetMute(true), on => AudioApi.SetMute(true, on)));
+            }
             var ins = AudioApi.Devices(false);
             list.Add(Header("Microphone"));
             if (ins.Count == 0) list.Add(Info("Microphone", "None plugged in"));
@@ -177,21 +181,31 @@ internal sealed partial class SettingsHub
         },
     };
 
-    Page MixerPage() => new()
+    Page MixerPage()
     {
+        var order = new List<uint>(); // apps keep their place: a browser's name changes with every page it shows
+        List<AudioApi.AppVolume> Apps()
+        {
+            var apps = AudioApi.Apps();
+            order.AddRange(apps.Select(a => a.Pid).Where(p => !order.Contains(p)).ToList());
+            return apps.OrderBy(a => order.IndexOf(a.Pid)).ToList();
+        }
+        return new()
+        {
         Title = "Volume for each app", Live = true, Empty = "No apps are playing sound right now",
-        Build = () => AudioApi.Apps().Select(a =>
+        Build = () => Apps().Select(a =>
         {
             uint pid = a.Pid;
             return new Item
             {
-                Title = a.Name, Sub = "Left and right change it, A mutes",
+                Title = a.Name, Id = "app " + pid, Sub = "Left and right change it, A mutes",
                 Level = () => AudioApi.AppGet(pid), Adjust = d => AudioApi.AppSet(pid, AudioApi.AppGet(pid) + d * 0.05f),
                 Value = () => a.Muted ? "Muted" : $"{AudioApi.AppGet(pid) * 100:0}%",
                 Run = () => AudioApi.AppMute(pid, !a.Muted),
             };
         }).ToList(),
-    };
+        };
+    }
 
     // ================================================================== Network & internet
 

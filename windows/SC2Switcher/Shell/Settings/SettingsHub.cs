@@ -13,6 +13,7 @@ internal sealed partial class SettingsHub : ScreenForm
     {
         public string Title = "", Sub = "";
         public string? Header;                          // a section label, not selectable
+        public string? Id;                              // tells it apart when the title can change or repeat
         public string? Glyph;                           // optional icon on the left
         public Image? Image;                            // optional picture on the left
         public Func<string>? Value;                     // text on the right
@@ -174,13 +175,16 @@ internal sealed partial class SettingsHub : ScreenForm
         {
             if (gen != p.Gen) return;
             var was = ReferenceEquals(p, Top) ? CurItem : null; bool waited = p.Loading;
+            var picked = keepSel && p.Sel >= 0 && p.Sel < p.Items.Count ? p.Items[p.Sel].Id ?? p.Items[p.Sel].Title : null;
             p.Items = items; p.Loading = false;
             if (p.Told) { p.Told = false; if (ReferenceEquals(p, Top)) Toast("Refreshed", 1000); }
             if (!p.Slow) foreach (var it in items) it.Read();
             if (!keepSel || p.Sel < 0) p.Sel = FirstSelectable(p, 0, 1);
             else { p.Sel = Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1)); if (p.Items.Count > 0 && p.Items[p.Sel].Header != null) p.Sel = FirstSelectable(p, p.Sel, 1); }
+            // The picked one stays picked when something above it came or went.
+            if (picked != null && p.Items.Count > 0 && (p.Items[p.Sel].Id ?? p.Items[p.Sel].Title) != picked) { int at = p.Items.FindIndex(i => i.Header == null && (i.Id ?? i.Title) == picked); if (at >= 0) p.Sel = at; }
             // Something new just landed under the cursor: a press meant for what was there before must not start it.
-            if (p.Slow && ReferenceEquals(p, Top) && _inItems && (waited || was?.Title != CurItem?.Title)) _quietUntil = Environment.TickCount64 + 800;
+            if ((p.Slow || p.Live) && ReferenceEquals(p, Top) && _inItems && (waited || (was?.Id ?? was?.Title) != (CurItem?.Id ?? CurItem?.Title))) _quietUntil = Environment.TickCount64 + 800;
             Invalidate();
         }
         List<Item> SafeBuild()
