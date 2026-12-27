@@ -273,7 +273,7 @@ internal sealed class Engine : IDisposable
 
     public void SetProfile(Profile p)
     {
-        ActiveProfile = p;
+        ActiveProfile = p; _desktopProfile = null;
         ApplyModeAsync();
     }
 
@@ -727,7 +727,10 @@ internal sealed class Engine : IDisposable
                 // e.g. A picks a mode in the ••• pop-up and the pop-up closes: that same press must not reach the app (or click)
                 var outState = s;
                 if (_swallow != 0) { _swallow &= s.Buttons; outState.Buttons &= ~_swallow; }
-                var prof = _appliedMode == Mode.Desktop ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
+                // Installers and consoles get keys for Windows: Enter, Tab and the arrows, not a game's.
+                bool windows = _appliedMode == Mode.Desktop || BrowserOverride && _appliedMode == Mode.KeyboardMouse;
+                if (_output is KeyboardMouseOutput keys) keys.Desktop = windows;
+                var prof = windows ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
                 try { _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
             }
             if (s.Buttons != _prevButtons || (s.Buttons & (TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch)) != 0 || Math.Abs((int)s.LeftX) > 12000 || Math.Abs((int)s.LeftY) > 12000 || Math.Abs((int)s.RightX) > 12000 || Math.Abs((int)s.RightY) > 12000)

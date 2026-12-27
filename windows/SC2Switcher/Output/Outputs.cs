@@ -217,11 +217,12 @@ public sealed class KeyboardMouseOutput : IOutput
 {
     readonly Dictionary<string, bool> _down = new();
     double _stickRemX, _stickRemY, _wheelRemX, _wheelRemY;
-    readonly bool _desktop;
+    /// <summary>The left stick scrolls instead of acting as WASD.</summary>
+    public bool Desktop { get; set; }
     public event Action<byte, byte>? Rumble { add { } remove { } }
 
     /// <param name="desktop">Desktop mode: the left stick scrolls instead of acting as WASD.</param>
-    public KeyboardMouseOutput(bool desktop = false) { _desktop = desktop; }
+    public KeyboardMouseOutput(bool desktop = false) { Desktop = desktop; }
 
     static readonly Control[] Bindable = Enum.GetValues<Control>().Where(c => c != Control.Steam).ToArray();
 
@@ -253,7 +254,7 @@ public sealed class KeyboardMouseOutput : IOutput
         _stickRemX += rx * Math.Abs(rx) * sp; _stickRemY -= ry * Math.Abs(ry) * sp;
         int ix = (int)_stickRemX, iy = (int)_stickRemY;
         _stickRemX -= ix; _stickRemY -= iy;
-        if (_desktop)
+        if (Desktop)
         {
             // Left stick scrolls (up to ~25 notches per second).
             var (lx, ly) = Processor.ShapeStick(s.LeftX, s.LeftY, p.LeftStick);
