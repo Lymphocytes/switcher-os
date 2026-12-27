@@ -23,6 +23,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         public bool TextGlyph, Header, Info, Card, Danger, Long, Picked;
         public Image? Icon;
         public string? Chip;
+        public string? Again, AgainSub;       // what a row that has to be pressed twice says after the first press
         public Hue? Tint; public float Big; public string? Id;   // from Link to Switch: its colour, a picture this high, its own name
         public string Key => Id ?? Title + "|" + Glyph;
     }
@@ -409,6 +410,18 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     static string Chip(bool? on) => on == null ? "…" : on.Value ? "ON" : "OFF";
 
+    const string LosesController = "Your controller may stop working";
+
+    /// <summary>Turning Bluetooth off can switch off the controller you're holding, the only thing here that could turn it on again: that takes a second press.</summary>
+    bool SureWithoutBluetooth(string title)
+    {
+        long now = Environment.TickCount64;
+        if (!_engine.ActiveNeedsBluetooth || (_armed?.Title == title && now < _armedUntil)) { _armed = null; return true; }
+        _armed = _rows.FirstOrDefault(r => r.Title == title && !r.Header); _armedUntil = now + 6000;
+        Dirty();
+        return false;
+    }
+
     List<Row> QuickRows()
     {
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
@@ -418,11 +431,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             X = () => { HideMenu(); OpenWinSettings("Network"); }, XLabel = "Networks" });
         l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = Devices.ConnectedCount > 0 ? $"{Devices.ConnectedCount} connected" : "No devices connected",
             Chip = Chip(QuickSettings.Bluetooth), ALabel = QuickSettings.Bluetooth == true ? "Turn off" : "Turn on",
-            Run = () => { if (QuickSettings.Bluetooth is bool b) { QuickSettings.Bluetooth = !b; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.Bluetooth, !b); Rebuild(); } },
+            Again = "turn it off", AgainSub = LosesController,
+            Run = () => { if (QuickSettings.Bluetooth is bool b && (!b || SureWithoutBluetooth("Bluetooth"))) { QuickSettings.Bluetooth = !b; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.Bluetooth, !b); Rebuild(); } },
             X = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, XLabel = "Devices" });
         l.Add(new Row { Glyph = "\uE709", Title = "Airplane mode", Sub = "Turns off Wi-Fi and Bluetooth", Chip = QuickSettings.Wifi == null ? "…" : QuickSettings.Airplane ? "ON" : "OFF",
             ALabel = QuickSettings.Airplane ? "Turn off" : "Turn on",
-            Run = () => { bool on = !QuickSettings.Airplane; QuickSettings.Wifi = !on; QuickSettings.Bluetooth = !on; QuickSettings.SetRadio(null, !on); Rebuild(); } });
+            Again = "turn it on", AgainSub = LosesController,
+            Run = () => { bool on = !QuickSettings.Airplane; if (on && !SureWithoutBluetooth("Airplane mode")) return; QuickSettings.Wifi = !on; QuickSettings.Bluetooth = !on; QuickSettings.SetRadio(null, !on); Rebuild(); } });
         l.Add(new Row { Glyph = "\uE767", Title = "Volume", SubF = () => AudioApi.GetMute(true) ? "Muted" : $"{AudioApi.GetVolume(true) * 100:0}%",
             Level = () => AudioApi.GetVolume(true), Adjust = d => { AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.05f); if (AudioApi.GetMute(true)) AudioApi.SetMute(true, false); },
             Run = () => AudioApi.SetMute(true, !AudioApi.GetMute(true)), ALabel = "Mute" });
@@ -605,7 +620,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         var devs = Devices.List;
         l.Add(H("Bluetooth"));
         if (Devices.BluetoothOn is { } on)
-            l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = on ? "On" : "Off", Chip = on ? "ON" : "OFF", Run = () => { Devices.SetBluetooth(!on); }, ALabel = on ? "Turn off" : "Turn on" });
+            l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = on ? "On" : "Off", Chip = on ? "ON" : "OFF", Again = "turn it off", AgainSub = LosesController, Run = () => { if (on && !SureWithoutBluetooth("Bluetooth")) return; Devices.SetBluetooth(!on); }, ALabel = on ? "Turn off" : "Turn on" });
         else l.Add(I("\uE702", "Bluetooth", "Not available on this PC"));
         foreach (var d in devs.Where(d => d.Kind == "Bluetooth"))
             l.Add(new Row { Glyph = d.Glyph, Title = d.Name, Sub = d.Detail, Chip = d.Connected ? "CONNECTED" : null, Run = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, ALabel = "Manage" });
@@ -910,8 +925,8 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             var r = new RowLook
             {
                 Glyph = it.TextGlyph ? it.Glyph.StartsWith('△') ? Theme.GlyphPlayStation : Theme.GlyphSteam : it.Glyph, Hue = HueOf(it), Key = it.Key,
-                Title = armed ? $"Press {Kit.Say("A")} again to {it.Title.ToLowerInvariant()}" : more ? it.Title[..^2] : it.Title,
-                Sub = it.SubF?.Invoke() ?? it.Sub, End = more ? "\uE76C" : null,
+                Title = armed ? $"Press {Kit.Say("A")} again to {it.Again ?? it.Title.ToLowerInvariant()}" : more ? it.Title[..^2] : it.Title,
+                Sub = armed && it.AgainSub != null ? it.AgainSub : it.SubF?.Invoke() ?? it.Sub, End = more ? "\uE76C" : null,
             };
             if (it.Picked || it.Mode != null && it.Mode == _engine.PickedMode) r.End = "\uE73E";
             if (it.Chip is "ON" or "OFF") r.On = it.Chip == "ON";
