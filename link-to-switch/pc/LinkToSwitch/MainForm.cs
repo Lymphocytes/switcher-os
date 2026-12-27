@@ -40,6 +40,8 @@ internal abstract class Overlay
     public virtual bool Whole => false;
     /// <summary>A typed letter, when no keyboard is open.</summary>
     public virtual void Char(char c) { }
+    /// <summary>Plus and minus are letters here, not the triggers.</summary>
+    public virtual bool Types => false;
 }
 
 /// <summary>A list with one lit row, made of the same parts everywhere.</summary>
@@ -236,7 +238,7 @@ internal sealed class MainForm : Form
             Keys.Enter or Keys.Space => NavKey.A, Keys.Escape or Keys.Back => NavKey.B, Keys.Delete => NavKey.X, Keys.Insert => NavKey.Y,
             Keys.Subtract or Keys.OemMinus => NavKey.LT, Keys.Add or Keys.Oemplus => NavKey.RT, Keys.PageUp => NavKey.LB, Keys.PageDown => NavKey.RB, Keys.Apps or Keys.F1 => NavKey.Menu, Keys.F2 => NavKey.View, _ => null,
         };
-        if (k is not { } key) return;
+        if (k is not { } key || key is NavKey.LT or NavKey.RT && _over.Count > 0 && _over[^1].Types) return;
         // Some controller programs also press keys: the same thing twice at once counts once.
         if (key == _padKey && Environment.TickCount64 - _padAt < 70) { e.SuppressKeyPress = true; return; }
         UsedKeys(false); e.SuppressKeyPress = true;

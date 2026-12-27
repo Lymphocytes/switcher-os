@@ -205,6 +205,7 @@ internal sealed class PickView : Overlay
         switch (k) { case NavKey.B: F.Close(this); break; case NavKey.Y: case NavKey.X: Search(); break; case NavKey.A: if (_r is { Any: true }) _r.Go(); else Search(); break; case NavKey.Up: _r?.Step(-1); break; case NavKey.Down: _r?.Step(1); break; case NavKey.LB: for (int i = 0; i < 8; i++) Skip(-1); break; case NavKey.RB: for (int i = 0; i < 8; i++) Skip(1); break; }
     }
     void Skip(int d) { ListStep.Repeating = true; _r?.Step(d); ListStep.Repeating = false; }
+    public override bool Types => true;
     public override void Char(char c) { if (!char.IsControl(c) && c != ' ') { Search(); F.Keys_.Typed(c); } }
     public override void Click(PointF p) { if (_box.Contains(p)) Search(); else if (_r != null && _r.Hit(p)) _r.Go(); }
 }
