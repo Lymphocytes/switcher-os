@@ -145,6 +145,7 @@ internal static class ShellMode
     public static void Launch(string target, string args = "", string? dir = null)
     {
         if (Simulator.Blocks(target)) return;
+        target = ExplorerPageRule.WithFolder(target, Environment.SystemDirectory, File.Exists);
         if (Missing(target)) { Program.Trace("launch: not there: " + target); SayMissing(Path.GetFileNameWithoutExtension(target)); return; }
         LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + target);
