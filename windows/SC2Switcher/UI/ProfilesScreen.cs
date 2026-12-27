@@ -220,8 +220,8 @@ internal sealed class ProfilesScreen : ScreenForm
                     var t = tt;
                     G(name);
                     _tagNext = name == "Left trigger" ? "LT" : "RT";
-                    Add(Slider("Inner deadzone", "How far you pull before anything registers.", () => t.InnerDeadzone, v => t.InnerDeadzone = v, 0, 50, 1, "%", ch));
-                    Add(Slider("Outer deadzone", "Reach full pull before the trigger bottoms out.", () => t.OuterDeadzone, v => t.OuterDeadzone = v, 0, 50, 1, "%", ch));
+                    Add(Slider("Inner deadzone", "How far you pull before anything registers. In keyboard & mouse mode, only with Hair trigger on.", () => t.InnerDeadzone, v => t.InnerDeadzone = v, 0, 50, 1, "%", ch));
+                    Add(Slider("Outer deadzone", "Reach full pull before the trigger bottoms out. Not used in keyboard & mouse mode, where a trigger is a key.", () => t.OuterDeadzone, v => t.OuterDeadzone = v, 0, 50, 1, "%", ch));
                     Add(Toggle("Hair trigger", "Any pull counts as a full pull. Great for shooters.", () => t.HairTrigger, v => t.HairTrigger = v, ch));
                 }
                 break;
@@ -231,7 +231,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 var g = p.Gyro;
                 G("Motion controls");
                 _tagNext = "Gyro";
-                Add(Choice("Gyro controls", "Aim by moving the controller.", () => g.Target, v => g.Target = v, Enum.GetValues<GyroTarget>(), x => x switch
+                Add(Choice("Gyro controls", "Aim by moving the controller. In keyboard & mouse mode only Mouse works.", () => g.Target, v => g.Target = v, Enum.GetValues<GyroTarget>(), x => x switch
                     { GyroTarget.Off => "Off", GyroTarget.RightStick => "Right stick", GyroTarget.LeftStick => "Left stick", _ => "Mouse" }, ch));
                 Add(Choice("Turn gyro on", "Always, only while holding a button, or toggle with a button.", () => g.Activation, v => g.Activation = v, Enum.GetValues<GyroActivation>(), x => x switch
                     { GyroActivation.Always => "Always", GyroActivation.WhileHeld => "While holding", _ => "Toggle" }, ch));
@@ -250,7 +250,7 @@ internal sealed class ProfilesScreen : ScreenForm
 
             case 4: // Buttons
                 G("Layout");
-                Add(Toggle("Swap A/B and X/Y", "Nintendo-style layout.", () => p.SwapABXY, v => p.SwapABXY = v, ch));
+                Add(Toggle("Swap A/B and X/Y", "Nintendo-style layout, in the Xbox and PlayStation modes. For keyboard & mouse mode, change the keys under Keyboard & mouse.", () => p.SwapABXY, v => p.SwapABXY = v, ch));
                 Add(Act("Reset buttons to default", "", () => "", () => { p.ButtonMap = Profile.DefaultButtonMap(); Changed(); Toast("Buttons reset"); }));
                 G("Remap for the Xbox and PlayStation modes");
                 foreach (var c in Profile.DefaultButtonMap().Keys)
@@ -265,9 +265,10 @@ internal sealed class ProfilesScreen : ScreenForm
             {
                 var roles = Enum.GetValues<TrackpadRole>();
                 string RoleName(TrackpadRole r) => r switch { TrackpadRole.RightStick => "Right stick", TrackpadRole.LeftStick => "Left stick", TrackpadRole.Dpad => "D-pad", _ => r.ToString() };
+                const string TrackpadHelp = "In keyboard & mouse mode only Mouse and Scroll work.";
                 G("Trackpads");
-                Add(Tagged(Choice("Left trackpad", "", () => p.LeftTrackpad, v => p.LeftTrackpad = v, roles, RoleName, ch), "LeftPad"));
-                Add(Tagged(Choice("Right trackpad", "", () => p.RightTrackpad, v => p.RightTrackpad = v, roles, RoleName, ch), "RightPad"));
+                Add(Tagged(Choice("Left trackpad", TrackpadHelp, () => p.LeftTrackpad, v => p.LeftTrackpad = v, roles, RoleName, ch), "LeftPad"));
+                Add(Tagged(Choice("Right trackpad", TrackpadHelp, () => p.RightTrackpad, v => p.RightTrackpad = v, roles, RoleName, ch), "RightPad"));
                 Add(Slider("Mouse speed", "Trackpad mouse speed.", () => p.TrackpadSensitivity, v => p.TrackpadSensitivity = v, 20, 400, 10, "%", ch));
                 Add(Slider("Scroll speed", "", () => p.ScrollSensitivity, v => p.ScrollSensitivity = v, 20, 400, 10, "%", ch));
                 break;
