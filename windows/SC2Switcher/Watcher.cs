@@ -22,12 +22,12 @@ internal static class Watcher
         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StopEvent);
         stop.Reset();
         SC2Switcher.Shell.SessionEnd.Hold();
-        long goneSince = -1, endingAt = -1;
+        long goneSince = -1, endingAt = -1, restartedAt = -1;
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
         while (!stop.WaitOne(0))
         {
-            if (MainRunning()) { goneSince = endingAt = -1; stop.WaitOne(1000); continue; }
+            if (MainRunning()) { goneSince = endingAt = -1; FollowMain(); stop.WaitOne(1000); continue; }
             // Gone. Windows closing it for a restart, shutdown or sign-out is no crash: then everything stays as it is for the next sign-in.
             if (goneSince < 0) goneSince = Environment.TickCount64;
             long now = Environment.TickCount64; bool flag = SC2Switcher.Shell.SessionEnd.Flag, noted = SC2Switcher.Shell.SessionEnd.IsNoted;
@@ -46,6 +46,17 @@ internal static class Watcher
             // The app is gone (exited, crashed or was killed). If it had hidden the taskbar for shell mode, bring it back.
             try { SC2Switcher.Shell.WindowsParts.PutBack(); } catch { }
             try { SC2Switcher.Shell.ShellMode.RestoreIfLeftHidden(); SC2Switcher.Native.PointerHider.RestoreIfLeftHidden(); } catch { }
+            // It crashed in game mode: back to game mode, instead of the desktop until you press Home.
+            bool crashed = MainCrashed();
+            if (crashed) Program.Trace("helper: the switcher crashed");
+            if (SC2Switcher.Shell.GoneRule.AfterCrash(crashed, Config.Load().ShellMode, SetupRuns(), restartedAt < 0 ? -1 : Environment.TickCount64 - restartedAt))
+            {
+                Program.Trace("helper: starting it again");
+                restartedAt = Environment.TickCount64;
+                try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--tray") { UseShellExecute = false }); } catch { }
+                for (int i = 0; i < 20 && !MainRunning(); i++) stop.WaitOne(500);
+                continue;
+            }
             // With "Home button reopens the app" off, the helper is only there for game mode: Windows is back, so it's done.
             if (!Config.Load().HomeReopensApp) return 0;
 
@@ -148,6 +159,42 @@ internal static class Watcher
         finally { foreach (var p in all) p.Dispose(); }
         return fire && !MainRunning();
     }
+
+    // ---- how the switcher ended: it leaves its process number, and the helper keeps hold of that process to read its exit code afterwards
+    static string PidFile => Path.Combine(Config.Dir, "running.txt");
+    public static void MainStarts() { try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(PidFile, Environment.ProcessId.ToString()); } catch { } }
+    /// <summary>It's closing because you asked: whatever goes wrong from here on is no reason to start it again.</summary>
+    public static void MainCloses() { try { File.Delete(PidFile); } catch { } }
+
+    static IntPtr _main;
+    static void FollowMain()
+    {
+        if (_main != IntPtr.Zero && WaitForSingleObject(_main, 0) != 0) return; // still the one we follow
+        LetGo();
+        try { if (int.TryParse(File.ReadAllText(PidFile), out int pid)) _main = OpenProcess(0x00101000 /* SYNCHRONIZE, QUERY_LIMITED_INFORMATION */, false, pid); } catch { }
+    }
+    static void LetGo() { if (_main != IntPtr.Zero) CloseHandle(_main); _main = IntPtr.Zero; }
+
+    /// <summary>Did the switcher that is gone now break down? Answers once.</summary>
+    static bool MainCrashed()
+    {
+        if (_main == IntPtr.Zero) return false;
+        bool crashed = File.Exists(PidFile) && GetExitCodeProcess(_main, out uint code) && SC2Switcher.Shell.GoneRule.IsCrash(code);
+        LetGo();
+        return crashed;
+    }
+
+    static bool SetupRuns()
+    {
+        bool any = false;
+        foreach (var p in Process.GetProcesses()) using (p) try { any |= p.ProcessName.StartsWith("SwitcherOS-Setup", StringComparison.OrdinalIgnoreCase); } catch { }
+        return any;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
     public static bool MainRunning() => Mutex.TryOpenExisting(MainMutex, out var m) && Dispose(m);
     static bool Dispose(Mutex m) { m.Dispose(); return true; }

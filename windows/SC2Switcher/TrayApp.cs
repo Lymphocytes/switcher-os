@@ -418,6 +418,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void ExitApp()
     {
+        Watcher.MainCloses();
         _fg.Stop(); _front.Stop();
         SC2Switcher.Shell.Perf.FrameTrace.StopNow();
         _tray.Visible = false;
