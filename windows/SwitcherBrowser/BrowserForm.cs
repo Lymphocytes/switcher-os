@@ -270,7 +270,7 @@ internal sealed class BrowserForm : Form
             Downloads.Add(dl);
             Toast("Downloading " + Path.GetFileName(dl.Path) + " (Menu > Downloads)");
         };
-        w.WebMessageReceived += (_, e) => { try { OnMessage(t, e.TryGetWebMessageAsString()); } catch { } };
+        w.WebMessageReceived += (_, e) => { try { var m = e.TryGetWebMessageAsString(); if (PageMessages.Allowed(e.Source, m)) OnMessage(t, m); } catch { } };
         w.ProcessFailed += (_, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) { try { w.Reload(); } catch { } } };
         t.C.AcceleratorKeyPressed += (_, e) =>
         {
@@ -521,6 +521,7 @@ internal sealed class BrowserForm : Form
             double x = double.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), y = double.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture);
             double k = t.C.ZoomFactor * t.C.RasterizationScale;
             var b = t.C.Bounds;
+            if (!b.Contains(b.X + (int)(x * k), b.Y + (int)(y * k))) return; // only ever onto the page itself
             var scr = PointToScreen(new Point(b.X + (int)(x * k), b.Y + (int)(y * k)));
             SetCursorPos(scr.X, scr.Y);
             return;
