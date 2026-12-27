@@ -25,7 +25,7 @@ internal static class SignedFix
 
     public static List<OpenReport> OpenReports()
     {
-        return Mailbox.Load().Select(o => new OpenReport(o.Id, o.Controller)).ToList();
+        return Mailbox.Load().Where(o => o.Waiting).Select(o => new OpenReport(o.Id, o.Controller)).ToList();
     }
 
     static IEnumerable<string> Keys()

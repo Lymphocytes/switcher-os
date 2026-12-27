@@ -11,6 +11,8 @@ public interface INavigable
 {
     bool NavOpen { get; }
     void Nav(NavKey key);
+    /// <summary>Text is being typed here now: holding X keeps deleting. (Elsewhere X removes things, once per press.)</summary>
+    bool HoldX => false;
 }
 
 /// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
@@ -19,6 +21,8 @@ public interface IAppNav { bool AppInFront { get; } }
 public interface IWantsSticks { }
 /// <summary>A screen that can say beforehand whether a key does anything there: no sound for one that doesn't.</summary>
 public interface IKnowsKeys { bool Does(NavKey key); }
+/// <summary>The pop-up keyboard: what it types goes to the app in front.</summary>
+public interface ITypesInApps { }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
 /// <summary>
@@ -57,7 +61,7 @@ internal sealed class Engine : IDisposable
     // Navigation
     readonly List<INavigable> _navStack = new();
     NavKey? _repeatKey;
-    long _repeatAt;
+    long _repeatAt, _deleteAt;
     TritonButtons _prevButtons;
     NavKey? _prevStickDir;
 
@@ -232,8 +236,17 @@ internal sealed class Engine : IDisposable
         ForegroundExe = exe;
         var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
+        // Games leave full screen for a moment while they load or change resolution. That's no reason to swap the controller.
+        if (fs || !FullscreenOverride || exe != _fsExe) { _fsLostAt = 0; _fsExe = exe; }
+        else if (Config.UseFullscreenGameMode && Config.AutoSwitchProfiles && ReferenceEquals(p, ActiveProfile) && Config.AppMode(exe) == null)
+        {
+            if (_fsLostAt == 0) _fsLostAt = Environment.TickCount64;
+            fs = Environment.TickCount64 - _fsLostAt < 2000;
+        }
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
+
+    string? _fsExe; long _fsLostAt;
 
     static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "cleanmgr", "magnify" };
     static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "amd-software", "radeonsoftware-setup" };
@@ -264,7 +277,7 @@ internal sealed class Engine : IDisposable
 
     public void SetProfile(Profile p)
     {
-        ActiveProfile = p;
+        ActiveProfile = p; _desktopProfile = null;
         ApplyModeAsync();
     }
 
@@ -305,6 +318,8 @@ internal sealed class Engine : IDisposable
         try { if (hide) PointerHider.Hide(); else PointerHider.Show(); } catch { }
     }
 
+    IOutput? _parked; Mode _parkedMode; // the virtual controller of the game behind, plugged in with nothing pressed
+
     void ApplyModeAsync() => ThreadPool.QueueUserWorkItem(_ => ApplyMode());
 
     void ApplyMode()
@@ -321,7 +336,11 @@ internal sealed class Engine : IDisposable
             lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); }
             if (old != null) old.Rumble -= OnRumble;
             _rumbleLow = _rumbleHigh = 0;
-            try { old?.Neutral(); old?.Dispose(); } catch { }
+            try { old?.Neutral(); } catch { }
+            // While you type in another app, the game behind it keeps its controller: many pause or stop listening when it's unplugged.
+            if (old is XboxOutput or PlayStationOutput && mode is Mode.KeyboardMouse or Mode.Desktop) { _parked = old; _parkedMode = _appliedMode; old = null; }
+            else if (_parked != null && mode != _parkedMode && mode is not (Mode.KeyboardMouse or Mode.Desktop)) { try { _parked.Dispose(); } catch { } _parked = null; }
+            try { old?.Dispose(); } catch { }
 
             var ids = AllInstanceIds();
             if (hide)
@@ -342,7 +361,8 @@ internal sealed class Engine : IDisposable
             OutputProblem = null;
             try
             {
-                created = mode switch
+                if (_parked != null && mode == _parkedMode) { created = _parked; _parked = null; }
+                else created = mode switch
                 {
                     Mode.Xbox => new XboxOutput(),
                     Mode.PlayStation => new PlayStationOutput(),
@@ -546,6 +566,17 @@ internal sealed class Engine : IDisposable
         return all.Count;
     }
 
+    /// <summary>Fix controller > use other controllers too, from now on and without a restart.</summary>
+    public void UseOtherControllers()
+    {
+        if (Config.OtherControllers) return;
+        Config.OtherControllers = true;
+        Config.Save();
+        Program.Trace("fix controller: other controllers turned on");
+        GameInputShare.Start();
+        Refind();
+    }
+
     /// <summary>Fix controller > read Xbox controllers through Windows' XInput instead of the Xbox driver, or back.</summary>
     public void SetXboxThroughXInput(bool on)
     {
@@ -560,6 +591,10 @@ internal sealed class Engine : IDisposable
     {
         List<IPad> all;
         lock (_lock) all = _devices.Values.ToList();
+        // A puck has four places for controllers and each is a device. Only the ones with a controller count; with none, the puck counts once.
+        var empty = all.Where(p => p is TritonDevice { WirelessConnected: false }).ToList();
+        all.RemoveAll(empty.Contains);
+        if (empty.Count > 0 && !all.Any(p => p is TritonDevice)) all.Add(empty[0]);
         var rx = new System.Text.RegularExpressions.Regex(@"(?i)vid[_&](?:000[12])?([0-9a-f]{4})[&_]pid[_&]([0-9a-f]{4})");
         return all.Select(p =>
         {
@@ -711,7 +746,10 @@ internal sealed class Engine : IDisposable
                 // e.g. A picks a mode in the ••• pop-up and the pop-up closes: that same press must not reach the app (or click)
                 var outState = s;
                 if (_swallow != 0) { _swallow &= s.Buttons; outState.Buttons &= ~_swallow; }
-                var prof = _appliedMode == Mode.Desktop ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
+                // Installers and consoles get keys for Windows: Enter, Tab and the arrows, not a game's.
+                bool windows = _appliedMode == Mode.Desktop || BrowserOverride && _appliedMode == Mode.KeyboardMouse;
+                if (_output is KeyboardMouseOutput keys) keys.Desktop = windows;
+                var prof = windows ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
                 try { _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
             }
             if (s.Buttons != _prevButtons || (s.Buttons & (TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch)) != 0 || Math.Abs((int)s.LeftX) > 12000 || Math.Abs((int)s.LeftY) > 12000 || Math.Abs((int)s.RightX) > 12000 || Math.Abs((int)s.RightY) > 12000)
@@ -765,12 +803,34 @@ internal sealed class Engine : IDisposable
     {
         INavigable? nav;
         lock (_lock) nav = TopNav();
+        // The pop-up keyboard types into the app in front, and so does the real one: its Enter, arrows and Delete are for that app. Esc closes the pop-up.
+        if (nav is ITypesInApps && k != NavKey.B) { KeysUsed(); return false; }
         if (nav == null || nav is SC2Switcher.UI.IRawKeys) return false;
+        lock (_lock)
+        {
+            if (TypesItself)
+            {
+                if (Holds(LastState, k) || Environment.TickCount64 - _padNavAt[(int)k] < 150) return true; // the button did it already
+                _keyNavAt[(int)k] = Environment.TickCount64;
+            }
+        }
         LastActivityAt = Environment.TickCount64; KeysUsed();
         KeySound(nav, k);
         _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.FromKeys = true; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.FromKeys = false; } }, null);
         return true;
     }
+
+    /// <summary>In Steam Controller mode the controller also sends keys of its own (arrows, Enter, Esc) for the same press, just before or after it.</summary>
+    bool TypesItself => _appliedMode == Mode.Off && _active is TritonDevice;
+    readonly long[] _padNavAt = new long[Enum.GetValues<NavKey>().Length], _keyNavAt = new long[Enum.GetValues<NavKey>().Length];
+
+    static bool Holds(in TritonState s, NavKey k) => k switch
+    {
+        NavKey.A => s.Has(TritonButtons.A), NavKey.B => s.Has(TritonButtons.B), NavKey.X => s.Has(TritonButtons.X), NavKey.Y => s.Has(TritonButtons.Y),
+        NavKey.LB => s.Has(TritonButtons.LB), NavKey.RB => s.Has(TritonButtons.RB),
+        NavKey.Menu => s.Has(TritonButtons.Start), NavKey.View => s.Has(TritonButtons.Back), NavKey.QAM => s.Has(TritonButtons.QAM),
+        _ => Direction(s, true, null) == k,
+    };
 
     long _padAt, _keysAt;
     /// <summary>
@@ -825,13 +885,22 @@ internal sealed class Engine : IDisposable
 
     void HandleNav(INavigable nav, TritonState s, TritonState before, long now)
     {
-        void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
+        void Fire(NavKey k, bool held = false)
+        {
+            if (TypesItself)
+            {
+                if (now - _keyNavAt[(int)k] < 80) return; // its own key did it already
+                _padNavAt[(int)k] = now;
+            }
+            if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null);
+        }
         bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
 
         (nav as ITestsButtons)?.Test(ref s);
         if (Edge(TritonButtons.A)) Fire(NavKey.A);
         if (Edge(TritonButtons.B)) Fire(NavKey.B);
-        if (Edge(TritonButtons.X)) Fire(NavKey.X);
+        if (Edge(TritonButtons.X)) { Fire(NavKey.X); _deleteAt = now + 450; }
+        else if (s.Has(TritonButtons.X) && now >= _deleteAt && nav.HoldX) { Fire(NavKey.X, true); _deleteAt = now + 70; }
         if (Edge(TritonButtons.Y)) Fire(NavKey.Y);
         if (Edge(TritonButtons.LB)) Fire(NavKey.LB);
         if (Edge(TritonButtons.RB)) Fire(NavKey.RB);
@@ -870,7 +939,7 @@ internal sealed class Engine : IDisposable
             if (d != null)
             {
                 _chimed = true;
-                if (Config.StartupChime) await d.PlayStartupChimeAsync(Config.ResolveVoiceClip());
+                if (Config.StartupChime && !Updater.JustUpdated) await d.PlayStartupChimeAsync(Config.ResolveVoiceClip());
             }
             _chimeScheduled = false;
         });
@@ -920,7 +989,8 @@ internal sealed class Engine : IDisposable
         lock (_lock)
         {
             try { _output?.Neutral(); _output?.Dispose(); } catch { }
-            _output = null;
+            try { _parked?.Dispose(); } catch { }
+            _output = _parked = null;
             foreach (var d in _devices.Values) { d.RestoreLizard(); d.Dispose(); }
             _devices.Clear();
         }

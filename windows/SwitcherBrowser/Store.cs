@@ -62,7 +62,11 @@ internal static class Store
     public static void SaveBookmarks() => Save("bookmarks.json", Bookmarks);
     public static void SavePrefs() => Save("prefs.json", Prefs);
     static long _histDirty;
-    public static void SaveHistorySoon() => _histDirty = Environment.TickCount64;
+    public static void SaveHistorySoon()
+    {
+        _histDirty = Environment.TickCount64;
+        if (History.Count == 0) ClearIcons(); // cleared: the icons would still show where you've been
+    }
     public static void Flush(bool force = false)
     {
         if (_histDirty != 0 && (force || Environment.TickCount64 - _histDirty > 3000)) { _histDirty = 0; Save("history.json", History); }
@@ -76,6 +80,16 @@ internal static class Store
         if (History.Count > 5000) History.RemoveRange(5000, History.Count - 5000);
         SaveHistorySoon();
     }
+
+    static string IconDir => Path.Combine(Dir, "icons");
+    /// <summary>Where a site's icon is kept; null for a name that can't be a file.</summary>
+    public static string? IconFile(string domain) => domain.Length is > 0 and < 200 && domain.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-') && !domain.StartsWith('.') ? Path.Combine(IconDir, domain.ToLowerInvariant() + ".png") : null;
+    public static void SaveIcon(string domain, byte[] png)
+    {
+        if (IconFile(domain) is not { } f || png.Length is 0 or > 300_000) return;
+        try { Directory.CreateDirectory(IconDir); if (!File.Exists(f) || new FileInfo(f).Length != png.Length) File.WriteAllBytes(f, png); } catch { }
+    }
+    public static void ClearIcons() { try { if (Directory.Exists(IconDir)) Directory.Delete(IconDir, true); } catch { } }
 
     public static bool IsBookmarked(string url) => Bookmarks.Any(b => b.Url == url);
 
@@ -92,9 +106,16 @@ internal static class Store
     {
         text = text.Trim();
         if (text.Length == 0) return "";
-        if (text.StartsWith("http://") || text.StartsWith("https://") || text.StartsWith("file:") || text.StartsWith("about:")) return text;
-        if (!text.Contains(' ') && (text.Contains('.') || text.StartsWith("localhost")) && Uri.TryCreate("https://" + text, UriKind.Absolute, out var u) && u.Host.Contains('.') | u.Host == "localhost") return "https://" + text;
-        return SearchUrl(text);
+        if (new[] { "http://", "https://", "file:", "about:" }.Any(s => text.StartsWith(s, StringComparison.OrdinalIgnoreCase))) return text;
+        if (text.Any(char.IsWhiteSpace) || !Uri.TryCreate("https://" + text, UriKind.Absolute, out var u)) return SearchUrl(text);
+        // the name as it was typed: "3.5" is a number to search for, although Windows reads it as the address 3.0.0.5
+        var name = text.Split('/', '?', '#')[0]; name = name[(name.LastIndexOf('@') + 1)..].ToLowerInvariant();
+        bool ip6 = name.StartsWith('['); if (!ip6) name = name.Split(':')[0];
+        bool ip4 = name.Split('.') is { Length: 4 } p && p.All(x => byte.TryParse(x, out _));
+        // routers, consoles and servers at home: hardly any of them do https
+        if (ip4 || ip6 || name == "localhost" || name.EndsWith(".localhost") || name.EndsWith(".local") || name.EndsWith(".lan") || name.EndsWith(".home.arpa")) return "http://" + text;
+        if (!name.Contains('.') || name.StartsWith('.') || name.EndsWith('.') && !name[..^1].Contains('.') || name.All(c => char.IsDigit(c) || c == '.')) return SearchUrl(text);
+        return "https://" + text;
     }
 
     public static void Log(Exception? e)

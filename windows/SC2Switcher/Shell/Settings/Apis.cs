@@ -18,7 +18,7 @@ internal static class PowerApi
     static readonly Guid[] ModeGuids = { new("961cc777-2547-4f9d-8174-7d86181b8a7a"), Guid.Empty, new("ded574b5-45a0-4f42-8737-46345c09c238") };
 
     public static int Mode() { try { if (PowerGetEffectiveOverlayScheme(out var g) == 0) return Math.Max(0, Array.IndexOf(ModeGuids, g)); } catch { } return 1; }
-    public static void SetMode(int i) { try { PowerSetActiveOverlayScheme(ModeGuids[i]); } catch { } }
+    public static void SetMode(int i) { if (PowerSetActiveOverlayScheme(ModeGuids[i]) != 0) throw new Exception("Windows refused that power mode"); }
 
     public sealed record Plan(string Guid, string Name, bool Active);
     public static List<Plan> Plans()
@@ -34,8 +34,9 @@ internal static class PowerApi
     public static int Get(string sub, string setting)
     {
         var o = Sys.Run("powercfg.exe", $"/q SCHEME_CURRENT {sub} {setting}");
-        var m = Regex.Match(o, @"Current AC Power Setting Index:\s*0x([0-9a-f]+)", RegexOptions.IgnoreCase);
-        return m.Success ? Convert.ToInt32(m.Groups[1].Value, 16) : -1;
+        // Its words are in Windows' language, so go by place: the last two numbers are the value on mains power and on battery.
+        var m = Regex.Matches(o, @":\s*0x([0-9a-f]{8})\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+        return m.Count >= 2 ? unchecked((int)Convert.ToUInt32(m[^2].Groups[1].Value, 16)) : -1;
     }
     public static void Set(string sub, string setting, int value)
     {
@@ -45,7 +46,12 @@ internal static class PowerApi
     }
 
     public static readonly int[] Timeouts = { 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 18000, 0 };
-    public static string TimeoutName(int sec) => sec <= 0 ? "Never" : sec < 3600 ? $"{sec / 60} minute{(sec / 60 == 1 ? "" : "s")}" : $"{sec / 3600} hour{(sec / 3600 == 1 ? "" : "s")}";
+    public static string TimeoutName(int sec)
+    {
+        if (sec <= 0) return "Never";
+        static string N(int n, string what) => n == 0 ? "" : $"{n} {what}{(n == 1 ? "" : "s")} ";
+        return (N(sec / 3600, "hour") + N(sec / 60 % 60, "minute") + N(sec % 60, "second")).TrimEnd();
+    }
 
     public static bool HibernateOn => Sys.RegBool(@"HKLM\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", false);
     public static bool FastStartup => Sys.RegBool(@"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", false);
@@ -103,6 +109,16 @@ internal static class NetApi
     static readonly object _scan = new();
     static (List<Wifi> List, string? Error) _nets = (new(), null);
     static long _scanned = -1, _read;
+
+    /// <summary>The same network as it is now, for a page that was opened earlier.</summary>
+    public static Wifi Latest(Wifi w) => _nets.List.FirstOrDefault(n => n.Ssid == w.Ssid) ?? w;
+
+    /// <summary>After connecting, disconnecting or forgetting: who is connected and which are saved, without waiting for the next look around.</summary>
+    static void Refresh()
+    {
+        var cur = Connected().Ssid; var known = Profiles();
+        lock (_scan) _nets = (_nets.List.Select(n => n with { Connected = n.Ssid == cur, Known = known.Contains(n.Ssid) }).ToList(), _nets.Error);
+    }
 
     public static void Rescan() { lock (_scan) _scanned = -1; }
 
@@ -178,7 +194,9 @@ internal static class NetApi
         catch { }
         return any;
     }
-    public static string Connect(Wifi w, string? password)
+    public static string Connect(Wifi w, string? password) { try { return Join(w, password); } finally { Refresh(); } }
+
+    static string Join(Wifi w, string? password)
     {
         if (!w.Known)
         {
@@ -202,12 +220,13 @@ internal static class NetApi
         Sys.Run("netsh.exe", $"wlan connect name=\"{w.Ssid}\" ssid=\"{w.Ssid}\"");
         for (int i = 0; i < 15; i++) { Thread.Sleep(1000); if (Connected().Ssid == w.Ssid) return $"Connected to {w.Ssid}"; }
         if (w.Known) return $"Couldn't connect to {w.Ssid}. If its password changed, forget the network first.";
-        Forget(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
+        DropProfile(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
         return $"Couldn't connect to {w.Ssid}. Check the password and try again.";
     }
 
-    public static void Disconnect() => Sys.Run("netsh.exe", "wlan disconnect");
-    public static void Forget(string ssid) => Sys.Run("netsh.exe", $"wlan delete profile name=\"{ssid}\"");
+    public static void Disconnect() { Sys.Run("netsh.exe", "wlan disconnect"); for (int i = 0; i < 10 && Connected().Ssid != null; i++) Thread.Sleep(300); Refresh(); }
+    public static void Forget(string ssid) { DropProfile(ssid); Refresh(); }
+    static void DropProfile(string ssid) => Sys.Run("netsh.exe", $"wlan delete profile name=\"{ssid}\"");
 }
 
 // ====================================================================== radios and Bluetooth (through WinRT in PowerShell)
@@ -246,7 +265,7 @@ function Find($sel) { Await ([Windows.Devices.Enumeration.DeviceInformation]::Fi
 ";
 
     static List<Dev> Parse(string o, bool paired) => o.Split('\n').Where(l => l.StartsWith("D\t")).Select(l => l.TrimEnd('\r').Split('\t')).Where(a => a.Length >= 4 && a[2].Length > 0)
-        .Select(a => new Dev(a[1], a[2], a[3] == "True", paired)).GroupBy(d => d.Name).Select(g => g.OrderByDescending(d => d.Connected).First()).ToList();
+        .Select(a => new Dev(a[1], a[2], a[3] == "True", paired)).ToList() is var all ? SameNameRule.Sort(all, d => d.Id, d => d.Name, d => d.Connected).Select(s => s.Dev with { Name = s.Name }).ToList() : new();
 
     public static List<Dev> Paired() => Parse(Sys.Ps(Sys.WinRt + Load + @"
 foreach ($sel in @([Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelectorFromPairingState($true), [Windows.Devices.Bluetooth.BluetoothLEDevice]::GetDeviceSelectorFromPairingState($true))) {
@@ -292,7 +311,7 @@ foreach ($sel in @([Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelecto
 
     static void Note(Windows.Devices.Enumeration.DeviceInformation d)
     {
-        if (!string.IsNullOrWhiteSpace(d.Name) && !_found.Any(f => f.Name == d.Name)) _found.Add(new Dev(d.Id, d.Name, false, false));
+        if (!string.IsNullOrWhiteSpace(d.Name) && !_found.Any(f => f.Name == d.Name && SameNameRule.OneDevice(f.Id, d.Id))) _found.Add(new Dev(d.Id, d.Name, false, false));
     }
 
     static void Stop()
@@ -459,16 +478,39 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
         if (a.StorePackage != null)
         {
             var o = Sys.Ps($"Remove-AppxPackage -Package '{a.StorePackage.Replace("'", "''")}'; if ($?) {{ 'OK' }}", 300000);
-            return o.Contains("OK") ? $"Removed {a.Name}" : $"Couldn't remove {a.Name}";
+            return UninstallRule.Said(o, "OK") ? $"Removed {a.Name}" : $"Couldn't remove {a.Name}";
         }
         var cmd = a.Uninstall.Trim();
         var msi = Regex.Match(cmd, @"msiexec(\.exe)?\s+/[IX]\s*(\{[0-9A-F\-]+\})", RegexOptions.IgnoreCase);
         if (msi.Success) { Process.Start(new ProcessStartInfo("msiexec.exe", "/x " + msi.Groups[2].Value) { UseShellExecute = true }); return $"Opening {a.Name}'s uninstaller"; }
+        var run = Environment.ExpandEnvironmentVariables(cmd);
+        if (UninstallRule.Split(run, File.Exists) is { } un) { Process.Start(new ProcessStartInfo(un.Exe, un.Args) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(un.Exe) }); return $"Opening {a.Name}'s uninstaller"; }
+        if (UninstallRule.Named(run) is { } gone && !File.Exists(gone)) return $"{a.Name}'s uninstaller isn't on this PC any more";
         Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = true });
         return $"Opening {a.Name}'s uninstaller";
     }
 
-    public sealed record Startup(string Name, string Command, string ApprovedKey, string ValueName, bool On);
+    public sealed record Startup(string Name, string Command, string ApprovedKey, string ValueName, bool On, bool Store = false);
+
+    const string StoreData = @"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+
+    /// <summary>Store apps keep their own switch, one per thing they start. 0 and 1 are off, 2 is on; more than that is set by an organisation.</summary>
+    static IEnumerable<Startup> StoreStartup()
+    {
+        foreach (var family in Sys.SubKeys(StoreData))
+            foreach (var task in Sys.SubKeys(StoreData + "\\" + family))
+            {
+                var key = $@"{StoreData}\{family}\{task}";
+                int state = Sys.RegInt(key, "State", -1);
+                if (state is >= 0 and <= 2) yield return new Startup(StoreName(family), "From the Microsoft Store", key, "State", state == 2, true);
+            }
+    }
+
+    static string StoreName(string family)
+    {
+        try { var name = new Windows.Management.Deployment.PackageManager().FindPackagesForUser("", family).FirstOrDefault()?.DisplayName; if (!string.IsNullOrWhiteSpace(name)) return name; } catch { }
+        var id = family.Split('_')[0]; return id[(id.LastIndexOf('.') + 1)..]; // "SpotifyAB.SpotifyMusic_abc" is SpotifyMusic
+    }
 
     public static List<Startup> StartupApps()
     {
@@ -498,6 +540,7 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
             }
             catch { }
         }
+        list.AddRange(StoreStartup());
         return list.OrderBy(s => s.Name).ToList();
     }
 
@@ -506,6 +549,7 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
     /// <summary>Same switch Task Manager's Startup tab uses.</summary>
     public static void SetStartup(Startup s, bool on)
     {
+        if (s.Store) { Sys.RegSet(s.ApprovedKey, s.ValueName, on ? 2 : 1); return; }
         var data = new byte[12];
         data[0] = (byte)(on ? 2 : 3);
         if (!on) BitConverter.GetBytes(DateTime.Now.ToFileTime()).CopyTo(data, 4);
@@ -557,6 +601,15 @@ internal static class AboutApi
         public int StateFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? dev, uint i, ref DISPLAY_DEVICE d, uint flags);
+}
+
+// ====================================================================== firewall
+
+internal static class FirewallApi
+{
+    /// <summary>For how many of Windows' three kinds of network it's on. Read from its settings: what netsh prints is in Windows' language.</summary>
+    public static int On() => new[] { "DomainProfile", "StandardProfile", "PublicProfile" }.Count(p =>
+        Sys.RegInt(@"HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\" + p, "EnableFirewall", Sys.RegInt(@"HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\" + p, "EnableFirewall", 1)) != 0);
 }
 
 // ====================================================================== storage

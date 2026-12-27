@@ -29,7 +29,7 @@ internal static class Pictures
         if (path == null) return false;
         if (File.Exists(path)) return true;
         if (!_from.TryGetValue(path, out var url)) return false;
-        if (_failed.TryGetValue(path, out var at) && Environment.TickCount64 - at < 30 * 60000) return false;
+        if (_failed.TryGetValue(path, out var at) && Environment.TickCount64 < at) return false;
         try
         {
             var bytes = SC2Switcher.Shell.Hub.Hub.Http.GetByteArrayAsync(url).GetAwaiter().GetResult();
@@ -38,6 +38,7 @@ internal static class Pictures
             var tmp = path + "." + Environment.CurrentManagedThreadId; File.WriteAllBytes(tmp, bytes); File.Move(tmp, path, true);
             return true;
         }
-        catch { _failed[path] = Environment.TickCount64; return false; }
+        // No answer at all is most likely this PC being offline: soon again. A picture the web doesn't have can wait.
+        catch (Exception e) { _failed[path] = Environment.TickCount64 + (e is HttpRequestException { StatusCode: null } or TaskCanceledException ? 1 : 30) * 60_000; return false; }
     }
 }

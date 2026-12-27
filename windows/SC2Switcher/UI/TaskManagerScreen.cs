@@ -214,8 +214,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     {
         if (e.Window == IntPtr.Zero) { Toast("That one has no window to switch to"); return; }
         CloseScreen();
-        if (IsIconic(e.Window)) ShowWindow(e.Window, 9 /*SW_RESTORE*/);
-        SetForegroundWindow(e.Window);
+        SC2Switcher.Shell.Foreground.SwitchTo(e.Window);
     }
 
     void EndTask(Entry e)
@@ -226,7 +225,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
             if (e.Window != IntPtr.Zero)
             {
                 // Same close as Home used: makes sure it really ends (background leftovers, Android subsystem).
-                SC2Switcher.Shell.Foreground.CloseApp(e.Window, e.Name, m => { if (!IsDisposed) Toast(m); });
+                SC2Switcher.Shell.Foreground.CloseApp(e.Window, e.Name, m => { if (!IsDisposed) Toast(m); }, _engine.Config);
             }
             else Toast($"{e.Name} can't be closed politely. Press {Kit.Say("Y")} twice to force quit.");
         }
@@ -249,25 +248,12 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
         if (e.Hosted)
         {
             // Ending the program that shows the window would close every Store or Android app: only this app is ended.
-            pid = AppBehind(e.Window, e.Pid);
+            pid = SC2Switcher.Shell.Foreground.AppBehind(e.Window, e.Pid);
             if (pid == 0) { SC2Switcher.Shell.Foreground.Close(e.Window); Toast($"Asked {e.Name} to close"); SampleAsync(); return; }
         }
         try { using var p = Process.GetProcessById(pid); p.Kill(); Toast($"Force quit {e.Name}"); }
         catch (Exception ex) { Toast("Couldn't force quit: " + ex.Message); }
         SampleAsync();
-    }
-
-    /// <summary>The app whose content a Store app's window shows, or 0 when that can't be told.</summary>
-    static int AppBehind(IntPtr window, int host)
-    {
-        int found = 0;
-        EnumChildWindows(window, (h, _) =>
-        {
-            GetWindowThreadProcessId(h, out uint pid);
-            if (pid == 0 || pid == host) return true;
-            found = (int)pid; return false;
-        }, IntPtr.Zero);
-        return found;
     }
 
     /// <summary>The programs Windows can't do without: ending one signs you out, restarts the PC or leaves it unusable.</summary>
@@ -351,6 +337,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
 
     static string Mem(long b) => b >= 1L << 30 ? $"{b / (double)(1L << 30):0.0} GB" : $"{b / (double)(1L << 20):0} MB";
 
+    double _topWatts = 65;
     float Meter(Graphics g, float u, float x, string name, string value, double part, bool hot = false)
     {
         var nf = Theme.T(26 * u, true); float w = Math.Max(300 * u, Theme.Width(g, name, nf) + Theme.Width(g, value, nf) + 40 * u);
@@ -369,7 +356,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
         x = Meter(g, u, x, "Processor", $"{_totalCpu:0}%", _totalCpu / 100, _totalCpu > 90);
         x = Meter(g, u, x, "Memory", _memTotal > 0 ? $"{_memUsed / (double)(1L << 30):0.0} of {Mem((long)_memTotal)}" : "", _memUsedPct / 100, _memUsedPct > 90);
         if (SC2Switcher.Shell.Hub.Sensors.GpuTemp is double gt) x = Meter(g, u, x, "Graphics", $"{gt:0}\u00b0C{(SC2Switcher.Shell.Hub.Sensors.GpuWatts is double gw ? $", {gw:0} watts" : "")}", gt / 100, gt >= 85);
-        if (SC2Switcher.Shell.Hub.Sensors.CpuWatts is double cw) Meter(g, u, x, "Power", $"{cw:0} of {SC2Switcher.Shell.Hub.Sensors.CpuTdp} watts", cw / SC2Switcher.Shell.Hub.Sensors.CpuTdp);
+        if (SC2Switcher.Shell.Hub.Sensors.CpuWatts is double cw) Meter(g, u, x, "Power", $"{cw:0} watts", cw / (_topWatts = Math.Max(_topWatts, cw))); // against the most it has used: every processor's limit is different
 
         if (_tab == 0) Cards(g, u);
         else if (_bg.Count == 0) Kit.Loading(g, u, new RectangleF(0, 300 * u, Width, 500 * u), "Looking", M);
@@ -451,16 +438,13 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int idx);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder sb, int max);
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
     [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr process, out bool critical);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
     [StructLayout(LayoutKind.Sequential)]

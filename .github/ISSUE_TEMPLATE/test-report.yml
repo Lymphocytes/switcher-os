@@ -217,6 +217,17 @@ body:
         - Doesn't work
       default: 0
   - type: dropdown
+    id: link
+    attributes:
+      label: "Link to Switch: your Android phone on the PC"
+      description: "Pairing, notifications, messages, calls and so on. Say which one further down."
+      options:
+        - Didn't try
+        - Works
+        - Partly works
+        - Doesn't work
+      default: 0
+  - type: dropdown
     id: desktop
     attributes:
       label: "Switching to the Windows desktop and back"

@@ -14,6 +14,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
+using SwitcherOS.Updating;
 
 namespace SwitcherOSSetup;
 
@@ -72,25 +73,29 @@ static class Program
         }
         catch { }
         try { File.Delete(done); } catch { }   // from here on nothing counts as installed until this copy has finished
-        var inst = new Installer(Log);
+        var inst = new Installer(Log) { Updating = true };
         if (Installer.OtherEditionInstalled) { Log("Stopped, nothing changed: " + Installer.EditionMessage); return 4; }
         Log("Updating to " + typeof(Program).Assembly.GetName().Version);
+        if (inst.NoRoom() is { } full) { Log("Stopped: " + full); return 5; }   // before the switcher is closed for it
+        int code = 0;
         try
         {
             inst.StopSwitcher();
             inst.Extract();
-            inst.Drivers(quiet: true);
-            inst.MergeConfig(keepShellMode: true);
-            inst.StartAtSignIn();
-            inst.ExtrasShortcut();
-            inst.ModeShortcuts();
-            inst.RegisterUninstall();
+            // The new version is in place. One of these going wrong is no reason to leave out the others.
+            void Then(string what, Action step) { try { step(); } catch (Exception e) { Log($"{what} didn't work: {e.Message}"); code = 2; } }
+            Then("The drivers", () => inst.Drivers(quiet: true));
+            Then("The settings", () => inst.MergeConfig(keepShellMode: true));
+            Then("Starting at sign-in", inst.StartAtSignIn);
+            Then("The Extras shortcut", inst.ExtrasShortcut);
+            Then("The mode shortcuts", inst.ModeShortcuts);
+            Then("The entry in Windows' app list", inst.RegisterUninstall);
             try { File.WriteAllText(done, me); } catch { }
-            Log("Done.");
+            Log(code == 0 ? "Done." : "Done, except for what is said above.");
         }
-        catch (Exception e) { Log("Stopped: " + e.Message); }
+        catch (Exception e) { Log("Stopped: " + e.Message); code = 1; }
         try { inst.StartNow(); inst.CheckRunning(); } catch { }
-        return 0;
+        return code;
     }
 
     static bool IsAdmin() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -116,7 +121,25 @@ sealed class Installer
     public static string RealConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SC2Switcher");
     public string ConfigDir = RealConfigDir;
     public Installer(Action<string> say) { _say = say; }
-    public void Say(string s) { _say(s); try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
+    public void Say(string s) { _say(s); ToFile(s); }
+    void ToFile(string s) { try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
+
+    bool _wasRunning;
+    /// <summary>Setup stopped half-way: the reason goes into setup.log, where the help page sends people, and a switcher that was running comes back.</summary>
+    public void Stopped(Exception e)
+    {
+        ToFile("Stopped: " + e.Message);
+        if (!_wasRunning) return;
+        try { StartNow(); } catch { }
+    }
+
+    // A PC set up from the stick that didn't get through its first start: setup offers to finish it, with the choices that belong to such a PC.
+    static string UnfinishedFile => Path.Combine(Program.Dest, "first-start-unfinished.txt");
+    public static bool Unfinished
+    {
+        get { try { return File.Exists(UnfinishedFile); } catch { return false; } }
+        set { try { if (value) { Directory.CreateDirectory(Program.Dest); File.WriteAllText(UnfinishedFile, "Open SwitcherOS-Setup.exe to finish setting up this PC."); } else File.Delete(UnfinishedFile); } catch { } }
+    }
 
 
     /// <summary>What went wrong without stopping setup, in words for the last page. Everything is in the log too.</summary>
@@ -124,6 +147,8 @@ sealed class Installer
     /// <summary>Things that were left out as announced, such as downloads without internet.</summary>
     public readonly List<string> Skipped = new();
     public bool Running, RestartNeeded;
+    /// <summary>An update that runs by itself: it brings the new version and leaves out what somebody took away. Running setup by hand puts everything back.</summary>
+    public bool Updating;
     void Problem(string forThePage, string? forTheLog = null) { Say(forTheLog ?? forThePage); Problems.Add(forThePage); }
     public void NewRun() { Problems.Clear(); Skipped.Clear(); Running = RestartNeeded = false; }
 
@@ -143,6 +168,7 @@ sealed class Installer
 
     public void StopSwitcher()
     {
+        try { var on = Process.GetProcessesByName("SC2Switcher"); _wasRunning = on.Length > 0; foreach (var p in on) p.Dispose(); } catch { }
         try { using var e = EventWaitHandle.OpenExisting(@"Global\SC2Switcher.WatcherStop"); e.Set(); } catch { }
         Thread.Sleep(800);
         // The starter (SwitcherSignal.exe shell) goes first: it would otherwise start the switcher again, or bring the desktop back, halfway through.
@@ -181,9 +207,8 @@ sealed class Installer
         if (_shakeWasRunning) SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);   // the pointer back to its normal size, in case it was stopped while it was large
     }
 
-    /// <summary>Unpacks the program files. The old program folder is kept as SC2Switcher.previous for undo.</summary>
     /// <summary>The switcher starts from this folder with admin rights, so only administrators may change what's in it.
-    /// Files already there (an older install) lose rights and owners of their own: setup overwrites files in place, which would keep those.</summary>
+    /// Files already there (an older install) lose rights and owners of their own.</summary>
     public void LockFolder()
     {
         try
@@ -223,37 +248,46 @@ sealed class Installer
         return false;
     }
 
+    /// <summary>Puts the program files in place: all of them, or it throws and the ones that were there are back.</summary>
     public void Extract()
     {
         Directory.CreateDirectory(Root);
         if (string.Equals(Path.GetFullPath(Root).TrimEnd('\\'), Program.Dest, StringComparison.OrdinalIgnoreCase)) LockFolder();
-        var sw = Path.Combine(Root, "SC2Switcher");
-        if (Directory.Exists(sw))
-        {
-            var prev = sw + ".previous";
-            try { if (Directory.Exists(prev)) Directory.Delete(prev, true); CopyDir(sw, prev, "Link to Switch"); Say("Kept the previous switcher in " + prev); } catch (Exception ex) { Say("Couldn't keep a copy of the previous switcher: " + ex.Message); }
-            RemoveBundledMagpie(sw);
-        }
-        using var s = typeof(Installer).Assembly.GetManifestResourceStream("payload.zip") ?? throw new InvalidOperationException("payload missing");
-        using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-        int n = 0;
-        var rootFull = Path.GetFullPath(Root) + Path.DirectorySeparatorChar;
-        foreach (var e in zip.Entries)
-        {
-            var target = Path.GetFullPath(Path.Combine(Root, e.FullName));
-            if (!target.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
-            if (e.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            if (File.Exists(target)) File.SetAttributes(target, FileAttributes.Normal);
-            e.ExtractToFile(target, true);
-            n++;
-        }
+        using var zip = Payload();
+        if (NoRoom(zip) is { } full) throw new IOException(full);
+        var swap = new FileSwap(Root, Say);
+        int n = swap.Put(zip);
         Say($"Copied {n} program files to {Root}");
+        KeepPrevious(swap);
+        RemoveBundledMagpie(Path.Combine(Root, "SC2Switcher"));
+    }
+
+    static ZipArchive Payload() => new(typeof(Installer).Assembly.GetManifestResourceStream("payload.zip") ?? throw new InvalidOperationException("payload missing"), ZipArchiveMode.Read);
+
+    /// <summary>Why the new files don't fit on the disk, or null when they do.</summary>
+    public string? NoRoom() { using var zip = Payload(); return NoRoom(zip); }
+    string? NoRoom(ZipArchive zip) => new FileSwap(Root, Say).NoRoom(zip.Entries.Sum(e => e.Length));
+
+    /// <summary>The switcher that was replaced stays as SC2Switcher.previous, without Link to Switch: that is 155 MB and comes whole with every setup.</summary>
+    void KeepPrevious(FileSwap swap)
+    {
+        var was = Path.Combine(swap.Replaced, "SC2Switcher"); var prev = Path.Combine(Root, "SC2Switcher.previous");
+        try
+        {
+            if (!Directory.Exists(was)) return;
+            var link = Path.Combine(was, "Link to Switch");
+            if (Directory.Exists(link)) Directory.Delete(link, true);
+            if (Directory.Exists(prev)) Directory.Delete(prev, true);
+            Directory.Move(was, prev);
+            Say("Kept the previous switcher in " + prev);
+        }
+        catch (Exception ex) { Say("Couldn't keep a copy of the previous switcher: " + ex.Message); }
+        finally { swap.Forget(); }
     }
 
     /// <summary>
     /// 1.3 no longer scales windows, so the Magpie that came with 1.2 and earlier (SC2Switcher\magpie) is closed and
-    /// removed (it's still in SC2Switcher.previous). A Magpie you installed yourself, anywhere else, is left alone.
+    /// removed. A Magpie you installed yourself, anywhere else, is left alone.
     /// </summary>
     void RemoveBundledMagpie(string sw)
     {
@@ -268,14 +302,6 @@ sealed class Installer
         catch (Exception ex) { Say("Couldn't remove the old Magpie folder: " + ex.Message); }
     }
 
-    /// <summary>skip: a folder directly inside that stays out of the copy. Link to Switch is 155 MB and comes whole with every setup.</summary>
-    static void CopyDir(string from, string to, string? skip = null)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
-        foreach (var d in Directory.GetDirectories(from)) if (!Path.GetFileName(d).Equals(skip, StringComparison.OrdinalIgnoreCase)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
-    }
-
     // ---------------------------------------------------------------- settings
 
     /// <summary>
@@ -285,19 +311,21 @@ sealed class Installer
     {
         Directory.CreateDirectory(ConfigDir);
         var path = Path.Combine(ConfigDir, "config.json");
-        JsonObject cfg;
+        JsonObject? cfg = null;
         if (File.Exists(path))
         {
             var backup = path + ".before-setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            File.Copy(path, backup);
-            Say("Your switcher settings are kept. Backup: " + backup);
-            cfg = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new JsonObject();
+            File.Copy(path, backup, true);
+            try { cfg = JsonNode.Parse(File.ReadAllText(path)) as JsonObject; } catch (JsonException) { }
+            if (cfg != null) { Say("Your switcher settings are kept. Backup: " + backup); TidyBackups(path); }
+            else Problem("Your settings file was damaged, so Switcher OS starts with the normal settings.", "The settings file couldn't be read: starting from the defaults. The damaged file is kept as " + backup);
         }
-        else
+        bool fresh = cfg == null;
+        if (cfg == null)
         {
             cfg = JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "setup", "default-config.json"))) as JsonObject ?? new JsonObject();
             cfg["PinnedApps"] = new JsonArray();
-            Say("No switcher settings yet: starting from the defaults.");
+            if (!File.Exists(path)) Say("No switcher settings yet: starting from the defaults.");
         }
         // Switcher OS starts on the Windows desktop; the Game mode shortcut switches to Home. 1.1 and 1.1.1 turned
         // game mode on at every install, so whether you chose it can't be told: an install over them goes back to the
@@ -306,21 +334,64 @@ sealed class Installer
         else if (InstalledBefore12 && !ShellLauncherOn()) cfg["ShellMode"] = false;
         // A Switcher OS PC installed from the kit before 1.2 has no Windows desktop behind the switcher (Shell Launcher):
         // there, game mode has to stay on, or there'd be no taskbar and no Home.
-        if (ShellLauncherOn()) cfg["ShellMode"] = true;
         if (gameMode is bool gm) cfg["ShellMode"] = gm;
+        if (ShellLauncherOn()) cfg["ShellMode"] = true;
         // A PC set up from the install drive is a console from the first start: game mode on, and the Windows parts it replaces off while it's on.
         if (freshPc) cfg["WindowsPartsOff"] = true;
-        if (cfg["PinnedApps"] is not JsonArray pa) { pa = new JsonArray(); cfg["PinnedApps"] = pa; }
-        if (pa.Count == 0) pa.Add(new JsonObject { ["Name"] = "File Explorer", ["Id"] = "Microsoft.Windows.Explorer" });
+        // Only for new settings: whoever took every pin off Home wants it that way.
+        if (cfg["PinnedApps"] is not JsonArray pa) { pa = new JsonArray(); cfg["PinnedApps"] = pa; fresh = true; }
+        if (pa.Count == 0 && fresh) pa.Add(new JsonObject { ["Name"] = "File Explorer", ["Id"] = "Microsoft.Windows.Explorer" });
 
-        File.WriteAllText(path, cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        Say(cfg["ShellMode"]?.GetValue<bool>() == true ? "Game mode stays on, as you had it: Home replaces the taskbar." : "The switcher starts on the Windows desktop. The Game mode shortcut switches to Home.");
+        // Written beside it first: a PC that loses power here keeps the old settings instead of half a file.
+        File.WriteAllText(path + ".tmp", cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(path + ".tmp", path, true);
+        Say(cfg["ShellMode"] is JsonValue on && on.TryGetValue(out bool game) && game ? "Game mode is on: Home replaces the taskbar." : "The switcher starts on the Windows desktop. The Game mode shortcut switches to Home.");
     }
+
+    /// <summary>Every update makes a backup of the settings. The five newest stay.</summary>
+    static void TidyBackups(string path)
+    {
+        try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".before-setup-*").OrderByDescending(f => f, StringComparer.Ordinal).Skip(5)) File.Delete(old); }
+        catch { }
+    }
+
+    /// <summary>What "Start in game mode" shows before you touch it: how this PC starts now.</summary>
+    public static bool GameModeNow()
+    {
+        if (InstalledBefore12) return false;   // those versions always turned it on, so it says nothing about what you want
+        try { return JsonNode.Parse(File.ReadAllText(Path.Combine(RealConfigDir, "config.json")))?["ShellMode"] is JsonValue v && v.TryGetValue(out bool on) && on; }
+        catch { return false; }
+    }
+
+    static string? Reg(RegistryKey root, string key, string? value) { try { using var k = root.OpenSubKey(key); return (k?.GetValue(value) as string)?.Trim('"').Replace('/', '\\'); } catch { return null; } }
+
+    /// <summary>Steam keeps its own note of where it is, also when it isn't in Program Files.</summary>
+    public static bool HasSteam() => new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe"),
+        Reg(Registry.CurrentUser, @"Software\Valve\Steam", "SteamExe"),
+        Reg(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") is { Length: > 0 } dir ? Path.Combine(dir, "steam.exe") : null,
+    }.Any(File.Exists);
+
+    /// <summary>Brave, for everyone on this PC or for this account only.</summary>
+    public static bool HasBrave() => new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        Reg(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe", null),
+        Reg(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe", null),
+    }.Any(File.Exists);
 
     // ---------------------------------------------------------------- Windows pieces
 
     public void Drivers(bool quiet = false)
     {
+        if (Updating)
+        {
+            var gone = new[] { "ViGEmBus", "HidHide" }.Where(d => !ServiceExists(d)).ToList();
+            if (gone.Count > 0) Say($"{string.Join(" and ", gone)} {(gone.Count == 1 ? "isn't" : "aren't")} installed, and an update leaves that as it is. Run SwitcherOS-Setup.exe by hand to add the controller drivers.");
+            return;
+        }
         // HidHide's installer needs Microsoft's Visual C++ runtime and would try to download it; ours comes in the payload so no internet is needed.
         try
         {
@@ -473,17 +544,20 @@ sealed class Installer
     {
         var exe = Path.Combine(Root, "SC2Switcher", "SC2Switcher.exe");
         var user = WindowsIdentity.GetCurrent().Name;
+        var name = System.Text.RegularExpressions.Regex.Replace(user, "['\u2018-\u201b]", "$0$0");   // O'Brien, inside PowerShell's quotes; it takes curly ones for quotes too
         var ps = $@"
 $a = New-ScheduledTaskAction -Execute '{exe}' -Argument '--tray' -WorkingDirectory '{Path.GetDirectoryName(exe)}'
-$t = New-ScheduledTaskTrigger -AtLogOn -User '{user}'
-$p = New-ScheduledTaskPrincipal -UserId '{user}' -LogonType Interactive -RunLevel Highest
+$t = New-ScheduledTaskTrigger -AtLogOn -User '{name}'
+$p = New-ScheduledTaskPrincipal -UserId '{name}' -LogonType Interactive -RunLevel Highest
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
 $old = Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue
 if ($old -and ($old.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName '{Program.TaskName}' | Set-Content '{Root}\previous-logon-task.xml' -Encoding Unicode }}
+if ($old -and ($old.Actions[0].Execute -like '{Root}\*') -and -not ($old.Triggers | Where-Object {{ $_.Enabled }})) {{ $t.Enabled = $false }}   # 'Start with Windows' was turned off: it stays off
 Register-ScheduledTask -TaskName '{Program.TaskName}' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null
 # The switcher's own 'Start with Windows' option makes a second task; it would race this one with an older copy.
 $own = Get-ScheduledTask -TaskName 'SC2Switcher' -ErrorAction SilentlyContinue
-if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode; Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
+if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode }}
+if ($own) {{ Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
 if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}";
         int code = Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"");
         if (code == 0) Say($"The switcher starts at sign-in for {user} (task '{Program.TaskName}').");
@@ -500,10 +574,34 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         var target = Path.Combine(Root, "extras", "Extras.cmd");
         if (!File.Exists(target)) return;
         var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Switcher OS Extras.lnk");
+        if (TakenAway(lnk)) return;
         string ps = $"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); $l.TargetPath = '{target}'; $l.IconLocation = 'shell32.dll,162'; $l.WindowStyle = 7; $l.Save()";
         Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps + "\"");
         Say("Added Switcher OS Extras (optional drivers) to Apps.");
     }
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+
+    /// <summary>Who is signed in on this screen, when that isn't the account setup runs as: a standard account that typed an administrator's password. Otherwise null.</summary>
+    public static (string SignedIn, string RunsAs)? OtherAccount()
+    {
+        static string Ask(int what)
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, Process.GetCurrentProcess().SessionId, what, out var p, out _)) return "";
+            try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(p) ?? ""; } finally { WTSFreeMemory(p); }
+        }
+        try
+        {
+            string user = Ask(5), domain = Ask(7), me = WindowsIdentity.GetCurrent().Name;
+            return user.Length == 0 || me.Equals(domain + "\\" + user, StringComparison.OrdinalIgnoreCase) ? null : (user, me[(me.LastIndexOf('\\') + 1)..]);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>A newer version than this setup's is installed.</summary>
+    public static bool NewerInstalled => Version.TryParse(PreviousVersion, out var have) && Version.TryParse(Flow.Version, out var mine) && have > mine;
 
     /// <summary>The version installed before this one ("1.1", "1.1.1", ...), or null on a new PC. Read before it's replaced.</summary>
     public static readonly string? PreviousVersion = ReadPreviousVersion();
@@ -550,6 +648,9 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
     }
     bool? _shellLauncher;
 
+    /// <summary>A shortcut that isn't there during an update was deleted, if the version before this one made it: all of them since 2.0.2.</summary>
+    bool TakenAway(string shortcut) => Updating && !File.Exists(shortcut) && Version.TryParse(PreviousVersion, out var v) && v >= new Version(2, 0, 2);
+
     /// <summary>"Game mode" and "Controller menu" on the desktop and in Start, "Fix controller" and "Report a controller problem" in Start, for everyone on this PC.</summary>
     public void ModeShortcuts()
     {
@@ -559,10 +660,12 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         var lines = new List<string> { "$ws = New-Object -ComObject WScript.Shell" };
         foreach (var place in new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) })
             foreach (var (name, arg) in new[] { ("Game mode", "game-mode"), ("Controller menu", "menu"), ("Fix controller", "fix"), ("Report a controller problem", "report") })
-                if (arg is "game-mode" or "menu" || place == Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms))
+                if ((arg is "game-mode" or "menu" || place == Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)) && !TakenAway(Path.Combine(place, name + ".lnk")))
                     lines.Add($"$l = $ws.CreateShortcut('{Path.Combine(place, name + ".lnk")}'); $l.TargetPath = '{sig}'; $l.Arguments = '{arg}'; $l.IconLocation = '{icon},0'; $l.Save()");
+        if (lines.Count == 1) return;
         Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + string.Join("; ", lines) + "\"");
-        Say("Added Game mode and Controller menu shortcuts to the desktop and Start, and Fix controller and Report a controller problem to Start.");
+        if (Updating) Say($"Refreshed {lines.Count - 1} shortcuts; ones that were deleted stay away.");
+        else Say("Added Game mode and Controller menu shortcuts to the desktop and Start, and Fix controller and Report a controller problem to Start.");
     }
 
     public void RegisterUninstall()
@@ -624,7 +727,7 @@ static class Shots
         var screens = new (string name, Screen s)[]
         {
             ("1-home", new Screen { Title = "Switcher OS " + Flow.Version, Sub = "A controller-first Home for a gaming PC. Your controller works everywhere, and Windows stays underneath.", Rows = { new Row { Title = "Install on this PC", Sub = "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are" }, new Row { Title = "Make an install drive", Sub = "Turns a USB stick into a Windows 11 + Switcher OS installer for a fresh PC, set up with the controller" }, new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet; nothing else here does" }, new Row { Title = "Close" } } }),
-            ("2-options", new Screen { Title = "Install on this PC", Lit = 1, Back = () => { }, Sub = "Installs to C:\\SwitcherOS. Remove it any time in Settings > Apps; everything it changed is put back.", Rows = { new Row { Title = "Install", Sub = "Takes a minute or two" }, new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => true, Set = _ => { } }, new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing", Get = () => true, Set = _ => { } }, new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop from the next sign-in", Get = () => false, Set = _ => { } } } }),
+            ("2-options", new Screen { Title = "Install on this PC", Lit = 1, Back = () => { }, Sub = "Installs to C:\\SwitcherOS. Remove it any time in Settings > Apps; everything it changed is put back.", Rows = { new Row { Title = "Install", Sub = "Takes a minute or two" }, new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => true, Set = _ => { } }, new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing", Get = () => true, Set = _ => { } }, new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop, now and at every sign-in. Off: a Game mode shortcut switches", Get = () => false, Set = _ => { } } } }),
             ("6-report", new Screen { Title = "Report a problem", NoReport = true, Back = () => { }, Sub = "Sends the project what setup did on this PC: its log, the page you were on and the Windows version. Your name, your PC's name, serial numbers and your files are not included.", Rows = { new Row { Title = "Send the report", Sub = "Goes to the Switcher OS project. A copy stays on this PC" }, new Row { Title = "Back without sending" } } }),
             ("3-stick", new Screen { Title = "Erase this stick?", Lit = 3, Back = () => { }, Sub = "Kingston DataTraveler (62 GB) is erased completely and becomes the install drive, made from Win11_25H2_English_x64.iso. This takes 10 to 30 minutes.", Rows = { new Row { Title = "Hold to erase the stick and make the drive", Hold = true }, new Row { Title = "Cancel" } } }),
             ("4-working", new Screen { Title = "Working", Sub = "Leave this open until it's finished.", Steps = DriveMaker.Steps, Step = 3, Percent = 41, Lit = 3, Note = "Windows file: Win11_25H2_English_x64.iso\nStick erased: Kingston DataTraveler is now U:" }),

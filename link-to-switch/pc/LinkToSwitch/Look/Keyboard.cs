@@ -6,7 +6,7 @@ namespace LinkToSwitch.UI;
 
 /// <summary>
 /// The controller's keyboard: staggered QWERTY with number hints on the top row, a symbols page and a wide space bar.
-/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock), RB ?123, ≡ Enter, B closes.
+/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock) or more symbols, RB ?123, ≡ Enter, B closes.
 /// In live mode every key goes straight to the app in front (like a real keyboard); otherwise the text is collected
 /// and returned when Enter is pressed.
 /// </summary>
@@ -28,7 +28,7 @@ internal sealed class OnScreenKeyboard
     public string Text => _text;
     string _prompt = "", _text = "";
     int _row, _col;
-    bool _shift, _caps, _symbols;
+    bool _shift, _caps, _symbols, _more;
     long _shiftAt;
     List<List<Key>> _rows = new();
 
@@ -37,7 +37,7 @@ internal sealed class OnScreenKeyboard
     public void Open(string prompt, string text)
     {
         _prompt = prompt; _text = text; IsOpen = true;
-        _symbols = false; _caps = false; _shift = text.Length == 0; // capitalise the first letter like a phone, for our own boxes
+        _symbols = _more = false; _caps = false; _shift = text.Length == 0; // capitalise the first letter like a phone, for our own boxes
         Build();
         _row = 1; _col = 0;
     }
@@ -61,10 +61,11 @@ internal sealed class OnScreenKeyboard
         }
         else
         {
-            rows.Add("1234567890".Select(ch => K(ch.ToString())).ToList());
-            rows.Add("@#$_&-+()/".Select(ch => K(ch.ToString())).ToList());
-            var r3 = new List<Key> { new() { Label = "=\\<", Out = "{more}", W = 1.5f, Fn = true } };
-            r3.AddRange("*\"':;!?".Select(ch => K(ch.ToString())));
+            // two pages: together with the letters they hold every character on a US keyboard, so any password can be typed
+            rows.Add((_more ? "~`|^=%<>{}" : "1234567890").Select(ch => K(ch.ToString())).ToList());
+            rows.Add((_more ? "[]\\£€¥¢§°•" : "@#$_&-+()/").Select(ch => K(ch.ToString())).ToList());
+            var r3 = new List<Key> { new() { Label = _more ? "123" : "=\\<", Out = "{more}", W = 1.5f, Fn = true } };
+            r3.AddRange((_more ? "©®™×÷¿¡" : "*\"':;!?").Select(ch => K(ch.ToString())));
             r3.Add(new() { Label = "⌫", Out = "{bksp}", W = 1.5f, Fn = true });
             rows.Add(r3);
         }
@@ -92,7 +93,7 @@ internal sealed class OnScreenKeyboard
             case NavKey.Down: MoveRow(1); break;
             case NavKey.X: return Press("{bksp}");
             case NavKey.Y: return Press(" ");
-            case NavKey.LB: return Press("{shift}");
+            case NavKey.LB: return Press(_symbols ? "{more}" : "{shift}");
             case NavKey.RB: return Press("{sym}");
             case NavKey.Menu: return Press("{enter}");
             case NavKey.B: IsOpen = false; break;
@@ -134,8 +135,8 @@ internal sealed class OnScreenKeyboard
                 _shiftAt = now;
                 Build();
                 break;
-            case "{sym}": _symbols = !_symbols; Build(); break;
-            case "{more}": break;
+            case "{sym}": _symbols = !_symbols; _more = false; Build(); break;
+            case "{more}": _more = !_more; Build(); break;
             case "{bksp}":
                 if (_text.Length > 0) { var e = System.Globalization.StringInfo.ParseCombiningCharacters(_text); _text = _text[..e[^1]]; }
                 break;
@@ -213,7 +214,7 @@ internal sealed class OnScreenKeyboard
         if (picked != null) DrawKey(g, picked, RectangleF.Inflate(picked.R, 9 * u, 6 * u), u, true);
 
         if (Kit.Keys) { Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("Enter", "Done"), ("Esc", "Close")); return; }
-        Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", "Shift"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
+        Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", _symbols ? "Symbols" : "Shift"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
     }
 
     void DrawKey(Graphics g, Key k, RectangleF r, float u, bool sel)

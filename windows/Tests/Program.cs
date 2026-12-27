@@ -13,12 +13,37 @@ Is("plugging in a wired controller leaves the puck alone", PadChoice.ToHide(puck
 Is("nothing new, nothing restarted", PadChoice.ToHide(pads, pads.Select(x => x.ToLower()), true).Count == 0);
 Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, false).Count == 2);
 
+// the music player: what comes next
+{
+    var songs = Enumerable.Range(0, 6).Select(n => "song" + n).ToList(); var r = new Random(1); var o = new SongOrder();
+    var heard = new List<string> { o.First(songs, true, r)! }; for (int n = 0; n < 200; n++) heard.Add(o.Next(songs, true, r)!);
+    Is("music: shuffle never plays a song again within three", Enumerable.Range(1, 200).All(n => heard[n] != heard[n - 1] && (n < 2 || heard[n] != heard[n - 2])) && heard.Distinct().Count() == 6);
+    Is("music: Previous goes back through what was heard", o.Previous(songs, true) == heard[^2] && o.Previous(songs, true) == heard[^3]);
+    Is("music: and Next comes forward the same way", o.Next(songs, true, r) == heard[^2] && o.Next(songs, true, r) == heard[^1]);
+    o.Clear(); o.First(songs, false, r);
+    Is("music: in order, round the end both ways", o.Previous(songs, false) == "song5" && o.Next(songs, false, r) == "song0" && o.Next(songs, false, r) == "song1");
+    var two = new List<string> { "a", "b" }; o.Clear(); var t0 = o.First(two, true, r); Is("music: two songs take turns", o.Next(two, true, r) != t0 && o.Next(two, true, r) == t0);
+    var one = new List<string> { "a" }; o.Clear(); o.First(one, true, r); Is("music: one song repeats, none is nothing", o.Next(one, true, r) == "a" && o.Previous(one, true) == "a" && o.Next(new List<string>(), true, r) == null);
+}
+
 // setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
 {
     const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
     Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
     Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
+    var ext = SwitcherOSSetup.DriveMaker.ReadDrives("{\"Number\":4,\"FriendlyName\":\"WD Elements\",\"Size\":2000398934016,\"On\":\"E: Backup, F:\",\"Media\":\"External hard disk media\"}")[0];
+    Is("install drive: an external hard drive is called that", ext is { HardDrive: true, On: "E: Backup, F:" });
+    Is("install drive: a Windows file on the drive itself is noticed", ext.Holds("f:\\win11.iso") && ext.Holds("E:\\a\\b.iso") && !ext.Holds("C:\\Users\\f\\win11.iso") && !ext.Holds(""));
+    Is("install drive: today's Windows 11 doesn't fit on 8 GB, but does on 16 GB", SwitcherOSSetup.DriveMaker.Needs(7_900_000_000) > SwitcherOSSetup.DriveMaker.Holds(8_000_000_000) && SwitcherOSSetup.DriveMaker.Needs(7_900_000_000) < SwitcherOSSetup.DriveMaker.Holds(15_500_000_000));
     Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
+}
+
+// names typed in Files
+{
+    Is("names: ordinary ones are fine", new[] { "notes.txt", "Game v1.2", ".hidden", "Console", "a.b.c" }.All(n => FileNameRule.Problem(n) == null));
+    Is("names: ones Windows refuses or changes are not", new[] { "..", ".", "notes.", "a/b", "what?", "CON", "nul.txt" }.All(n => FileNameRule.Problem(n) != null));
+    Is("names: a type that was left out is put back", FileNameRule.KeepType("notes.txt", "ideas") == "ideas.txt" && FileNameRule.KeepType("notes.txt", "ideas.md") == "ideas.md" && FileNameRule.KeepType("README", "INFO") == "INFO" && FileNameRule.KeepType(".gitignore", "rules") == "rules");
+    Is("names: another type is noticed", !FileNameRule.SameType("notes.txt", "v1.2") && FileNameRule.SameType("a.TXT", "b.txt"));
 }
 
 // who's in charge
@@ -37,6 +62,20 @@ Is("leaving: two windows of one program count once", StillOpenRule.Text(new[] { 
 Is("leaving: more programs", StillOpenRule.Text(new[] { "Notepad", "Paint", "Notepad" }) == "2 programs are still open. Anything you haven't saved in them is lost.");
 Is("leaving: the press that opened the question doesn't answer it", !StillOpenRule.Answers(1000, 1100) && StillOpenRule.Answers(1000, 1400));
 
+// setup: the stick passes on this PC's time zone and keyboard
+{
+    var file = AppContext.BaseDirectory; while (!File.Exists(Path.Combine(file, "Setup", "first-start.xml"))) file = Path.GetDirectoryName(file)!;
+    var xml = File.ReadAllText(Path.Combine(file, "Setup", "first-start.xml"));
+    var to = SwitcherOSSetup.Region.Fill(xml, "W. Europe Standard Time", "0407:00000407", "de-DE");
+    Is("stick: time zone, keyboard and date format are filled in", to.Contains("<TimeZone>W. Europe Standard Time</TimeZone>") && to.Contains("<InputLocale>0407:00000407</InputLocale>") && to.Contains("<UserLocale>de-DE</UserLocale>") && to.StartsWith("<?xml") && to.Contains("--first-run</CommandLine>"));
+    Is("stick: what isn't known stays", SwitcherOSSetup.Region.Fill(xml, null, null, null).Contains("<InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale>") && !SwitcherOSSetup.Region.Fill(xml, null, null, null).Contains("TimeZone"));
+    Is("stick: a plain keyboard", SwitcherOSSetup.Region.Keyboard("00000809", null) == "0809:00000809");
+    Is("stick: a keyboard chosen besides the language's own (US Dvorak)", SwitcherOSSetup.Region.Keyboard("d0010409", "00010409") == "0409:00010409");
+    Is("stick: Japanese goes by name", SwitcherOSSetup.Region.Keyboard("00000411", null) == "ja-JP");
+    Is("stick: odd keyboards are left out", SwitcherOSSetup.Region.Keyboard("00001000", null) == null && SwitcherOSSetup.Region.Keyboard("a0000409", null) == null && SwitcherOSSetup.Region.Keyboard("nonsense", null) == null && SwitcherOSSetup.Region.Keyboard(null, null) == null);
+    Is("stick: odd formats are left out", SwitcherOSSetup.Region.Format("en-GB") == "en-GB" && SwitcherOSSetup.Region.Format("uz-Latn-UZ") == null && SwitcherOSSetup.Region.Format("") == null);
+}
+
 // Battle.net's list: field numbers from its product.db
 byte[] F(int no, params byte[][] parts) { var b = parts.SelectMany(x => x).ToArray(); return new[] { (byte)(no << 3 | 2) }.Concat(V((ulong)b.Length)).Concat(b).ToArray(); }
 byte[] N(int no, ulong v) => new[] { (byte)(no << 3) }.Concat(V(v)).ToArray();
@@ -51,6 +90,16 @@ Is("Battle.net: a cut-off file doesn't crash", LauncherFiles.Blizzard(db[..^9]).
 var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\11\\InstallDir\n\x05root:\n  name: l1\n  background_image: BACK\n  thumb_image: \"cover.jpg\"\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\110\\InstallDir\nlocalizations:\n  default:\n    BACK: wide.jpg\n";
 Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
 Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
+
+// Bluetooth devices with the same name
+{
+    (string Id, string Name, bool On)[] d = { ("Bluetooth#Bluetoothaa:bb-11:11", "Pad", false), ("Bluetooth#Bluetoothaa:bb-22:22", "Pad", true), ("Bluetooth#Bluetoothaa:bb-33:33", "Buds", false), ("BluetoothLE#BluetoothLEaa:bb-44:44", "Buds", true),
+        ("BluetoothLE#BluetoothLEaa:bb-66:66", "Xbox", true), ("BluetoothLE#BluetoothLEaa:bb-55:55", "Xbox", true) };
+    var s = SameNameRule.Sort(d, x => x.Id, x => x.Name, x => x.On);
+    Is("bluetooth: two of the same controller are two", s.Count(x => x.Dev.Name == "Pad") == 2 && s.Count(x => x.Dev.Name == "Xbox") == 2);
+    Is("bluetooth: numbered the same way every time", s.Single(x => x.Name == "Xbox (2)").Dev.Id.EndsWith("66:66") && s.Single(x => x.Name == "Pad").Dev.Id.EndsWith("11:11"));
+    Is("bluetooth: one headset seen two ways is one, the connected way", s.Single(x => x.Dev.Name == "Buds").Dev.On);
+}
 
 // game notifications
 var seen = new Dictionary<string, LauncherFiles.Seen>();
@@ -126,10 +175,24 @@ Is("helper: nothing while the switcher runs", !GoneRule.PutBack(true, false, fal
 Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(false, false, false, 1000) && GoneRule.PutBack(false, false, false, 1500));
 Is("helper: Windows closing is never a crash, however long it takes", !GoneRule.PutBack(false, true, false, 600_000) && !GoneRule.PutBack(false, true, true, 600_000));
 Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, false, true, 30_000));
+
+// uninstalling
+{
+    bool There(string p) => p is @"C:\Program Files\Old Game\unins.exe" or @"C:\Tools\x.exe";
+    Is("uninstall: a path without quotes", UninstallRule.Split(@"C:\Program Files\Old Game\unins.exe /S /log", There) == (@"C:\Program Files\Old Game\unins.exe", "/S /log"));
+    Is("uninstall: a path in quotes", UninstallRule.Split("\"C:\\Program Files\\Old Game\\unins.exe\" -a \"b c\"", There) == (@"C:\Program Files\Old Game\unins.exe", "-a \"b c\""));
+    Is("uninstall: nothing after it", UninstallRule.Split(@"C:\Tools\x.exe", There) == (@"C:\Tools\x.exe", ""));
+    Is("uninstall: Windows' own tools and missing files are left to Windows", UninstallRule.Split("rundll32.exe dfshim.dll,Remove", There) == null && UninstallRule.Split(@"C:\Gone\un.exe /x", There) == null);
+    Is("uninstall: a missing file is named", UninstallRule.Named(@"C:\Gone Game\un.exe /x") == @"C:\Gone Game\un.exe" && UninstallRule.Named("rundll32.exe a,b") == null);
+    Is("uninstall: only an answer counts", UninstallRule.Said("OK\r\n", "OK") && !UninstallRule.Said("At line:1\r\n+ Rename-Computer 'x'; 'OK'\r\n", "OK"));
+}
+
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
 // Explorer windows that Files can't stand in for
+Is("Control Panel pages are opened by their whole path", ExplorerPageRule.WithFolder("ncpa.cpl", "/sys", f => true) == Path.Combine("/sys", "ncpa.cpl") && ExplorerPageRule.WithFolder("joy.CPL", "/sys", f => true) == Path.Combine("/sys", "joy.CPL"));
+Is("anything else is opened as asked", ExplorerPageRule.WithFolder("ncpa.cpl", "/sys", f => false) == "ncpa.cpl" && ExplorerPageRule.WithFolder("explorer.exe", "/sys", f => true) == "explorer.exe" && ExplorerPageRule.WithFolder("ms-settings:sound", "/sys", f => true) == "ms-settings:sound" && ExplorerPageRule.WithFolder("/other/x.cpl", "/sys", f => true) == "/other/x.cpl");
 Is("explorer: Network connections is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\3\\::{7007ACC7-3202-11D1-AAD2-00805FC1270E}") && ExplorerPageRule.ControlPanel("::{7007acc7-3202-11d1-aad2-00805fc1270e}"));
 Is("explorer: Control Panel is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0") && ExplorerPageRule.ControlPanel("::{21EC2020-3AEA-1069-A2DD-08002B30309D}"));
 Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRule.ControlPanel("C:\\Users") && !ExplorerPageRule.ControlPanel("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}") && !ExplorerPageRule.ControlPanel("::{645FF040-5081-101B-9F08-00AA002F954E}") && !ExplorerPageRule.ControlPanel(null));
@@ -171,6 +234,20 @@ Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRu
     Is("browser: the D-pad works on every page", Ok(site, "snap:10,20") && Ok(own, "snap:10,20"));
     Is("browser: only the music player sends music messages", Ok("https://music.switcher/player.html", "music:{}") && !Ok(site, "music:{}") && !Ok(own, "music:{}"));
     Is("browser: an empty message is nothing", !Ok(own, null) && !Ok(own, ""));
+}
+
+// "Start with Windows": only the sign-in trigger of setup's task changes
+{
+    const string ns = "xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"";
+    string Made(string triggers, string settings = "<Settings><Priority>7</Priority></Settings>") => $"<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.3\" {ns}><RegistrationInfo /><Triggers>{triggers}</Triggers><Principals><Principal id=\"Author\"><UserId>PC\\Zo\u00eb</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>{settings}<Actions><Exec><Command>C:\\SwitcherOS\\SC2Switcher\\SC2Switcher.exe</Command><Arguments>--tray</Arguments></Exec></Actions></Task>";
+    var on = Made("<LogonTrigger><Enabled>true</Enabled><UserId>PC\\Zo\u00eb</UserId></LogonTrigger>");
+    var off = SignInTask.With(on, false);
+    Is("sign-in task: on and off are read", SignInTask.IsOn(on) && !SignInTask.IsOn(off) && SignInTask.IsOn(Made("<LogonTrigger />")));
+    Is("sign-in task: a disabled task or one without a sign-in trigger is off", !SignInTask.IsOn(Made("<LogonTrigger />", "<Settings><Enabled>false</Enabled></Settings>")) && !SignInTask.IsOn(Made("")));
+    Is("sign-in task: off keeps the task, its program and its account", off.Contains("SC2Switcher.exe") && off.Contains("Zo\u00eb") && off.Contains("HighestAvailable") && !off.Contains("<Settings><Enabled>false"));
+    Is("sign-in task: off and on again is the same task", System.Xml.Linq.XNode.DeepEquals(System.Xml.Linq.XDocument.Parse(SignInTask.With(off, true)).Root, System.Xml.Linq.XDocument.Parse(on).Root));
+    Is("sign-in task: a missing trigger is made for the task's account", SignInTask.IsOn(SignInTask.With(Made(""), true)) && SignInTask.With(Made(""), true).IndexOf("Zo\u00eb") < SignInTask.With(Made(""), true).IndexOf("<Principals>"));
+    Is("sign-in task: another program's task isn't ours", SignInTask.Runs(on, @"c:\switcheros\sc2switcher\sc2switcher.exe") && !SignInTask.Runs(on, @"D:\SC2Switcher.exe"));
 }
 
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");

@@ -58,6 +58,8 @@ internal sealed class ProfilesScreen : ScreenForm
         _list = new ListMotion(M, "rows"); _pick = new ListMotion(M, "pick");
         _kb = new OnScreenKeyboard(Invalidate);
         _save.Tick += (_, _) => { _save.Stop(); _engine.ProfilesEdited(); };
+        Updater.Changed += UpdateChanged;
+        Disposed += (_, _) => Updater.Changed -= UpdateChanged;
     }
 
     Profile P => Cfg.Profiles[Math.Clamp(_profile, 0, Cfg.Profiles.Count - 1)];
@@ -90,6 +92,23 @@ internal sealed class ProfilesScreen : ScreenForm
         base.CloseScreen();
         var after = _onClose; _onClose = null;
         after?.Invoke();
+    }
+
+    /// <summary>The update row's text changed, or there is a version to install now: the row for it appears without leaving the page.</summary>
+    void UpdateChanged()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (!Visible || Tabs[_tab].Label != "App" || _pickerRow != null) return;
+                var on = _row < _rows.Count ? _rows[_row].Label : null;
+                Rebuild();
+                int i = _rows.FindIndex(r => r.Label == on); if (i >= 0) _row = i;   // a row may have come in above
+            });
+        }
+        catch (InvalidOperationException) { }   // closing
     }
 
     void Changed() { _save.Stop(); _save.Start(); Invalidate(); }
@@ -220,8 +239,8 @@ internal sealed class ProfilesScreen : ScreenForm
                     var t = tt;
                     G(name);
                     _tagNext = name == "Left trigger" ? "LT" : "RT";
-                    Add(Slider("Inner deadzone", "How far you pull before anything registers.", () => t.InnerDeadzone, v => t.InnerDeadzone = v, 0, 50, 1, "%", ch));
-                    Add(Slider("Outer deadzone", "Reach full pull before the trigger bottoms out.", () => t.OuterDeadzone, v => t.OuterDeadzone = v, 0, 50, 1, "%", ch));
+                    Add(Slider("Inner deadzone", "How far you pull before anything registers. In keyboard & mouse mode, only with Hair trigger on.", () => t.InnerDeadzone, v => t.InnerDeadzone = v, 0, 50, 1, "%", ch));
+                    Add(Slider("Outer deadzone", "Reach full pull before the trigger bottoms out. Not used in keyboard & mouse mode, where a trigger is a key.", () => t.OuterDeadzone, v => t.OuterDeadzone = v, 0, 50, 1, "%", ch));
                     Add(Toggle("Hair trigger", "Any pull counts as a full pull. Great for shooters.", () => t.HairTrigger, v => t.HairTrigger = v, ch));
                 }
                 break;
@@ -231,7 +250,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 var g = p.Gyro;
                 G("Motion controls");
                 _tagNext = "Gyro";
-                Add(Choice("Gyro controls", "Aim by moving the controller.", () => g.Target, v => g.Target = v, Enum.GetValues<GyroTarget>(), x => x switch
+                Add(Choice("Gyro controls", "Aim by moving the controller. In keyboard & mouse mode only Mouse works.", () => g.Target, v => g.Target = v, Enum.GetValues<GyroTarget>(), x => x switch
                     { GyroTarget.Off => "Off", GyroTarget.RightStick => "Right stick", GyroTarget.LeftStick => "Left stick", _ => "Mouse" }, ch));
                 Add(Choice("Turn gyro on", "Always, only while holding a button, or toggle with a button.", () => g.Activation, v => g.Activation = v, Enum.GetValues<GyroActivation>(), x => x switch
                     { GyroActivation.Always => "Always", GyroActivation.WhileHeld => "While holding", _ => "Toggle" }, ch));
@@ -250,7 +269,7 @@ internal sealed class ProfilesScreen : ScreenForm
 
             case 4: // Buttons
                 G("Layout");
-                Add(Toggle("Swap A/B and X/Y", "Nintendo-style layout.", () => p.SwapABXY, v => p.SwapABXY = v, ch));
+                Add(Toggle("Swap A/B and X/Y", "Nintendo-style layout, in the Xbox and PlayStation modes. For keyboard & mouse mode, change the keys under Keyboard & mouse.", () => p.SwapABXY, v => p.SwapABXY = v, ch));
                 Add(Act("Reset buttons to default", "", () => "", () => { p.ButtonMap = Profile.DefaultButtonMap(); Changed(); Toast("Buttons reset"); }));
                 G("Remap for the Xbox and PlayStation modes");
                 foreach (var c in Profile.DefaultButtonMap().Keys)
@@ -265,11 +284,13 @@ internal sealed class ProfilesScreen : ScreenForm
             {
                 var roles = Enum.GetValues<TrackpadRole>();
                 string RoleName(TrackpadRole r) => r switch { TrackpadRole.RightStick => "Right stick", TrackpadRole.LeftStick => "Left stick", TrackpadRole.Dpad => "D-pad", _ => r.ToString() };
+                const string TrackpadHelp = "In keyboard & mouse mode only Mouse and Scroll work.";
                 G("Trackpads");
-                Add(Tagged(Choice("Left trackpad", "", () => p.LeftTrackpad, v => p.LeftTrackpad = v, roles, RoleName, ch), "LeftPad"));
-                Add(Tagged(Choice("Right trackpad", "", () => p.RightTrackpad, v => p.RightTrackpad = v, roles, RoleName, ch), "RightPad"));
+                Add(Tagged(Choice("Left trackpad", TrackpadHelp, () => p.LeftTrackpad, v => p.LeftTrackpad = v, roles, RoleName, ch), "LeftPad"));
+                Add(Tagged(Choice("Right trackpad", TrackpadHelp, () => p.RightTrackpad, v => p.RightTrackpad = v, roles, RoleName, ch), "RightPad"));
                 Add(Slider("Mouse speed", "Trackpad mouse speed.", () => p.TrackpadSensitivity, v => p.TrackpadSensitivity = v, 20, 400, 10, "%", ch));
                 Add(Slider("Scroll speed", "", () => p.ScrollSensitivity, v => p.ScrollSensitivity = v, 20, 400, 10, "%", ch));
+                Add(Toggle("Mouse in Xbox mode", "Whether the right trackpad set to Mouse also moves the mouse in Xbox mode. Some games then switch between controller and mouse prompts.", () => p.TrackpadMouseInXbox, v => p.TrackpadMouseInXbox = v, ch));
                 break;
             }
 
@@ -298,7 +319,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 Add(Toggle("Other controllers", "Also use Xbox, PlayStation, Switch Pro and other controllers, not just the Steam Controller. Takes effect after the app restarts.", () => c.OtherControllers, v => { c.OtherControllers = v; c.Save(); }, () => Invalidate()));
                 G("Controller problems");
                 Add(Act("Fix controller", "Quick fixes to try one at a time: find the controller again, read it another way, stop hiding it, set up its buttons. Each one can be undone. Also in the Start menu.", () => "", () => ControllerHelp.OpenFix(_engine)));
-                Add(Act("Report a problem", "Say what's wrong. You see the whole report first, and nothing in it identifies you or this PC. Also in the Start menu.", () => "", () => ControllerHelp.OpenReport(_engine)));
+                Add(Act("Report a problem", "Say what's wrong. You see the whole report first, and nothing in it identifies you or this PC. In the Start menu it's called Report a controller problem.", () => "", () => ControllerHelp.OpenReport(_engine)));
                 if (c.OtherControllers)
                 {
                     G("Controller setup");
@@ -335,15 +356,15 @@ internal sealed class ProfilesScreen : ScreenForm
                     G("Updates");
                     Add(Toggle("Automatic updates", "Downloads new Switcher OS versions from its GitHub releases, checks each file against GitHub's checksum, and installs it when you're on Home and not playing. Your settings stay.",
                         () => c.AutoUpdate, v => { c.AutoUpdate = v; c.Save(); }, () => Invalidate()));
-                    Add(Act("Check for updates now", "Version " + Updater.Installed.ToString(3), () => Updater.Current?.Status ?? "", () => { _ = Updater.Current?.CheckAsync(); Toast("Checking for updates"); }));
+                    Add(Act("Check for updates now", "Version " + Updater.Installed.ToString(3), () => Updater.Current?.Status ?? "", () => { _ = Task.Run(() => Updater.Current?.CheckAsync()); Toast("Checking for updates"); }));
                     if (Updater.Current?.PendingVersion is { } pv)
-                        Add(Act("Install " + pv.ToString(3) + " now", "The switcher closes for a moment and comes back.", () => "", () => Updater.Current?.TryApply(true)));
+                        Add(Act("Install " + pv.ToString(3) + " now", "The switcher closes for a moment and comes back.", () => "", () => { Toast("Starting the update"); Task.Run(() => Updater.Current?.TryApply(true)); }));   // it reads the whole file first
                 }
                 G("Startup");
                 Add(Toggle("Home button reopens the app", "After you exit, a tiny helper waits in the background and starts the app again when you press Home.",
                     () => c.HomeReopensApp, v => { c.HomeReopensApp = v; c.Save(); if (v) Watcher.Ensure(); else Watcher.StopRunning(); }, () => Invalidate()));
                 Add(Toggle("Show the menu when the app starts", "", () => c.ShowMenuOnStart, v => c.ShowMenuOnStart = v, save));
-                Add(Toggle("Start with Windows", "Starts in the tray at sign-in, without the admin prompt.", Startup.IsEnabled, Startup.Set, () => Invalidate()));
+                Add(Toggle("Start with Windows", "Starts in the tray at sign-in, without the admin prompt. In game mode it always starts.", Startup.IsEnabled, Startup.Set, () => Invalidate()));
                 Add(Toggle("Startup chime", "Spin-up, chunk, beep beep beep, then the voice clip.", () => c.StartupChime, v => c.StartupChime = v, save));
                 Add(Act("Voice clip", "Pick a WAV file to play after the beeps.", () => Path.GetFileName(c.ResolveVoiceClip() ?? "none"), PickClip));
                 Add(Act("Use the built-in voice clip", "", () => "", () => { c.StartupVoiceClip = null; c.Save(); Toast("Using the built-in clip"); }));

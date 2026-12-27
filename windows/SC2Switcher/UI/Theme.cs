@@ -253,7 +253,7 @@ internal static class Theme
         var key = (family, px, style);
         if (!K.Fonts.TryGetValue(key, out var f))
         {
-            if (K.Fonts.Count > 160) { foreach (var o in K.Fonts.Values) o.Dispose(); K.Fonts.Clear(); }
+            if (K.Fonts.Count > 160) K.Fonts.Clear(); // not disposed: something may be drawing with one right now. They go once nobody uses them.
             K.Fonts[key] = f = new Font(Family(family, style), Math.Max(1, px), style, GraphicsUnit.Pixel);
         }
         return f;
