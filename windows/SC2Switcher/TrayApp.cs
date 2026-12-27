@@ -223,6 +223,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _engine.DesktopBreak = false;
         SeedPins();
+        Watcher.Ensure(); // brings the taskbar back if the switcher dies
         Program.Trace("hide taskbar");
         ShellMode.HideTaskbar();
         Program.Trace("show home");

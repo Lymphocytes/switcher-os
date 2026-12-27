@@ -362,7 +362,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 }
                 G("Startup");
                 Add(Toggle("Home button reopens the app", "After you exit, a tiny helper waits in the background and starts the app again when you press Home.",
-                    () => c.HomeReopensApp, v => { c.HomeReopensApp = v; c.Save(); if (v) Watcher.Ensure(); else Watcher.StopRunning(); }, () => Invalidate()));
+                    () => c.HomeReopensApp, v => { c.HomeReopensApp = v; c.Save(); if (v) Watcher.Ensure(); else if (!c.ShellMode) Watcher.StopRunning(); }, () => Invalidate()));
                 Add(Toggle("Show the menu when the app starts", "", () => c.ShowMenuOnStart, v => c.ShowMenuOnStart = v, save));
                 Add(Toggle("Start with Windows", "Starts in the tray at sign-in, without the admin prompt. In game mode it always starts.", Startup.IsEnabled, Startup.Set, () => Invalidate()));
                 Add(Toggle("Startup chime", "Spin-up, chunk, beep beep beep, then the voice clip.", () => c.StartupChime, v => c.StartupChime = v, save));
