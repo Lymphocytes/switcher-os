@@ -133,11 +133,11 @@ internal static class Pages
     {
         var sb = new StringBuilder();
         sb.Append($"<div class='search' tabindex='0' onclick=\"send('address')\" onkeydown=\"if(event.key==='Enter')send('address')\"><i>&#xE721;</i>Search with {H(Store.Prefs.Search)} or type an address</div>");
-        var open = b.OpenTabs.Select((t, i) => (t, i)).Where(x => !x.t.Url.Contains(Host) && x.t.Url.StartsWith("http")).ToList();
+        var open = b.OpenTabs.Where(t => !t.Url.Contains(Host) && t.Url.StartsWith("http")).ToList();
         if (open.Count > 0)
         {
             sb.Append("<h2>Jump back in</h2><div class='row2'>");
-            foreach (var (t, i) in open) sb.Append(Tile(Site(t.Url), t.Title, Domain(t.Url), HueOf(t.Url), "tab:" + i));
+            foreach (var t in open) sb.Append(Tile(Site(t.Url), t.Title, Domain(t.Url), HueOf(t.Url), "tab:" + t.Id));
             sb.Append("</div>");
         }
         var quick = new List<Entry>
@@ -172,7 +172,7 @@ internal static class Pages
             var t = tabs[i]; bool own = t.Url.Contains(Host) || t.Url.Length == 0;
             string sub = t.Music ? "Music from chat" : own ? "Switcher Browser" : Domain(t.Url);
             sb.Append(Tile((t.Music ? Pic("&#xEC4F;") : own ? Pic("&#xE774;") : Site(t.Url)) + (t.Current ? "<span class='here'>You're here</span>" : ""), t.Title, sub,
-                t.Music ? Hue.Green : own ? Hue.Teal : HueOf(t.Url), "tab:" + i, "", $"data-cur='{(t.Current ? 1 : 0)}'"));
+                t.Music ? Hue.Green : own ? Hue.Teal : HueOf(t.Url), "tab:" + t.Id, "", $"data-cur='{(t.Current ? 1 : 0)}'"));
         }
         sb.Append(Tile(Pic("&#xE710;"), "New tab", "", Hue.Green, "newtab"));
         sb.Append("</div>");
@@ -190,7 +190,7 @@ internal static class Pages
         for (int i = 0; i < Store.Bookmarks.Count; i++)
         {
             var e = Store.Bookmarks[i];
-            sb.Append($"<div class='row'><img src='{Icon(e.Url)}'><a class='t' href='{H(e.Url)}'><b>{H(e.Title)}</b><small>{H(Domain(e.Url))}</small></a><button onclick=\"send('unbookmark:{i}')\">Remove</button></div>");
+            sb.Append($"<div class='row'><img src='{Icon(e.Url)}'><a class='t' href='{H(e.Url)}'><b>{H(e.Title)}</b><small>{H(Domain(e.Url))}</small></a><button data-u='{H(e.Url)}' onclick=\"send('unbookmark:'+this.dataset.u)\">Remove</button></div>");
         }
         return Page("Bookmarks", sb.Append("</div>").Append(Guide(ListGuide)).ToString());
     }
