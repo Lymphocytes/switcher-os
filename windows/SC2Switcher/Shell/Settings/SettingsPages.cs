@@ -217,7 +217,9 @@ internal sealed partial class SettingsHub
             if (radios.Count > 0)
             {
                 bool airplane = radios.All(r => !r.On);
-                list.Add(Toggle("Airplane mode", () => airplane, on => RadioApi.Set("*", !on), "Turns off Wi-Fi and Bluetooth", async: true));
+                var sw = Toggle("Airplane mode", () => airplane, on => RadioApi.Set("*", !on), "Turns off Wi-Fi and Bluetooth", async: true);
+                sw.Sure = on => on ? LosesController("Turn airplane mode on?", "Turn it on") : null;
+                list.Add(sw);
             }
             list.Add(Header("More"));
             list.Add(Ext("Network connections", "ncpa.cpl", "Adapters, IP settings (keyboard & mouse)"));
@@ -291,7 +293,9 @@ internal sealed partial class SettingsHub
             if (bt == null) list.Add(Info("Bluetooth", "Not available on this PC"));
             else
             {
-                list.Add(Toggle("Bluetooth", () => bt.On, on => RadioApi.Set("Bluetooth", on), async: true));
+                var sw = Toggle("Bluetooth", () => bt.On, on => RadioApi.Set("Bluetooth", on), async: true);
+                sw.Sure = on => on ? null : LosesController("Turn Bluetooth off?", "Turn it off");
+                list.Add(sw);
                 list.Add(new Item { Title = "Add a device", Sub = "Headphones, controllers, speakers. Put it in pairing mode first", Glyph = Theme.GlyphAdd, Open = NearbyPage });
                 var paired = BtApi.Paired();
                 if (paired.Count > 0) list.Add(Header("Your devices"));
@@ -332,6 +336,10 @@ internal sealed partial class SettingsHub
             return list;
         },
     };
+
+    /// <summary>The question before Bluetooth goes off, when that would leave you without the controller you're holding.</summary>
+    (string, string, string)? LosesController(string title, string yes) =>
+        _engine.ActiveNeedsBluetooth ? (title, "Your controller uses it, so you'd need a mouse or keyboard to go on", yes) : null;
 
     Page PrintersPage() => new()
     {

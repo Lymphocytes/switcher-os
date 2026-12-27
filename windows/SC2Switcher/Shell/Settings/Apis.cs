@@ -259,7 +259,7 @@ function Find($sel) { Await ([Windows.Devices.Enumeration.DeviceInformation]::Fi
 ";
 
     static List<Dev> Parse(string o, bool paired) => o.Split('\n').Where(l => l.StartsWith("D\t")).Select(l => l.TrimEnd('\r').Split('\t')).Where(a => a.Length >= 4 && a[2].Length > 0)
-        .Select(a => new Dev(a[1], a[2], a[3] == "True", paired)).GroupBy(d => d.Name).Select(g => g.OrderByDescending(d => d.Connected).First()).ToList();
+        .Select(a => new Dev(a[1], a[2], a[3] == "True", paired)).ToList() is var all ? SameNameRule.Sort(all, d => d.Id, d => d.Name, d => d.Connected).Select(s => s.Dev with { Name = s.Name }).ToList() : new();
 
     public static List<Dev> Paired() => Parse(Sys.Ps(Sys.WinRt + Load + @"
 foreach ($sel in @([Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelectorFromPairingState($true), [Windows.Devices.Bluetooth.BluetoothLEDevice]::GetDeviceSelectorFromPairingState($true))) {
@@ -305,7 +305,7 @@ foreach ($sel in @([Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelecto
 
     static void Note(Windows.Devices.Enumeration.DeviceInformation d)
     {
-        if (!string.IsNullOrWhiteSpace(d.Name) && !_found.Any(f => f.Name == d.Name)) _found.Add(new Dev(d.Id, d.Name, false, false));
+        if (!string.IsNullOrWhiteSpace(d.Name) && !_found.Any(f => f.Name == d.Name && SameNameRule.OneDevice(f.Id, d.Id))) _found.Add(new Dev(d.Id, d.Name, false, false));
     }
 
     static void Stop()
