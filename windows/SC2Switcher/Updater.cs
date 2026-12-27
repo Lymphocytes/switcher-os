@@ -25,8 +25,6 @@ internal sealed class Updater : IDisposable
     readonly object _gate = new();
     bool _busy;
     public static Version Installed { get; } = Trim(typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0));
-    static readonly string? InstalledName = typeof(Updater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
-        .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
     public string Status { get; private set; } = "Not checked yet";
     public Version? PendingVersion { get; private set; }
     string? _pendingFile, _pendingHash;
@@ -50,6 +48,9 @@ internal sealed class Updater : IDisposable
     }
 
     static Version Trim(Version v) => new(v.Major, v.Minor, Math.Max(v.Build, 0));
+
+    static readonly string? InstalledName = typeof(Updater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
 
     /// <summary>"v1.2", "v1.1.1", "v1.1-preview" → 1.2.0 / 1.1.1 / 1.1.0.</summary>
     public static Version? ParseTag(string? tag)
