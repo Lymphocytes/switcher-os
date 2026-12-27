@@ -8,6 +8,9 @@ Controllers on the install pages: wired PlayStation, Switch Pro and most other U
 a Steam Controller works as arrow keys. Xbox controllers and Bluetooth controllers don't work until Windows is
 installed (the installer's small Windows has no drivers for them). A keyboard always works.
 
+The new Windows gets the time zone, keyboard layout and date format of the PC this stick was made on. You can change
+them later in Settings > Time & language.
+
 Your Windows licence: this stick was made from the Windows file you downloaded from Microsoft, and Switcher OS
 adds nothing of Windows itself. Windows activates with the licence that belongs to the PC, or asks for a key
 later in Settings > System > Activation. Windows 11 IoT Enterprise LTSC needs its own licence.

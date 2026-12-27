@@ -147,6 +147,7 @@ sealed class DriveMaker
         foreach (var name in new[] { "SwitcherPE.exe", "main-r.ttf", "main-b.ttf" }) Res(name, Path.Combine(pe, name));
         Res("autounattend.xml", Path.Combine(dst, "autounattend.xml"));
         Res("first-start.xml", Path.Combine(setup, "first-start.xml"));
+        File.WriteAllText(Path.Combine(setup, "first-start.xml"), Region.FillFromThisPc(File.ReadAllText(Path.Combine(setup, "first-start.xml"))));
         Res("stick-readme.txt", Path.Combine(os, "README.txt"));
         // No Xbox controller files go on the stick: the small Windows a stick starts can't use this PC's copies (its XInput closes the
         // install pages at once, and its drivers are refused there without their signature files). Found in the first install test.
