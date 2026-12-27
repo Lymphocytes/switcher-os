@@ -176,6 +176,7 @@ internal sealed class TrayApp : ApplicationContext
             () => ui?.Post(_ => { Program.Trace("shortcut: fix controller"); SC2Switcher.UI.ControllerHelp.OpenFix(_engine); }, null),
             () => ui?.Post(_ => { Program.Trace("shortcut: report a problem"); SC2Switcher.UI.ControllerHelp.OpenReport(_engine); }, null));
         Program.Trace("engine started");
+        Task.Run(() => WindowsParts.StartSkippedDesktop(cfg));
         if (cfg.HomeReopensApp) Watcher.Ensure();
         Program.Trace("shell mode = " + cfg.ShellMode + ", profiles = " + cfg.Profiles.Count + ", pins = " + cfg.PinnedApps.Count);
         if (cfg.ShellMode) EnterShell();
