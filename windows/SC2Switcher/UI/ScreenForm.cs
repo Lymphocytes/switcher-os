@@ -75,8 +75,10 @@ internal abstract class ScreenForm : Form, INavigable
         var b = Screen.PrimaryScreen!.Bounds;
         if (Bounds == b) return;
         Bounds = b; U = Kit.Unit(Size);
-        M.Clear(); Invalidate();
+        M.Clear(); Resized(); Invalidate();
     }
+    /// <summary>The screen has another size than before: pictures made for the old one are no use any more.</summary>
+    protected virtual void Resized() { }
 
     protected void OpenScreen()
     {
