@@ -20,9 +20,6 @@ sealed class Flow
 
     // ------------------------------------------------------------------ pages
 
-    /// <summary>Installing again is also how a broken Switcher OS is repaired, so on a PC that has it the row says so.</summary>
-    static string InstallTitle => Installer.PreviousVersion == null ? "Install on this PC" : "Repair or update this PC";
-
     public void Home() => _p.Show(new Screen
     {
         Title = "Switcher OS " + Version,
@@ -42,6 +39,9 @@ sealed class Flow
         Title = "A different edition is installed", Sub = Installer.EditionMessage + " Nothing was changed.", Back = Home,
         Rows = { new Row { Title = "Back", Run = Home }, new Row { Title = "Close", Run = () => _p.Close() } },
     });
+
+    /// <summary>Installing again is also how a broken Switcher OS is repaired, so on a PC that has it the row says so.</summary>
+    static string InstallTitle => Installer.PreviousVersion == null ? "Install on this PC" : "Repair or update this PC";
 
     /// <summary>Things worth knowing before anything is changed. Each is said once, and none of them blocks the way.</summary>
     void BeforeInstall()
