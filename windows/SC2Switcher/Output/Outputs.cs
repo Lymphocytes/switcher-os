@@ -234,6 +234,8 @@ public sealed class KeyboardMouseOutput : IOutput
             bool pressed = Processor.IsPressed(s, c);
             wanted[key] = (wanted.TryGetValue(key, out var w) && w) || pressed;
         }
+        // Keys that only the layout before this one used (another app came to the front) go up.
+        foreach (var key in _down.Where(kv => kv.Value && !wanted.ContainsKey(kv.Key)).Select(kv => kv.Key).ToList()) Set(key, false);
         foreach (var (key, pressed) in wanted) Set(key, pressed);
 
         // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
