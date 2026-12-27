@@ -36,6 +36,12 @@ var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg
 Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
 Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
 
+// Locked: the menu and Home don't listen
+Is("locked: a locked PC", AwayRule.Away((AwayRule.Active, AwayRule.Locked)));
+Is("locked: another user is on the screen", AwayRule.Away((AwayRule.Disconnected, AwayRule.Unlocked)));
+Is("locked: signed in and in use", !AwayRule.Away((AwayRule.Active, AwayRule.Unlocked)));
+Is("locked: Windows doesn't say, so the controller keeps working", !AwayRule.Away(null) && !AwayRule.Away((AwayRule.Active, -1)));
+
 // game notifications
 var seen = new Dictionary<string, LauncherFiles.Seen>();
 string? Say(string k, string v, bool ready, bool waiting = false, bool first = false) => LauncherFiles.News(seen, k, k, v, null, ready, waiting, first);

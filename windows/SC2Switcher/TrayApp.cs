@@ -127,7 +127,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
         };
-        _fg.Tick += (_, _) => { _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
+        _fg.Tick += (_, _) => { _engine.Away = SessionLock.Now; _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
         SC2Switcher.Shell.Perf.PerfOverlay.Start(cfg);
         SC2Switcher.Shell.Perf.SteamDisplay.Start(cfg);
         _fg.Start();

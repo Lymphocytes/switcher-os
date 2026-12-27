@@ -129,6 +129,12 @@ internal sealed class Engine : IDisposable
 
     // ------------------------------------------------------------------ navigation routing
 
+    /// <summary>
+    /// The PC is locked or shows another user: our screens, the Home button and the pop-ups don't listen, or anyone could use
+    /// them without the password. The controller itself still works, so it can be used to sign in.
+    /// </summary>
+    public volatile bool Away;
+
     public void PushNav(INavigable n)
     {
         lock (_lock)
@@ -142,6 +148,7 @@ internal sealed class Engine : IDisposable
     public void PopNav(INavigable n) { lock (_lock) _navStack.Remove(n); }
     INavigable? TopNav()
     {
+        if (Away) return null;
         bool? ours = null;
         for (int i = _navStack.Count - 1; i >= 0; i--)
         {
@@ -586,7 +593,7 @@ internal sealed class Engine : IDisposable
     }
 
     /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
-    public void HomeTapFromKeyboard() { LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
+    public void HomeTapFromKeyboard() { if (Away) return; LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
 
     void OnStateCore(IPad? dev, TritonState s)
     {
@@ -624,7 +631,7 @@ internal sealed class Engine : IDisposable
 
             LastState = raw;
             var nav = TopNav();
-            if (nav == null && !BrowserOverride) CaptureButton(s, now);
+            if (nav == null && !BrowserOverride && !Away) CaptureButton(s, now);
             if (nav != null)
             {
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
@@ -654,7 +661,7 @@ internal sealed class Engine : IDisposable
             }
             _prevButtons = s.Buttons;
         }
-        if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
+        if (homeTap && !Away) _ui.Post(_ => HomeTapped?.Invoke(), null);
     }
 
     TritonButtons _swallow, _homeEaten, _prevRaw;
