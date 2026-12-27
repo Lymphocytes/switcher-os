@@ -282,6 +282,9 @@ Is("locked: Windows doesn't say, so the controller keeps working", !AwayRule.Awa
     Is("sign-in task: a missing trigger is made for the task's account", SignInTask.IsOn(SignInTask.With(Made(""), true)) && SignInTask.With(Made(""), true).IndexOf("Zo\u00eb") < SignInTask.With(Made(""), true).IndexOf("<Principals>"));
     Is("sign-in task: another program's task isn't ours", SignInTask.Runs(on, @"c:\switcheros\sc2switcher\sc2switcher.exe") && !SignInTask.Runs(on, @"D:\SC2Switcher.exe"));
 }
+Is("enter: a held key repeats, also with the slowest repeat Windows has", HeldKeyRule.Held(true, 33) && HeldKeyRule.Held(true, 2000));
+Is("enter: let go on the lock screen, where the switcher can't see it, so the next one is a new press", !HeldKeyRule.Held(true, 5000));
+Is("enter: let go and pressed again", !HeldKeyRule.Held(false, 100));
 
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
 return failed;
