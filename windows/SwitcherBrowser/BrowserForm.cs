@@ -219,7 +219,7 @@ internal sealed class BrowserForm : Form
         {
             t.Loading = false;
             t.C.ZoomFactor = t.Zoom;
-            if (!t.Music && !t.Overview && !t.Url.Contains(Pages.Host)) Store.AddHistory(t.Title, t.Url);
+            if (e.IsSuccess && !t.Music && !t.Overview && !t.Url.Contains(Pages.Host)) Store.AddHistory(t.Title, t.Url);
             if (t.Music && _pendingMusic != null) { PostMusic(t, _pendingMusic); _pendingMusic = null; }
             _sessionDirty = true;
             if (t == Cur) InvalidateBar();
@@ -592,7 +592,7 @@ internal sealed class BrowserForm : Form
         if (action != "play") { if (tab != null) PostMusic(tab, json); return; }
         if (tab == null)
         {
-            if (!Directory.Exists(Store.Prefs.MusicFolder)) return;
+            if (!HasPlayer) return;
             int back = _cur;
             _pendingMusic = json;
             tab = await NewTab(MusicUrl, false, 0, true);
@@ -625,8 +625,12 @@ internal sealed class BrowserForm : Form
         if (Cur?.Music == true && i < _tabs.Count) Select(i);
     }
 
+    /// <summary>The music player is a page of your own in the music folder; the browser doesn't come with one.</summary>
+    public static bool HasPlayer => File.Exists(Path.Combine(Store.Prefs.MusicFolder, "player.html"));
+
     async Task ShowMusic()
     {
+        if (!HasPlayer) { Toast("No music player in " + Store.Prefs.MusicFolder); return; }
         var tab = _tabs.FirstOrDefault(t => t.Music) ?? await NewTab(MusicUrl, false, 0, true);
         Select(_tabs.IndexOf(tab));
     }
