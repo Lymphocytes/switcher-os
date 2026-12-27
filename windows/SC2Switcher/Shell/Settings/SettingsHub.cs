@@ -30,6 +30,7 @@ internal sealed partial class SettingsHub : ScreenForm
 
         // What's shown on the right, read once when the page loads and after a change (some of these ask Windows).
         internal string? V; internal bool? O; internal float? L;
+        internal RectangleF Bar;                        // where its slider was drawn
         internal void Read()
         {
             try { V = Value?.Invoke(); } catch { V = null; }
@@ -334,10 +335,37 @@ internal sealed partial class SettingsHub : ScreenForm
             if (_kb.Click(e.Location) && !_kb.IsOpen) Typed(_kb.Text);
             Invalidate(); return;
         }
-        if (_keepText != null) return;
+        if (_keepText != null)
+        {
+            if (e.Button == MouseButtons.Left) { if (_keepHit.Contains(e.Location)) Nav(NavKey.A); else if (_revertHit.Contains(e.Location)) Nav(NavKey.B); }
+            return;
+        }
         foreach (var (r, i) in _catHits) if (r.Contains(e.Location)) { if (_cat != i) { _cat = i; CategoryChanged(); } _inItems = false; EnterCategory(); Invalidate(); return; }
-        if (Top is { } p) foreach (var (r, i) in _hits) if (r.Contains(e.Location)) { _inItems = true; p.Sel = i; Activate(p.Items[i]); Invalidate(); return; }
+        if (Top is { } p) foreach (var (r, i) in _hits) if (r.Contains(e.Location)) 
+        {
+            _inItems = true; p.Sel = i; var it = p.Items[i];
+            float grab = 18 * U;
+            if (it.Adjust != null && it.Level != null && e.X >= it.Bar.X - grab && e.X <= it.Bar.Right + grab) SlideTo(it, Math.Clamp((e.X - it.Bar.X) / it.Bar.Width, 0, 1));
+            else Activate(it);
+            Invalidate(); return;
+        }
     }
+
+    /// <summary>A click on a slider: the same small steps as Left and Right, as many as it takes to get there.</summary>
+    static void SlideTo(Item it, float want)
+    {
+        it.Read();
+        for (int i = 0; i < 130 && it.L is { } at; i++)
+        {
+            try { it.Adjust!(want > at ? 1 : -1); } catch { }
+            it.Read();
+            if (it.L is not { } now || now == at) return;                                   // the end, or nothing listens
+            if ((want > at) == (want > now) && now != want) continue;
+            if (Math.Abs(at - want) < Math.Abs(now - want)) { try { it.Adjust!(want > at ? -1 : 1); } catch { } it.Read(); } // one step too far
+            return;
+        }
+    }
+    RectangleF _keepHit, _revertHit;
     protected override void OnMouseWheel(MouseEventArgs e) => Nav(e.Delta > 0 ? NavKey.Up : NavKey.Down);
 
     // ------------------------------------------------------------------ paint
@@ -348,7 +376,7 @@ internal sealed partial class SettingsHub : ScreenForm
         return new RowLook
         {
             Title = it.Title, Sub = ReferenceEquals(it, _armed) && Environment.TickCount64 < _armedUntil ? $"Press {Kit.Say("A")} again to confirm" : it.Sub,
-            Glyph = it.Glyph ?? "", Image = it.Image, Hue = it.Danger ? Hue.Red : it.Hue ?? Cat.Hue, Key = it.Title, On = it.O, Level = it.L, Value = it.V ?? "",
+            Glyph = it.Glyph ?? "", Image = it.Image, Hue = it.Danger ? Hue.Red : it.Hue ?? Cat.Hue, Key = it.Title, On = it.O, Level = it.L, Fixed = it.Adjust == null, Slid = it.Adjust == null ? null : r => it.Bar = r, Value = it.V ?? "",
             End = it.Mark ? "\uE73E" : it.Plain ? null : it.Choose != null ? "\uE70D" : it.Open != null ? "\uE76C" : it.External ? "\uE8A7" : it.Run != null && !it.Danger && it.Level == null && it.V == null && it.O == null ? "\uE76C" : null,
         };
     }
@@ -397,6 +425,9 @@ internal sealed partial class SettingsHub : ScreenForm
             Theme.Line(g, $"It changes back by itself in {left} second{(left == 1 ? "" : "s")}.", Theme.T(30 * u), Theme.L.Mist, new RectangleF(box.X + 56 * u, box.Y + 122 * u, box.Width - 112 * u, 44 * u));
             Kit.Slider(g, new RectangleF(box.X + 56 * u, box.Y + 192 * u, box.Width - 112 * u, 12 * u), left / 15f, 0, false);
             Kit.Prompts(g, u, box.X + 56 * u, box.Bottom - 64 * u, ("A", "Keep it"), ("B", "Change back"));
+            float keep = Kit.PromptsWidth(g, u, 44, 28, 40, ("A", "Keep it")), back = Kit.PromptsWidth(g, u, 44, 28, 40, ("B", "Change back"));
+            _keepHit = new RectangleF(box.X + 40 * u, box.Bottom - 104 * u, keep + 36 * u, 80 * u);
+            _revertHit = new RectangleF(_keepHit.Right, _keepHit.Y, back + 36 * u, 80 * u);
         }
 
         if (_kb.IsOpen)
