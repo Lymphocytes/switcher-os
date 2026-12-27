@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using SwitcherOS.Updating;
 
 namespace SC2Switcher;
 
@@ -55,6 +56,9 @@ internal sealed class Updater : IDisposable
 
     static Version Trim(Version v) => new(v.Major, v.Minor, Math.Max(v.Build, 0));
 
+    static readonly string? InstalledName = typeof(Updater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+
     /// <summary>"v1.2", "v1.1.1", "v1.1-preview" → 1.2.0 / 1.1.1 / 1.1.0.</summary>
     public static Version? ParseTag(string? tag)
     {
@@ -84,8 +88,10 @@ internal sealed class Updater : IDisposable
             foreach (var rel in doc.RootElement.EnumerateArray())
             {
                 if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
-                var v = ParseTag(rel.GetProperty("tag_name").GetString());
-                if (v == null || v <= Installed || (best != null && v <= best)) continue;
+                var tag = rel.GetProperty("tag_name").GetString();
+                if (ReleaseRule.IsPreview(tag, rel.TryGetProperty("prerelease", out var pre) && pre.GetBoolean())) continue;
+                var v = ParseTag(tag);
+                if (v == null || !ReleaseRule.Replaces(v, Installed, InstalledName) || (best != null && v <= best)) continue;
                 foreach (var a in rel.GetProperty("assets").EnumerateArray())
                 {
                     if (a.GetProperty("name").GetString() != AssetName) continue;
