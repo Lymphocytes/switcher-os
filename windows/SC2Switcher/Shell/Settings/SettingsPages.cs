@@ -254,6 +254,7 @@ internal sealed partial class SettingsHub
                         Build = () =>
                         {
                             var l = new List<Item>();
+                            net = NetApi.Latest(net); // this page is built again after connecting
                             if (net.Connected) l.Add(new Item { Title = "Disconnect", Run = () => Work("Disconnecting…", () => { NetApi.Disconnect(); return "Disconnected"; }) });
                             else l.Add(new Item
                             {
@@ -264,7 +265,7 @@ internal sealed partial class SettingsHub
                                     else Ask($"Password for {net.Ssid}", "", pw => Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, pw)));
                                 },
                             });
-                            if (net.Known) l.Add(new Item { Title = "Forget this network", Sub = "You'll need the password again", Danger = true, Run = () => { NetApi.Forget(net.Ssid); Pop(); Toast($"Forgot {net.Ssid}"); } });
+                            if (net.Known) l.Add(new Item { Title = "Forget this network", Sub = "You'll need the password again", Danger = true, Run = () => { Pop(); Work($"Forgetting {net.Ssid}…", () => { NetApi.Forget(net.Ssid); return $"Forgot {net.Ssid}"; }); } });
                             l.Add(Info("Signal", $"{net.Signal}%"));
                             l.Add(Info("Security", net.Auth));
                             return l;
