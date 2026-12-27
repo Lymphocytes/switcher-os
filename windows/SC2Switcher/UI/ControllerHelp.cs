@@ -324,6 +324,7 @@ internal static class ControllerHelp
         Work(m, "Making the report. Press a few buttons on the controller now\u2026", () =>
         {
             Directory.CreateDirectory(dir);
+            using var presses = new PressLog(engine);
             var raw = Path.Combine(dir, "part-" + Guid.NewGuid().ToString("N") + ".txt");
             using (var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--controller-report \"" + raw + "\"") { UseShellExecute = false, CreateNoWindow = true }))
                 if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } return "The report couldn't be made."; }
@@ -333,8 +334,9 @@ internal static class ControllerHelp
                 body += "\nPressed when asked (" + pressed.Count + " of 21):\n" + string.Join("\n", pressed.Select(x => "  " + x.Key + " = " + x.Value)) + "\n";
             else if (pad is { Pad: GenericHidPad } && problem.Code is "wrong_buttons" or "sticks_or_triggers")
                 body += "\nPressed when asked: cancelled\n";
-            var text = Ascii(body);
-            if (text.Length > 12000) text = text[..12000];
+            // What was pressed goes last and is never what's cut off.
+            string text = Ascii(body), seen = Ascii(presses.ToString());
+            text = (text.Length > 12000 - seen.Length ? text[..(12000 - seen.Length)] : text) + seen;
             var payload = new Dictionary<string, object?>
             {
                 ["app_version"] = typeof(ControllerHelp).Assembly.GetName().Version?.ToString() ?? "0.0.0.0",

@@ -608,8 +608,12 @@ internal sealed class Engine : IDisposable
     /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
     public void HomeTapFromKeyboard() { LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
 
+    /// <summary>Report a problem listens here to what's pressed while it makes a report (reader thread).</summary>
+    public event Action<IPad?, TritonState>? StateSeen;
+
     void OnStateCore(IPad? dev, TritonState s)
     {
+        try { StateSeen?.Invoke(dev, s); } catch { }
         bool homeTap = false;
         lock (_lock)
         {
