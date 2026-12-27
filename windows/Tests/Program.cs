@@ -217,6 +217,13 @@ Is("helper: Windows gives up on closing by itself after a minute: started again,
 Is("helper: a crash or a normal exit doesn't start it again", !GoneRule.StartAgain(false, false, -1, 600_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
+// Explorer windows that Files can't stand in for
+Is("Control Panel pages are opened by their whole path", ExplorerPageRule.WithFolder("ncpa.cpl", "/sys", f => true) == Path.Combine("/sys", "ncpa.cpl") && ExplorerPageRule.WithFolder("joy.CPL", "/sys", f => true) == Path.Combine("/sys", "joy.CPL"));
+Is("anything else is opened as asked", ExplorerPageRule.WithFolder("ncpa.cpl", "/sys", f => false) == "ncpa.cpl" && ExplorerPageRule.WithFolder("explorer.exe", "/sys", f => true) == "explorer.exe" && ExplorerPageRule.WithFolder("ms-settings:sound", "/sys", f => true) == "ms-settings:sound" && ExplorerPageRule.WithFolder("/other/x.cpl", "/sys", f => true) == "/other/x.cpl");
+Is("explorer: Network connections is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\3\\::{7007ACC7-3202-11D1-AAD2-00805FC1270E}") && ExplorerPageRule.ControlPanel("::{7007acc7-3202-11d1-aad2-00805fc1270e}"));
+Is("explorer: Control Panel is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0") && ExplorerPageRule.ControlPanel("::{21EC2020-3AEA-1069-A2DD-08002B30309D}"));
+Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRule.ControlPanel("C:\\Users") && !ExplorerPageRule.ControlPanel("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}") && !ExplorerPageRule.ControlPanel("::{645FF040-5081-101B-9F08-00AA002F954E}") && !ExplorerPageRule.ControlPanel(null));
+
 // the performance overlay's numbers
 {
     var f = new SC2Switcher.Shell.Perf.FrameTimes(); Is("frames: nothing yet", f.Fps(0) == 0 && f.Low(0) == 0 && f.Graph(10).Length == 0);
