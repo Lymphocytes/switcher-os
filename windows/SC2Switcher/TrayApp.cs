@@ -93,6 +93,7 @@ internal sealed class TrayApp : ApplicationContext
         ShellMode.OpenWallpaper = () => wallpaper.Open();
         ShellMode.PickFile = _files.OpenPicker;
         var search = new SC2Switcher.Shell.SearchScreen(_engine, sec => _hub.OpenSection(sec), q => { if (_brave.BrowserPath() != null) _brave.Launch(q); else OpenBrowser(); });
+        ShellMode.OpenWeb = url => { if (_brave.BrowserPath() == null) return false; _brave.Launch(url); return true; };
         ShellMode.OpenSearch = () => search.Open(); ShellMode.SearchFor = q => search.OpenWith(q);
         ShellMode.OpenFiles = folder => { if (Home.Visible || ShellOn) _files.Open(folder); else ShellMode.OpenFilesFallback(folder); };
         _home = new HomeScreen(_engine, OpenLibrary, () => _tasks.Open(), OpenSettings, () => _menu.ShowMenu(), () => _apps.Open(), ShowDesktop,

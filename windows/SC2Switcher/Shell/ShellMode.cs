@@ -177,6 +177,10 @@ internal static class ShellMode
     }
 
     /// <summary>Outside shell mode: a normal File Explorer window.</summary>
+    /// <summary>A web page in the switcher's own browser, where the controller cursor works. In the PC's usual one if there's none.</summary>
+    public static void Web(string url) { if (OpenWeb == null || !OpenWeb(url)) Launch(url); }
+    public static Func<string, bool>? OpenWeb;
+
     public static void OpenFilesFallback(string? folder)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", folder == null ? "" : "\"" + folder + "\"") { UseShellExecute = false }); } catch { }
