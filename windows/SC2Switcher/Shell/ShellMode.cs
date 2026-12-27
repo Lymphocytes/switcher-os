@@ -28,6 +28,7 @@ internal static class ShellMode
         {
             if (!_hidden)
             {
+                if (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero) return; // not there (yet), so it can't say how you had it: the timer asks again
                 // Remember the user's own auto-hide setting once, on disk, so a crash can't lose it.
                 if (!File.Exists(StateFile))
                 {
@@ -43,10 +44,10 @@ internal static class ShellMode
     }
 
     /// <summary>Put the taskbar back the way the user had it.</summary>
-    public static void RestoreTaskbar(bool desktop = true)
+    public static void RestoreTaskbar()
     {
         // No desktop running (game mode turned it off, or a Switcher OS install that never starts it): start it, as you.
-        if (desktop && !WindowsParts.Explorer.TrayThere) WindowsParts.Explorer.Start(WindowsParts.Explorer.ShellValue);
+        if (!WindowsParts.Explorer.TrayThere) WindowsParts.Explorer.Start(WindowsParts.Explorer.ShellValue);
         try
         {
             foreach (var h in Taskbars()) ShowWindow(h, SW_SHOWNA);
@@ -59,9 +60,9 @@ internal static class ShellMode
     }
 
     /// <summary>Used by the --watch helper and at startup: if a previous run hid the taskbar and died, put it back.</summary>
-    public static void RestoreIfLeftHidden(bool desktop = true)
+    public static void RestoreIfLeftHidden()
     {
-        if (File.Exists(StateFile)) RestoreTaskbar(desktop);
+        if (File.Exists(StateFile)) RestoreTaskbar();
     }
 
     static IEnumerable<IntPtr> Taskbars()
