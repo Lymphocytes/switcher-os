@@ -309,19 +309,21 @@ sealed class Installer
     {
         Directory.CreateDirectory(ConfigDir);
         var path = Path.Combine(ConfigDir, "config.json");
-        JsonObject cfg;
+        JsonObject? cfg = null;
         if (File.Exists(path))
         {
             var backup = path + ".before-setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            File.Copy(path, backup);
-            Say("Your switcher settings are kept. Backup: " + backup);
-            cfg = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new JsonObject();
+            File.Copy(path, backup, true);
+            try { cfg = JsonNode.Parse(File.ReadAllText(path)) as JsonObject; } catch (JsonException) { }
+            if (cfg != null) { Say("Your switcher settings are kept. Backup: " + backup); TidyBackups(path); }
+            else Problem("Your settings file was damaged, so Switcher OS starts with the normal settings.", "The settings file couldn't be read: starting from the defaults. The damaged file is kept as " + backup);
         }
-        else
+        bool fresh = cfg == null;
+        if (cfg == null)
         {
             cfg = JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "setup", "default-config.json"))) as JsonObject ?? new JsonObject();
             cfg["PinnedApps"] = new JsonArray();
-            Say("No switcher settings yet: starting from the defaults.");
+            if (!File.Exists(path)) Say("No switcher settings yet: starting from the defaults.");
         }
         // Switcher OS starts on the Windows desktop; the Game mode shortcut switches to Home. 1.1 and 1.1.1 turned
         // game mode on at every install, so whether you chose it can't be told: an install over them goes back to the
@@ -334,11 +336,21 @@ sealed class Installer
         if (gameMode is bool gm) cfg["ShellMode"] = gm;
         // A PC set up from the install drive is a console from the first start: game mode on, and the Windows parts it replaces off while it's on.
         if (freshPc) cfg["WindowsPartsOff"] = true;
-        if (cfg["PinnedApps"] is not JsonArray pa) { pa = new JsonArray(); cfg["PinnedApps"] = pa; }
-        if (pa.Count == 0) pa.Add(new JsonObject { ["Name"] = "File Explorer", ["Id"] = "Microsoft.Windows.Explorer" });
+        // Only for new settings: whoever took every pin off Home wants it that way.
+        if (cfg["PinnedApps"] is not JsonArray pa) { pa = new JsonArray(); cfg["PinnedApps"] = pa; fresh = true; }
+        if (pa.Count == 0 && fresh) pa.Add(new JsonObject { ["Name"] = "File Explorer", ["Id"] = "Microsoft.Windows.Explorer" });
 
-        File.WriteAllText(path, cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        Say(cfg["ShellMode"]?.GetValue<bool>() == true ? "Game mode stays on, as you had it: Home replaces the taskbar." : "The switcher starts on the Windows desktop. The Game mode shortcut switches to Home.");
+        // Written beside it first: a PC that loses power here keeps the old settings instead of half a file.
+        File.WriteAllText(path + ".tmp", cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(path + ".tmp", path, true);
+        Say(cfg["ShellMode"] is JsonValue on && on.TryGetValue(out bool game) && game ? "Game mode is on: Home replaces the taskbar." : "The switcher starts on the Windows desktop. The Game mode shortcut switches to Home.");
+    }
+
+    /// <summary>Every update makes a backup of the settings. The five newest stay.</summary>
+    static void TidyBackups(string path)
+    {
+        try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".before-setup-*").OrderByDescending(f => f, StringComparer.Ordinal).Skip(5)) File.Delete(old); }
+        catch { }
     }
 
     // ---------------------------------------------------------------- Windows pieces
