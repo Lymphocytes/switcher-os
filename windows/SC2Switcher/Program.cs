@@ -148,7 +148,7 @@ internal static class Program
             try { SC2Switcher.Shell.ShellMode.RestoreTaskbar(); SC2Switcher.Native.PointerHider.Restore(); } catch { }
         };
 
-        try { var bc = Config.Load(); if (bc.ShellMode && bc.BootAnimation) SC2Switcher.Shell.BootSplash.Start(); } catch { }
+        try { var bc = Config.Load(); if (bc.ShellMode && bc.BootAnimation && !Updater.JustUpdated) SC2Switcher.Shell.BootSplash.Start(); } catch { }
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         using var app = new TrayApp(args.Contains("--tray", StringComparer.OrdinalIgnoreCase));
         Application.Run(app);

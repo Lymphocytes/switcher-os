@@ -870,7 +870,7 @@ internal sealed class Engine : IDisposable
             if (d != null)
             {
                 _chimed = true;
-                if (Config.StartupChime) await d.PlayStartupChimeAsync(Config.ResolveVoiceClip());
+                if (Config.StartupChime && !Updater.JustUpdated) await d.PlayStartupChimeAsync(Config.ResolveVoiceClip());
             }
             _chimeScheduled = false;
         });
