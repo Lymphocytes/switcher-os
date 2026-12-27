@@ -104,7 +104,7 @@ internal sealed class MainForm : Form
         Hub.CallChanged += p => { _callAt = Environment.TickCount64; if (Rings(p) && !(Visible && Pads.Active)) Popup.Ring(p); else Popup.CallOver(p); Invalidate(); };
         Hub.NewNotice += (p, n) => { if (Settings.Now.Popups && n.Pkg.Length > 0 && !(Visible && Pads.Active && _at is 1)) Popup.Show(p, n); };
         Hub.Hey += p => { HeyPc.Ring(); Popup.Note(p.Name + " is looking for this PC"); };
-        Hub.Host.ConfirmNumbers = (name, n, ct) => { var t = new TaskCompletionSource<bool>(); Program.Ui(() => { Bring(); var v = new NumbersView(name, n, t); Put(v); ct.Register(() => Program.Ui(() => { t.TrySetResult(false); Close(v); })); }); return t.Task; };
+        Hub.Host.ConfirmNumbers = (name, n, ct) => { var t = new TaskCompletionSource<bool>(); Program.Ui(() => { Bring(); var v = new NumbersView(name, n, t); Put(v); Hub.ToFront(Handle); ct.Register(() => Program.Ui(() => { t.TrySetResult(false); Close(v); })); }); return t.Task; };
         Pads.Pressed += (k, again) => { bool was = UI.Kit.Keys; UI.Kit.Keys = UI.Kit.Mouse = false; if (was) Invalidate(); _padAt = Environment.TickCount64; _padKey = k; Go(k, again); };
         Pads.Start();
         FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Away(); } };
