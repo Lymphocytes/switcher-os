@@ -468,7 +468,27 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
         return $"Opening {a.Name}'s uninstaller";
     }
 
-    public sealed record Startup(string Name, string Command, string ApprovedKey, string ValueName, bool On);
+    public sealed record Startup(string Name, string Command, string ApprovedKey, string ValueName, bool On, bool Store = false);
+
+    const string StoreData = @"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+
+    /// <summary>Store apps keep their own switch, one per thing they start. 0 and 1 are off, 2 is on; more than that is set by an organisation.</summary>
+    static IEnumerable<Startup> StoreStartup()
+    {
+        foreach (var family in Sys.SubKeys(StoreData))
+            foreach (var task in Sys.SubKeys(StoreData + "\\" + family))
+            {
+                var key = $@"{StoreData}\{family}\{task}";
+                int state = Sys.RegInt(key, "State", -1);
+                if (state is >= 0 and <= 2) yield return new Startup(StoreName(family), "From the Microsoft Store", key, "State", state == 2, true);
+            }
+    }
+
+    static string StoreName(string family)
+    {
+        try { var name = new Windows.Management.Deployment.PackageManager().FindPackagesForUser("", family).FirstOrDefault()?.DisplayName; if (!string.IsNullOrWhiteSpace(name)) return name; } catch { }
+        var id = family.Split('_')[0]; return id[(id.LastIndexOf('.') + 1)..]; // "SpotifyAB.SpotifyMusic_abc" is SpotifyMusic
+    }
 
     public static List<Startup> StartupApps()
     {
@@ -498,6 +518,7 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
             }
             catch { }
         }
+        list.AddRange(StoreStartup());
         return list.OrderBy(s => s.Name).ToList();
     }
 
@@ -506,6 +527,7 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
     /// <summary>Same switch Task Manager's Startup tab uses.</summary>
     public static void SetStartup(Startup s, bool on)
     {
+        if (s.Store) { Sys.RegSet(s.ApprovedKey, s.ValueName, on ? 2 : 1); return; }
         var data = new byte[12];
         data[0] = (byte)(on ? 2 : 3);
         if (!on) BitConverter.GetBytes(DateTime.Now.ToFileTime()).CopyTo(data, 4);
