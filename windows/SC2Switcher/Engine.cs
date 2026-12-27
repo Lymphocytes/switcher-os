@@ -309,7 +309,10 @@ internal sealed class Engine : IDisposable
             if (mode == _appliedMode && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
 
             IOutput? old;
-            lock (_lock) { old = _output; _output = null; }
+            // Buttons held now were pressed in the app before, so the next one doesn't get them.
+            lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); }
+            if (old != null) old.Rumble -= OnRumble;
+            _rumbleLow = _rumbleHigh = 0;
             try { old?.Neutral(); old?.Dispose(); } catch { }
 
             var ids = AllInstanceIds();
@@ -461,12 +464,37 @@ internal sealed class Engine : IDisposable
         RaiseStatus();
     }
 
+    /// <summary>A controller is gone: nothing it held stays pressed.</summary>
+    void LetGo(IPad d)
+    {
+        _last.Remove(d);
+        if (_active != d) return;
+        _active = null;
+        try { _output?.Neutral(); _proc.ReleaseClicks(); } catch { }
+        _homeDownAt = _qamDownAt = -1; _guideHeld = false; _homeEaten = _swallow = _prevRaw = _prevButtons = 0;
+        LastState = default;
+    }
+
+    /// <summary>A wireless controller that turned off or went out of reach just stops reporting: its receiver is still there, so it isn't lost.</summary>
+    void LetGoOfQuiet()
+    {
+        bool any = false;
+        lock (_lock)
+            foreach (var d in _devices.Values)
+            {
+                if (d.WirelessConnected) continue;
+                if (_active == d) { LetGo(d); any = true; }
+                if (_extra.TryGetValue(d, out var x)) try { x.Direct(default); } catch { }
+            }
+        if (any) RaiseStatus();
+    }
+
     void OnLost(IPad d)
     {
         lock (_lock)
         {
-            _devices.Remove(d.Path); _last.Remove(d);
-            if (_active == d) { _active = null; _output?.Neutral(); }
+            _devices.Remove(d.Path);
+            LetGo(d);
             if (_extra.Remove(d, out var xo)) { try { xo.Dispose(); } catch { } Program.Trace("multiple controllers: a player left"); }
         }
         d.Dispose();
@@ -850,13 +878,16 @@ internal sealed class Engine : IDisposable
 
     void RumbleLoop()
     {
-        // The controller stops rumbling after ~50 ms on its own, so keep resending while active.
+        // The Steam Controller stops rumbling after ~50 ms on its own, so keep resending while active. Others go on until told to stop.
+        IPad? rumbling = null;
         while (!_stop)
         {
             Thread.Sleep(40);
+            LetGoOfQuiet();
             byte l = _rumbleLow, h = _rumbleHigh;
             IPad? d;
             lock (_lock) d = _active;
+            if (d != rumbling) { if (!_rumbleSentZero) try { rumbling?.Rumble(0, 0); } catch { } rumbling = d; }
             if (d == null) continue;
             if (l == 0 && h == 0)
             {
