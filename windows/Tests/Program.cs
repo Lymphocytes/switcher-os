@@ -111,6 +111,9 @@ Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(f
 Is("helper: Windows closing is never a crash, however long it takes", !GoneRule.PutBack(false, true, false, 600_000) && !GoneRule.PutBack(false, true, true, 600_000));
 Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, false, true, 30_000));
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
+Is("helper: a cancelled shutdown that closed the switcher starts it again", GoneRule.StartAgain(false, true, 1500, 9000) && GoneRule.StartAgain(false, true, -1, 60_000));
+Is("helper: Windows is still closing, or was a moment ago", !GoneRule.StartAgain(true, true, 0, 600_000) && !GoneRule.StartAgain(false, true, 500, 600_000) && !GoneRule.StartAgain(false, true, -1, 30_000));
+Is("helper: a crash or a normal exit doesn't start it again", !GoneRule.StartAgain(false, false, -1, 600_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
 // the performance overlay's numbers

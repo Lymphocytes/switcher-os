@@ -22,15 +22,25 @@ internal static class Watcher
         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StopEvent);
         stop.Reset();
         SC2Switcher.Shell.SessionEnd.Hold();
-        long goneSince = -1;
+        long goneSince = -1, endingAt = -1;
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
         while (!stop.WaitOne(0))
         {
-            if (MainRunning()) { goneSince = -1; stop.WaitOne(1000); continue; }
+            if (MainRunning()) { goneSince = endingAt = -1; stop.WaitOne(1000); continue; }
             // Gone. Windows closing it for a restart, shutdown or sign-out is no crash: then everything stays as it is for the next sign-in.
             if (goneSince < 0) goneSince = Environment.TickCount64;
-            if (!SC2Switcher.Shell.GoneRule.PutBack(false, SC2Switcher.Shell.SessionEnd.Flag, SC2Switcher.Shell.SessionEnd.IsNoted, Environment.TickCount64 - goneSince)) { stop.WaitOne(250); continue; }
+            long now = Environment.TickCount64; bool flag = SC2Switcher.Shell.SessionEnd.Flag, noted = SC2Switcher.Shell.SessionEnd.IsNoted;
+            if (flag) endingAt = now;
+            if (SC2Switcher.Shell.GoneRule.StartAgain(flag, noted, endingAt < 0 ? -1 : now - endingAt, now - goneSince))
+            {
+                Program.Trace("helper: the shutdown was cancelled after the switcher was closed: starting it again");
+                SC2Switcher.Shell.SessionEnd.Note(false); endingAt = -1;
+                try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--tray") { UseShellExecute = false }); } catch { }
+                for (int i = 0; i < 20 && !MainRunning(); i++) stop.WaitOne(500);
+                continue; // if it didn't start, the next round puts Windows back
+            }
+            if (!SC2Switcher.Shell.GoneRule.PutBack(false, flag, noted, now - goneSince)) { stop.WaitOne(250); continue; }
             SC2Switcher.Shell.SessionEnd.Note(false); // a shutdown that was cancelled
             if (SC2Switcher.Shell.WindowsParts.Pending) Program.Trace("helper: the switcher is gone and Windows isn't closing: putting Windows back");
             // The app is gone (exited, crashed or was killed). If it had hidden the taskbar for shell mode, bring it back.
