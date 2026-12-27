@@ -546,6 +546,17 @@ internal sealed class Engine : IDisposable
         return all.Count;
     }
 
+    /// <summary>Fix controller > use other controllers too, from now on and without a restart.</summary>
+    public void UseOtherControllers()
+    {
+        if (Config.OtherControllers) return;
+        Config.OtherControllers = true;
+        Config.Save();
+        Program.Trace("fix controller: other controllers turned on");
+        GameInputShare.Start();
+        Refind();
+    }
+
     /// <summary>Fix controller > read Xbox controllers through Windows' XInput instead of the Xbox driver, or back.</summary>
     public void SetXboxThroughXInput(bool on)
     {
@@ -560,6 +571,10 @@ internal sealed class Engine : IDisposable
     {
         List<IPad> all;
         lock (_lock) all = _devices.Values.ToList();
+        // A puck has four places for controllers and each is a device. Only the ones with a controller count; with none, the puck counts once.
+        var empty = all.Where(p => p is TritonDevice { WirelessConnected: false }).ToList();
+        all.RemoveAll(empty.Contains);
+        if (empty.Count > 0 && !all.Any(p => p is TritonDevice)) all.Add(empty[0]);
         var rx = new System.Text.RegularExpressions.Regex(@"(?i)vid[_&](?:000[12])?([0-9a-f]{4})[&_]pid[_&]([0-9a-f]{4})");
         return all.Select(p =>
         {

@@ -34,23 +34,48 @@ internal static class ControllerHelp
     }
 
     /// <summary>Runs slow work off the screen's thread, then updates the menu.</summary>
-    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true, Action? done = null)
+    static void Work(HelpMenu m, string busy, Func<string> work, Action? done = null) => Work(m, busy, () => (work(), true), done);
+
+    /// <summary>The same, for work that can also say in plain words that it didn't go well: that isn't shown in green.</summary>
+    static void Work(HelpMenu m, string busy, Func<(string Text, bool Good)> work, Action? done = null)
     {
         if (m.Busy) return;
         m.Busy = true;
         Say(m, busy);
-        Task.Run(() => { try { return work(); } catch (Exception e) { return "That didn't work: " + e.Message; } })
-            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result, good: good); done?.Invoke(); }); });
+        Task.Run<(string Text, bool Good)>(() => { try { return work(); } catch (Exception e) { return ("That didn't work: " + e.Message, false); } })
+            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result.Text, good: t.Result.Good, warn: !t.Result.Good); done?.Invoke(); }); });
     }
 
     // ------------------------------------------------------------------ Fix controller
 
     public static void OpenFix(Engine engine)
     {
-        if (_fix is { IsDisposed: false }) { _fix.Open(); return; }
-        _fix = new HelpMenu(engine, "Fix controller", m => FixItems(engine, m))
-        { Status = "Try one fix at a time, then press a button to see if it works. Each one can be undone." };
+        const string start = "Try one fix at a time, then press a button to see if it works. Each one can be undone.";
+        if (_fix is not { IsDisposed: false })
+            _fix = new HelpMenu(engine, "Fix controller", m => FixItems(engine, m)) { Moved = Disarm };
+        _withdrawArmed = null;
+        // What the last fix said is old news, unless one is still running.
+        if (!_fix.Busy && _trying == null) { _fix.Status = start; _fix.StatusColor = null; }
         _fix.Open();
+    }
+
+    /// <summary>Moving to another choice calls off a "press again" that was waiting.</summary>
+    static void Disarm(HelpMenu m)
+    {
+        if (_withdrawArmed == null) return;
+        _withdrawArmed = null;
+        Say(m, "The report wasn't taken back.");
+    }
+
+    const string NoController = "No controller was found. Turn it on or plug it in with a cable, then try again.";
+
+    /// <summary>How many controllers there are, a moment after looking again: up to 5 seconds, because some take a while to come back.</summary>
+    static int Found(Engine engine)
+    {
+        Thread.Sleep(2500);
+        int n;
+        for (int i = 0; (n = engine.ConnectedPads().Count(p => p.Pad.WirelessConnected)) == 0 && i < 5; i++) Thread.Sleep(500);
+        return n;
     }
 
     static System.Windows.Forms.Timer? _trial;
@@ -72,11 +97,20 @@ internal static class ControllerHelp
         l.Add(I("\uE72C", "Find my controller again", "Like unplugging it and plugging it back in", Blue, () =>
             Work(m, "Finding your controllers again…", () =>
             {
-                int n = engine.Refind(); Tried.Add("found the controllers again");
-                Thread.Sleep(2500);
-                return $"Done: let go of {n} controller{(n == 1 ? "" : "s")} and opened {(n == 1 ? "it" : "them")} again. Press a button: does it work now?";
+                engine.Refind(); Tried.Add("found the controllers again");
+                int n = Found(engine);
+                return n == 0 ? (NoController, false) : ($"Found {n} controller{(n == 1 ? "" : "s")}. Press a button: does it work now?", true);
             })));
-        if (c.OtherControllers)
+        if (!c.OtherControllers)
+            l.Add(I("\uE7FC", "Use other controllers too", "Xbox, PlayStation and the rest, which are off now", Purple, () =>
+                Work(m, "Looking for other controllers\u2026", () =>
+                {
+                    engine.UseOtherControllers(); Tried.Add("turned on other controllers");
+                    int n = Found(engine);
+                    return n == 0 ? ("Other controllers are used now, but none was found. Turn one on or plug it in with a cable.", false)
+                        : ($"Other controllers are used now. Found {n} controller{(n == 1 ? "" : "s")}. Press a button: does it work now?", true);
+                })));
+        else
         {
             bool xi = c.XboxThroughXInput;
             l.Add(I("\uE7FC", xi ? "Read Xbox controllers the usual way" : "Read Xbox controllers another way",
@@ -95,7 +129,10 @@ internal static class ControllerHelp
             {
                 engine.SetCutOffSteam(!hiding); Tried.Add(hiding ? "stopped hiding" : "hid again");
                 Thread.Sleep(3000);
-                return hiding ? "Controllers aren't hidden now. A game may see two controllers. Pick it again to hide them." : "Controllers are hidden again.";
+                if (hiding) return ("Controllers aren't hidden now. A game may see two controllers. Pick it again to hide them.", true);
+                return !engine.Cutoff.Available ? ("Controllers can't be hidden: HidHide isn't installed or isn't working. Run Switcher OS Setup again to install it.", false)
+                    : engine.Cutoff.Problem is { } p ? ("Controllers can't be hidden. " + p, false)
+                    : engine.Mode == Mode.Off ? ("Controllers will be hidden when the switcher is on. It's off now.", true) : ("Controllers are hidden again.", true);
             })));
         foreach (var gp in engine.GenericPads())
         {
@@ -214,9 +251,14 @@ internal static class ControllerHelp
 
     public static void OpenReport(Engine engine)
     {
-        if (_report is { IsDisposed: false }) { _report.Open(); return; }
-        _report = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m))
-        { Status = "Pick what's wrong. You see everything in the report before anything happens with it." };
+        if (_report is not { IsDisposed: false }) _report = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m));
+        if (!_report.Busy)
+        {
+            _pickPad = false;
+            _report.Status = _reportFile != null ? "The report is ready. Look at everything in it, then send it or delete it."
+                : "Pick what's wrong. You see everything in the report before anything happens with it.";
+            _report.StatusColor = null;
+        }
         _report.Open();
     }
 
