@@ -328,7 +328,7 @@ internal sealed class TrayApp : ApplicationContext
         m.Items.Add("Home screen", null, (_, _) => ShowHome());
         m.Items.Add("Recent Apps", null, (_, _) => _tasks.Open());
         m.Items.Add("Game library", null, (_, _) => OpenLibrary());
-        var shell = new ToolStripMenuItem("Use as Windows shell (Home replaces taskbar && Start)", null, (_, _) => SetShellMode(!_engine.Config.ShellMode));
+        var shell = new ToolStripMenuItem("Game mode (Home replaces taskbar && Start)", null, (_, _) => SetShellMode(!_engine.Config.ShellMode));
         m.Items.Add(shell);
         m.Items.Add(new ToolStripSeparator());
         foreach (var mode in new[] { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off })
