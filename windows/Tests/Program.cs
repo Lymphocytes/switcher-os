@@ -121,6 +121,16 @@ Is("news: checking files is not news", Say("a", "2", false) == null && Say("a", 
     Directory.Delete(dir, true);
 }
 
+// start-up apps: how an entry is read
+{
+    bool There(string f) => f is @"C:\Program Files\My App\app.exe" or @"C:\Tools\t.exe";
+    Is("start-up: quotation marks", StartupCommand.Split("\"C:\\Program Files\\My App\\app.exe\" /min \"a b\"", There) == (@"C:\Program Files\My App\app.exe", "/min \"a b\""));
+    Is("start-up: spaces and no quotation marks", StartupCommand.Split(@"C:\Program Files\My App\app.exe /min", There) == (@"C:\Program Files\My App\app.exe", "/min") && StartupCommand.Split(@"C:\Program Files\My App\app.exe", There) == (@"C:\Program Files\My App\app.exe", ""));
+    Is("start-up: without .exe", StartupCommand.Split(@"C:\Tools\t -x", There) == (@"C:\Tools\t.exe", "-x"));
+    Is("start-up: a program Windows finds itself", StartupCommand.Split("rundll32.exe some.dll,Go", There) == ("rundll32.exe", "some.dll,Go") && StartupCommand.Split("  notepad  ", There) == ("notepad", ""));
+    Is("start-up: nothing", StartupCommand.Split("  ", There) == ("", "") && StartupCommand.Split("\"open", There) == ("open", ""));
+}
+
 // the helper: a crash brings Windows back, a restart doesn't
 Is("helper: nothing while the switcher runs", !GoneRule.PutBack(true, false, false, 999_999));
 Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(false, false, false, 1000) && GoneRule.PutBack(false, false, false, 1500));

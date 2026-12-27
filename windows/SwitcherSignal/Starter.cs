@@ -167,16 +167,14 @@ static class Starter
         bool Hold(string cmd) => partsOff && PartWords.Any(w => !keepOn.Contains(w.part) && w.words.Any(x => cmd.Contains(x, StringComparison.OrdinalIgnoreCase)));
         void Go(string what, string cmd, bool shell)
         {
-            if (cmd.Length == 0 || !seen.Add(cmd)) return;
-            if (Hold(cmd)) { held.Add(cmd); Log("held back: " + what); return; }
+            var (file, args) = shell ? (cmd, "") : StartupCommand.Split(cmd, File.Exists);
+            if (file.Length == 0 || !seen.Add(file + " " + args)) return;
+            if (Hold(cmd)) { held.Add("\"" + file + "\" " + args); Log("held back: " + what); return; }
             Log("start-up: " + what);
-            try
-            {
-                if (shell) Process.Start(new ProcessStartInfo(cmd) { UseShellExecute = true })?.Dispose();
-                else Process.Start(new ProcessStartInfo("cmd.exe", "/c start \"\" " + cmd) { CreateNoWindow = true, UseShellExecute = false })?.Dispose();
-            }
+            try { Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true })?.Dispose(); }
             catch (Exception e) { Log("start-up: " + what + ": " + e.Message); }
         }
+        if (!OursToRun()) return;
         foreach (var (root, path, approved) in new[]
         {
             (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run", @"Run"),
@@ -203,6 +201,30 @@ static class Starter
             catch { }
         }
         try { var hf = Path.Combine(ConfigDir, "startup-held.txt"); if (held.Count > 0) File.WriteAllLines(hf, held); else File.Delete(hf); } catch { }
+    }
+
+    /// <summary>The desktop runs the start-up apps the first time it starts after a sign-in, and notes in the registry that they ran (the notes
+    /// are gone after signing out). Noted here before we run them, so the desktop doesn't open them all again when it comes back.
+    /// False when the desktop was first.</summary>
+    static bool OursToRun()
+    {
+        try
+        {
+            using var me = Process.GetCurrentProcess();
+            string session = @"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\" + me.SessionId;
+            string[] notes = { "RunStuffHasBeenRun", "StartupHasBeenRun" }; // the Run lists, the Startup folders
+            foreach (var n in notes)
+                using (var k = Registry.CurrentUser.OpenSubKey(session + "\\" + n)) if (k != null) { Log("start-up apps: the desktop already ran them"); return false; }
+            // Installers leave steps for the next sign-in that need administrator rights. Only the desktop runs those, so then it gets its turn.
+            foreach (var list in new[] { "RunOnce", "RunOnceEx" })
+                using (var k = Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\" + list))
+                    if (k != null && (k.ValueCount > 0 || k.SubKeyCount > 0)) { Log("start-up apps: " + list + " waits for the desktop"); return true; }
+            using (var once = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
+                if (once != null && once.ValueCount > 0) { Log("start-up apps: your RunOnce waits for the desktop"); return true; }
+            foreach (var n in notes) Registry.CurrentUser.CreateSubKey(session + "\\" + n, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile).Dispose();
+        }
+        catch (Exception e) { Log("start-up notes: " + e.Message); }
+        return true;
     }
 
     /// <summary>Start-up apps you switched off in Task Manager or Settings stay off (that list is what Windows itself keeps).</summary>
