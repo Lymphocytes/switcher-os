@@ -333,11 +333,15 @@ internal static class UpdateApi
     public static List<Update> Search()
     {
         if (_waiting is { } kept && Environment.TickCount64 - _checked < 600_000) return kept;
-        var o = Sys.Ps(@"$s = New-Object -ComObject Microsoft.Update.Session
+        LastResult = null; // an older answer says nothing about now
+        // Stop at the first problem: without it, a check that failed (no internet) went on to say DONE with nothing waiting.
+        var o = Sys.Ps(@"$ErrorActionPreference = 'Stop'
+$s = New-Object -ComObject Microsoft.Update.Session
 $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+if ($r.ResultCode -ne 2 -and $r.ResultCode -ne 3) { exit 1 }
 foreach ($u in $r.Updates) { ""U`t$($u.Title)`t$([math]::Round($u.MaxDownloadSize/1MB))"" }
 ""DONE""", 300000);
-        if (!o.Contains("DONE")) throw new Exception("Windows Update didn't answer. Try again in a minute.");
+        if (!o.Split('\n').Any(l => l.Trim() == "DONE")) { LastResult = "Couldn't check for updates"; throw new Exception("Windows Update couldn't check. See if the internet works, then try again."); }
         Sys.RegSet(@"HKCU\Software\SC2Switcher", "LastUpdateCheck", DateTime.Now.ToString("o"), RegistryValueKind.String);
         _checked = Environment.TickCount64;
         return _waiting = o.Split('\n').Where(l => l.StartsWith("U\t")).Select(l => l.TrimEnd('\r').Split('\t')).Select(a => new Update(a[1], a.Length > 2 && a[2] != "0" ? a[2] + " MB" : "")).ToList();
@@ -346,8 +350,10 @@ foreach ($u in $r.Updates) { ""U`t$($u.Title)`t$([math]::Round($u.MaxDownloadSiz
     public static string Install()
     {
         Forget();
-        var o = Sys.Ps(@"$s = New-Object -ComObject Microsoft.Update.Session
+        var o = Sys.Ps(@"$ErrorActionPreference = 'Stop'
+$s = New-Object -ComObject Microsoft.Update.Session
 $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+if ($r.ResultCode -ne 2 -and $r.ResultCode -ne 3) { exit 1 }
 if ($r.Updates.Count -eq 0) { ""R`tnone""; return }
 $c = New-Object -ComObject Microsoft.Update.UpdateColl
 foreach ($u in $r.Updates) { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$c.Add($u) }
