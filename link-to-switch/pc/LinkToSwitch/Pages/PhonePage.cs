@@ -85,35 +85,38 @@ internal sealed class NoticePage : Page
 {
     public override string Glyph => "\uEA8F"; public override string Title => "Notifications";
     Rows? _r; string _key = "";
-    Notice? Now => P?.Notices.FirstOrDefault(n => n.Key == _r?.KeyNow);
+    /// <summary>Every linked phone's notifications, newest first. Two phones may use the same key, so a row's key has the phone in it.</summary>
+    static List<(Phone P, Notice N)> All { get { var on = Hub.Phones.Where(p => p.On && p.Can.Contains("notifications")).ToList(); var l = on.SelectMany(p => p.Notices.Select(n => (P: p, N: n))); return (on.Count > 1 ? l.OrderByDescending(x => x.N.Time) : l).ToList(); } }
+    static string Id(Phone p, string key) => p.Device.Id + "|" + key;
+    (Phone P, Notice N)? Now { get { var k = _r?.KeyNow; foreach (var x in All) if (Id(x.P, x.N.Key) == k) return x; return null; } }
 
     /// <summary>Goes to one notification (its popup was clicked).</summary>
-    public void Pick(string key) { _key = key; }
+    public void Pick(Phone p, string key) { _key = Id(p, key); }
 
     public override void Draw(Graphics g, float u, RectangleF a)
     {
         _r ??= new Rows(M, "notices"); var L = Theme.L;
-        if (!Blank.Ok(g, u, a, P, "notifications", "notifications")) { _r.Clear(); return; }
-        var p = P!; if (p.Notices.Count == 0) { _r.Clear(); Kit.Empty(g, u, a, "All caught up"); return; }
+        var all = All; if (all.Count == 0 && !Blank.Ok(g, u, a, P, "notifications", "notifications")) { _r.Clear(); return; }
+        bool many = Hub.Phones.Count(x => x.On) > 1; if (all.Count == 0) { _r.Clear(); Kit.Empty(g, u, a, "All caught up"); return; }
         var was = _key.Length > 0 ? _key : _r.KeyNow; int at = _r.Sel; _r.Clear();
-        foreach (var n in p.Notices)
+        foreach (var (p, n) in all)
         {
             var it = n;
-            _r.Add(new RowLook { Key = n.Key, Title = n.Title, Hue = Hue.Blue, Paint = (gr, r, f) =>
+            _r.Add(new RowLook { Key = Id(p, n.Key), Title = n.Title, Hue = Hue.Blue, Paint = (gr, r, f) =>
             {
                 float x = r.X + 22 * u + 10 * u * f; var ir = new RectangleF(x, r.Y + r.Height / 2 - 32 * u, 64 * u, 64 * u);
                 Icon(gr, u, p, it, ir);
-                var c = Theme.Mix(L.Text, L.Lit, f); var m = Theme.Mix(L.Mist, L.Lit, f); float tx = ir.Right + 22 * u; var t = MainForm.Ago(it.Time); var tf = Theme.T(23 * u); float w = Theme.Width(gr, t, tf), tw = r.Right - tx - 20 * u;
+                var c = Theme.Mix(L.Text, L.Lit, f); var m = Theme.Mix(L.Mist, L.Lit, f); float tx = ir.Right + 22 * u; var t = (many ? p.Name + ", " : "") + MainForm.Ago(it.Time); var tf = Theme.T(23 * u); float w = Theme.Width(gr, t, tf), tw = r.Right - tx - 20 * u;
                 Theme.Line(gr, t, tf, m, new RectangleF(r.Right - w - 22 * u, r.Y + 12 * u, w + 4 * u, 34 * u), 1);
                 Theme.Line(gr, it.Title.Length > 0 ? it.Title : it.App, Theme.T(29 * u, true), c, new RectangleF(tx, r.Y + 10 * u, tw - w - 20 * u, 38 * u)); Theme.Line(gr, it.Text.Length > 0 ? it.Text.Replace('\n', ' ') : it.App, Theme.T(25 * u), m, new RectangleF(tx, r.Y + 50 * u, tw, 34 * u));
             } }, Act);
         }
         int i = _r.L.FindIndex(x => x.Key == was); _r.Sel = i >= 0 ? i : at; _key = "";
         float lw = 800 * u; _r.Draw(g, u, new RectangleF(a.X, a.Y, lw, a.Height), rowH: 98);
-        if (Now is not { } s) return;
+        if (Now is not var (sp, s)) return;
         var d = new RectangleF(a.X + lw + 60 * u, a.Y, a.Width - lw - 60 * u, a.Height); Theme.Fill(g, d, 28 * u, Theme.Fade(L.Panel, 0.85f));
-        float px = d.X + 44 * u, pw = d.Width - 88 * u, y = d.Y + 40 * u; var big = new RectangleF(px, y, 96 * u, 96 * u); Icon(g, u, p, s, big, true);
-        Theme.Line(g, s.App, Theme.T(26 * u, true), L.Mist, new RectangleF(px + 120 * u, y, pw - 120 * u, 40 * u)); Theme.Line(g, s.Title, Theme.H(42 * u), L.Text, new RectangleF(px + 120 * u, y + 38 * u, pw - 120 * u, 60 * u)); y += 132 * u;
+        float px = d.X + 44 * u, pw = d.Width - 88 * u, y = d.Y + 40 * u; var big = new RectangleF(px, y, 96 * u, 96 * u); Icon(g, u, sp, s, big, true);
+        Theme.Line(g, many ? s.App + " on " + sp.Name : s.App, Theme.T(26 * u, true), L.Mist, new RectangleF(px + 120 * u, y, pw - 120 * u, 40 * u)); Theme.Line(g, s.Title, Theme.H(42 * u), L.Text, new RectangleF(px + 120 * u, y + 38 * u, pw - 120 * u, 60 * u)); y += 132 * u;
         float ah = (s.Reply || s.Actions.Length > 0 || s.Code.Length > 0) ? 90 * u : 0, room = d.Bottom - y - 30 * u - ah; if (room > 40 * u) Theme.Para(g, s.Text, Theme.T(31 * u), L.Text, new RectangleF(px, y, pw, room));
         if (ah > 0)
         {
@@ -131,29 +134,29 @@ internal sealed class NoticePage : Page
 
     void Act()
     {
-        if (Now is not { } n || P is not { } p) return;
+        if (Now is not var (p, n)) return;
         var l = new List<(string, string, Hue, Action)>();
         if (n.Code.Length > 0) l.Add(("\uE8C8", "Copy the code " + n.Code, Hue.Green, () => { if (Clips.Put(() => Clipboard.SetText(n.Code))) F.Toast("Copied " + n.Code); }));
-        if (n.Reply) l.Add(("\uE8BD", "Reply", Hue.Blue, () => Reply(n)));
+        if (n.Reply) l.Add(("\uE8BD", "Reply", Hue.Blue, () => Reply(p, n)));
         foreach (var (i, t) in n.Actions) l.Add(("\uE768", t, Hue.Violet, () => F.Try(async () => await p.Ask("press", new JsonObject { ["key"] = n.Key, ["i"] = i }), "Done")));
         l.Add(("\uE8EA", "Open the app on the phone", Hue.Teal, () => F.Try(async () => await p.Ask("launch", new JsonObject { ["pkg"] = n.Pkg }), "Opened on the phone")));
         if (n.Text.Length > 0) l.Add(("\uE77F", "Copy the text", Hue.Amber, () => { if (Clips.Put(() => Clipboard.SetText(n.Text))) F.Toast("Copied"); }));
-        if (n.Clear) l.Add(("\uE74D", "Clear it", Hue.Red, () => Clear(n)));
+        if (n.Clear) l.Add(("\uE74D", "Clear it", Hue.Red, () => Clear(p, n)));
         F.Choose(n.Title.Length > 0 ? n.Title : n.App, n.App, l.ToArray());
     }
-    void Reply(Notice n) { var p = P!; F.Type("Reply to " + n.Title, "", t => { if (t.Trim().Length > 0) F.Try(async () => await p.Ask("reply", new JsonObject { ["key"] = n.Key, ["text"] = t }), "Sent"); }); }
-    void Clear(Notice n) { P?.Notices.Remove(n); P?.Send("dismiss", ("key", n.Key)); }
+    void Reply(Phone p, Notice n) { F.Type("Reply to " + n.Title, "", t => { if (t.Trim().Length > 0) F.Try(async () => await p.Ask("reply", new JsonObject { ["key"] = n.Key, ["text"] = t }), "Sent"); }); }
+    static void Clear(Phone p, Notice n) { p.Notices.Remove(n); p.Send("dismiss", ("key", n.Key)); }
     public override void Nav(NavKey k)
     {
         switch (k)
         {
             case NavKey.Up: _r?.Step(-1); break; case NavKey.Down: _r?.Step(1); break; case NavKey.A: _r?.Go(); break;
-            case NavKey.X: if (Now is { Clear: true } n) Clear(n); break;
-            case NavKey.Y: if (Now is { Reply: true } r) Reply(r); break;
-            case NavKey.Menu: if (P is { On: true, Notices.Count: > 0 } p) F.Ask("Clear all notifications?", "They go away on the phone too. Ones that can't be cleared stay.", "Clear all", () => p.Send("dismissAll")); break;
+            case NavKey.X: if (Now is var (p, n) && n.Clear) Clear(p, n); break;
+            case NavKey.Y: if (Now is var (rp, r) && r.Reply) Reply(rp, r); break;
+            case NavKey.Menu: if (All.Select(x => x.P).Distinct().ToList() is { Count: > 0 } on) F.Ask("Clear all notifications?", (on.Count > 1 ? "They go away on the phones too." : "They go away on the phone too.") + " Ones that can't be cleared stay.", "Clear all", () => { foreach (var x in on) x.Send("dismissAll"); }); break;
         }
     }
-    public override (string, string?)[] Prompts() => new[] { ("A", Now != null ? "Options" : null), ("Y", Now?.Reply == true ? "Reply" : null), ("X", Now?.Clear == true ? "Clear" : null), ("Menu", P?.Notices.Count > 0 ? "Clear all" : null), ("B", (string?)"Close") };
+    public override (string, string?)[] Prompts() => new[] { ("A", Now != null ? "Options" : null), ("Y", Now?.N.Reply == true ? "Reply" : null), ("X", Now?.N.Clear == true ? "Clear" : null), ("Menu", All.Count > 0 ? "Clear all" : null), ("B", (string?)"Close") };
     public override void Click(PointF p) { if (_r != null && _r.Hit(p)) _r.Go(); }
 }
 
