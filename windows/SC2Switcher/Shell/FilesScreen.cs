@@ -44,7 +44,9 @@ internal sealed class FilesScreen : ScreenForm
     List<string> _clip = new(); bool _clipCut;
     List<MenuItem>? _menu; string _menuTitle = ""; int _menuSel;
     MenuItem? _armed; long _armedUntil;
-    string? _busy;
+    string? _busy;                        // the message while something goes on
+    readonly List<string> _jobs = new();  // copying, zipping and so on: their messages come back after a folder has loaded
+    string? _problem;                     // why a folder shows nothing
     FileSystemWatcher? _watch;
     int _loadGen;
 
@@ -74,10 +76,10 @@ internal sealed class FilesScreen : ScreenForm
         if (!Visible && _pickDone == null && _pickExts != null) { _pickExts = null; _pickTitle = null; }
         _places = Places();
         OpenScreen();
-        if (folder == RecycleBin) Go(RecycleBin, remember: false);
-        else if (folder != null && Directory.Exists(folder)) Go(folder, remember: false);
-        else if (folder == null && _entries.Count == 0) Go(null, remember: false);
-        else Invalidate();
+        if (folder != null && _pickTitle != null && !Directory.Exists(folder)) folder = null; // choosing a file: Home will do
+        // Asked for nothing in particular it shows where you were, read again: files come and go while it's closed.
+        if (folder == null && _search != null) { Reload(Cur?.Name); Watch(); }
+        else Go(folder ?? _path, remember: false, selectName: folder == null ? Cur?.Name : null);
     }
 
     public override void CloseScreen()
@@ -161,19 +163,30 @@ internal sealed class FilesScreen : ScreenForm
             AfterLoad(selectName);
             return;
         }
-        _busy = "Loading…";
+        _busy = "Loading…"; _problem = null;
         Task.Run(() => path == RecycleBin ? Bin.List().Select(b => new Entry { Name = b.Name, Path = b.Path, IsDir = b.IsDir, Size = b.Size, Sub = b.When.Length > 0 ? "Deleted " + b.When : b.From }).ToList() : List(path, hidden, sort, desc)).ContinueWith(t =>
         {
             if (gen != _loadGen || IsDisposed) return;
             BeginInvoke(() =>
             {
-                _busy = null;
-                if (t.IsFaulted) { Toast("Can't open this folder: " + t.Exception!.InnerException?.Message); _entries = new(); }
+                if (gen != _loadGen) return;
+                _busy = _jobs.LastOrDefault();
+                if (t.IsFaulted && path != RecycleBin && !Directory.Exists(path)) { Gone(path); return; }
+                if (t.IsFaulted) { _problem = t.Exception!.InnerException is UnauthorizedAccessException ? "Windows doesn't let you open this folder" : "This folder can't be read"; Toast("Can't open this folder: " + t.Exception!.InnerException?.Message); _entries = new(); }
                 else _entries = t.Result;
                 AfterLoad(selectName);
             });
         });
         Invalidate();
+    }
+
+    /// <summary>The folder that was open has been deleted, or its drive unplugged: on to the nearest one that's still there.</summary>
+    void Gone(string path)
+    {
+        var up = System.IO.Path.GetDirectoryName(path.TrimEnd('\\'));
+        while (up != null && !Directory.Exists(up)) up = System.IO.Path.GetDirectoryName(up);
+        Go(up, remember: false);
+        Toast("That folder isn't there any more");
     }
 
     void AfterLoad(string? selectName)
@@ -193,6 +206,7 @@ internal sealed class FilesScreen : ScreenForm
 
     static List<Entry> List(string path, bool hidden, SortBy sort, bool desc)
     {
+        using (var first = Directory.EnumerateFileSystemEntries(path).GetEnumerator()) first.MoveNext(); // says so when the folder is gone or not allowed; the lists below just stay empty
         var dir = new DirectoryInfo(path);
         var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
         var dirs = dir.EnumerateDirectories("*", opts).Select(d => new Entry { Name = d.Name, Path = d.FullName, IsDir = true, Modified = d.LastWriteTime, Sub = When(d.LastWriteTime) });
@@ -235,6 +249,7 @@ internal sealed class FilesScreen : ScreenForm
                 try { BeginInvoke(async () => { await Task.Delay(300); if (_search == null) { IconCache.ForgetFolder(_path ?? ""); Reload(_entries.ElementAtOrDefault(_sel)?.Name); } }); } catch { }
             };
             _watch.Created += h; _watch.Deleted += h; _watch.Changed += h; _watch.Renamed += (s, e) => h(s, e);
+            _watch.Error += (_, _) => Later(() => { if (_search == null) Reload(Cur?.Name); }); // the folder itself went away
         }
         catch { }
     }
@@ -272,7 +287,7 @@ internal sealed class FilesScreen : ScreenForm
             BeginInvoke(() =>
             {
                 if (gen != _loadGen) return; // another folder was opened meanwhile
-                _busy = null; _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
+                _busy = _jobs.LastOrDefault(); _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
                 // names repeat across folders: stay where the cursor was if that still fits, before looking for the name elsewhere
                 int at = Math.Clamp(_sel, 0, Math.Max(0, _entries.Count - 1));
                 int named = selectName == null || Cur?.Name == selectName ? -1 : _entries.FindIndex(e => e.Name.Equals(selectName, StringComparison.OrdinalIgnoreCase));
@@ -627,13 +642,14 @@ internal sealed class FilesScreen : ScreenForm
 
     void Busy(string what, Func<string> work)
     {
+        _jobs.Add(what);
         _busy = what; Invalidate();
         Task.Run(work).ContinueWith(t =>
         {
             if (IsDisposed) return;
             BeginInvoke(() =>
             {
-                _busy = null;
+                _jobs.Remove(what); _busy = _jobs.LastOrDefault();
                 Toast(t.IsFaulted ? "Couldn't finish: " + (t.Exception!.InnerException?.Message ?? "error") : t.Result);
                 if (_path != null) IconCache.ForgetFolder(_path);
                 Reload(Cur?.Name);
@@ -841,7 +857,7 @@ internal sealed class FilesScreen : ScreenForm
         {
             _hits.Clear();
             var area = new RectangleF(x, 256 * u, w, Height - 480 * u);
-            if (_busy != null) Kit.Loading(g, u, area, _busy, M); else Kit.Empty(g, u, area, _search != null ? "Nothing found" : InBin ? "The Recycle Bin is empty" : "This folder is empty");
+            if (_busy != null) Kit.Loading(g, u, area, _busy, M); else Kit.Empty(g, u, area, _search != null ? "Nothing found" : InBin ? "The Recycle Bin is empty" : _problem ?? "This folder is empty");
         }
 
         if (!_kb.IsOpen)
