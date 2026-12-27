@@ -97,6 +97,7 @@ internal static class WindowFit
         }
         if (name is "" or "TextInputHost" or "StartMenuExperienceHost" or "SearchHost" or "LockApp") return;
         _prevFg = h;
+        if (!BareDesktop(ClassName(h))) _ours = pid == Environment.ProcessId ? h : IntPtr.Zero;
         if (pid != Environment.ProcessId && ClassName(h) is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) LastApp = h;
     }
 
@@ -192,6 +193,9 @@ internal static class WindowFit
         Foreground.Bring(h);
     }
 
+    /// <summary>The screen of ours that was in front last, not counting the desktop. Zero when it was another program.</summary>
+    static IntPtr _ours;
+
     /// <summary>The desktop itself, or in game mode the hidden taskbar, which Explorer puts in front when it starts.</summary>
     static bool BareDesktop(string cls) => cls is "Progman" or "WorkerW" || cls == "Shell_TrayWnd" && _engine?.InGameMode == true;
 
@@ -203,8 +207,10 @@ internal static class WindowFit
         {
             // only when the bare desktop really stays in front: not for a moment while an app you just opened is starting
             // (then it's looked at again once that time is over: the app may have been closed already)
-            long starting = 10_000 - (Environment.TickCount64 - ShellMode.LastLaunch);
-            var t = new System.Windows.Forms.Timer { Interval = (int)Math.Max(1500, starting + 200) };
+            bool ours = _engine.InGameMode && _ours != IntPtr.Zero && IsWindow(_ours) && IsWindowVisible(_ours) && !IsIconic(_ours);
+            int wait = DesktopFrontRule.WaitMs(ours, Environment.TickCount64 - ShellMode.LastLaunch);
+            if (wait == 0) { Program.Trace("desktop pushed itself in front: back to our screen"); Foreground.Bring(_ours); return; }
+            var t = new System.Windows.Forms.Timer { Interval = wait };
             t.Tick += (_, _) =>
             {
                 t.Stop(); t.Dispose();
