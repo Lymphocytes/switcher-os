@@ -54,7 +54,9 @@ internal static class GameLaunch
 /// <summary>Finds installed games: every launcher's, plus games added by hand.</summary>
 internal static class GameLibrary
 {
-    static readonly string[] SteamSkip = { "Steamworks Common Redistributables", "Proton", "Steam Linux Runtime", "SteamVR", "Steam Audio", "DirectX", "Redistributable" };
+    /// <summary>Steam's own tools, which it lists like games. By their whole name, so a game called "Proton Pulse" stays.</summary>
+    internal static readonly Regex SteamTool = new(@"^(Steamworks Common Redistributables|Proton( (\d.*|Experimental|Hotfix|Next|EasyAntiCheat Runtime|BattlEye Runtime))?|Steam Linux Runtime.*|SteamVR|Steam Audio.*|(Microsoft )?DirectX( .*(Runtime|Redist).*)?|.*\bRedistributables?)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static List<Game> Load(Config cfg)
     {
@@ -106,7 +108,7 @@ internal static class GameLibrary
                 try { text = File.ReadAllText(acf); } catch { _steam.Remove(acf); continue; }
                 var id = Regex.Match(text, "\"appid\"\\s+\"(\\d+)\"").Groups[1].Value;
                 var name = Regex.Match(text, "\"name\"\\s+\"([^\"]+)\"").Groups[1].Value;
-                if (id == "" || name == "" || SteamSkip.Any(s => name.Contains(s, StringComparison.OrdinalIgnoreCase))) continue;
+                if (id == "" || name == "" || SteamTool.IsMatch(name)) continue;
                 var appId = id;
                 var dirName = Regex.Match(text, "\"installdir\"\\s+\"([^\"]+)\"").Groups[1].Value;
                 long.TryParse(Regex.Match(text, "\"LastPlayed\"\\s+\"(\\d+)\"").Groups[1].Value, out long last);

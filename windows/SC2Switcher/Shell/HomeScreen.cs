@@ -173,7 +173,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
         var r = Get("Apps");
         r.Tiles.Clear();
         r.Tiles.Add(new Tile { Title = "Web browser", Sub = "Opens full screen, or in a corner over your game", Glyph = "\uE774", Hue = Hue.Amber, Run = _openBrowser });
-        r.Tiles.Add(new Tile { Title = "Search", Sub = "Apps, settings, files and the web", Glyph = "\uE721", Hue = Hue.Blue, Run = () => ShellMode.OpenSearch?.Invoke() });
+        r.Tiles.Add(new Tile { Title = "Search", Sub = "Games, apps, settings, files and the web", Glyph = "\uE721", Hue = Hue.Blue, Run = () => ShellMode.OpenSearch?.Invoke() });
         foreach (var p in _engine.Config.PinnedApps)
         {
             var pp = p;

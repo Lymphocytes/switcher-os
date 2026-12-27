@@ -25,7 +25,18 @@ internal sealed class OpenWindow
 /// <summary>Everything the Start menu's "All apps" list shows, and the windows the taskbar would show.</summary>
 internal static class AppCatalog
 {
-    static readonly string[] Junk = { "uninstall", "readme", "documentation", "release notes", "help", "website", "license", "manual" };
+    static readonly string[] Papers = { ".chm", ".hlp", ".htm", ".html", ".txt", ".pdf", ".rtf", ".md", ".doc", ".docx" };
+    static readonly System.Text.RegularExpressions.Regex Extras = new(@"^uninstall\b|\buninstall(er)?$|\b(read ?me|documentation|release notes|user'?s? (guide|manual)|website|web site|help|manual|license( agreement)?)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The Start menu's extras that aren't apps: uninstallers, manuals and links to websites. Told by what they open and how their
+    /// name begins or ends, so an app like "Manual Samuel" or "Get Help" isn't taken for one.</summary>
+    internal static bool IsExtra(string name, string id)
+    {
+        if (id.Contains('!')) return false; // a Store app
+        if (id.StartsWith("http:", StringComparison.OrdinalIgnoreCase) || id.StartsWith("https:", StringComparison.OrdinalIgnoreCase)) return true;
+        return Papers.Any(x => id.EndsWith(x, StringComparison.OrdinalIgnoreCase)) || Extras.IsMatch(name.Trim());
+    }
 
     /// <summary>All Start-menu apps (desktop and Store). Must run on an STA thread.</summary>
     public static List<AppEntry> LoadApps()
@@ -40,8 +51,7 @@ internal static class AppCatalog
             {
                 string name = item.Name, id = item.Path;
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id)) continue;
-                var low = name.ToLowerInvariant();
-                if (Junk.Any(j => low.Contains(j))) continue;
+                if (IsExtra(name, id)) continue;
                 list.Add(new AppEntry { Name = name, Id = id });
             }
             Marshal.FinalReleaseComObject(folder);
