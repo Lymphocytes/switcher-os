@@ -37,6 +37,20 @@ Is("leaving: two windows of one program count once", StillOpenRule.Text(new[] { 
 Is("leaving: more programs", StillOpenRule.Text(new[] { "Notepad", "Paint", "Notepad" }) == "2 programs are still open. Anything you haven't saved in them is lost.");
 Is("leaving: the press that opened the question doesn't answer it", !StillOpenRule.Answers(1000, 1100) && StillOpenRule.Answers(1000, 1400));
 
+// setup: the stick passes on this PC's time zone and keyboard
+{
+    var file = AppContext.BaseDirectory; while (!File.Exists(Path.Combine(file, "Setup", "first-start.xml"))) file = Path.GetDirectoryName(file)!;
+    var xml = File.ReadAllText(Path.Combine(file, "Setup", "first-start.xml"));
+    var to = SwitcherOSSetup.Region.Fill(xml, "W. Europe Standard Time", "0407:00000407", "de-DE");
+    Is("stick: time zone, keyboard and date format are filled in", to.Contains("<TimeZone>W. Europe Standard Time</TimeZone>") && to.Contains("<InputLocale>0407:00000407</InputLocale>") && to.Contains("<UserLocale>de-DE</UserLocale>") && to.StartsWith("<?xml") && to.Contains("--first-run</CommandLine>"));
+    Is("stick: what isn't known stays", SwitcherOSSetup.Region.Fill(xml, null, null, null).Contains("<InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale>") && !SwitcherOSSetup.Region.Fill(xml, null, null, null).Contains("TimeZone"));
+    Is("stick: a plain keyboard", SwitcherOSSetup.Region.Keyboard("00000809", null) == "0809:00000809");
+    Is("stick: a keyboard chosen besides the language's own (US Dvorak)", SwitcherOSSetup.Region.Keyboard("d0010409", "00010409") == "0409:00010409");
+    Is("stick: Japanese goes by name", SwitcherOSSetup.Region.Keyboard("00000411", null) == "ja-JP");
+    Is("stick: odd keyboards are left out", SwitcherOSSetup.Region.Keyboard("00001000", null) == null && SwitcherOSSetup.Region.Keyboard("a0000409", null) == null && SwitcherOSSetup.Region.Keyboard("nonsense", null) == null && SwitcherOSSetup.Region.Keyboard(null, null) == null);
+    Is("stick: odd formats are left out", SwitcherOSSetup.Region.Format("en-GB") == "en-GB" && SwitcherOSSetup.Region.Format("uz-Latn-UZ") == null && SwitcherOSSetup.Region.Format("") == null);
+}
+
 // Battle.net's list: field numbers from its product.db
 byte[] F(int no, params byte[][] parts) { var b = parts.SelectMany(x => x).ToArray(); return new[] { (byte)(no << 3 | 2) }.Concat(V((ulong)b.Length)).Concat(b).ToArray(); }
 byte[] N(int no, ulong v) => new[] { (byte)(no << 3) }.Concat(V(v)).ToArray();

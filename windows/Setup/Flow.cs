@@ -167,7 +167,7 @@ sealed class Flow
             {
                 var m = new DriveMaker(Say) { Progress = (step, pct) => { if (step >= 0) { s.Step = step; s.Percent = -1; s.Lit = Math.Min(4, step); } else s.Percent = pct; _p.Redraw(); } };
                 m.Make(_iso!, _usb!);
-            }, "The install drive is ready", "Plug it into the PC you want to set up and start that PC from the stick (usually F12, F11 or Esc right after switching on). Controller pages take it from there. Everything on the disk you choose there will be erased.") },
+            }, "The install drive is ready", "Plug it into the PC you want to set up and start that PC from the stick (usually F12, F11 or Esc right after switching on). Controller pages take it from there. The new Windows gets the time zone, keyboard and date format of this PC. Everything on the disk you choose there will be erased.") },
             new Row { Title = "Cancel", Run = PickStick },
         },
     });
