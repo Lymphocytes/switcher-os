@@ -13,6 +13,14 @@ Is("plugging in a wired controller leaves the puck alone", PadChoice.ToHide(puck
 Is("nothing new, nothing restarted", PadChoice.ToHide(pads, pads.Select(x => x.ToLower()), true).Count == 0);
 Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, false).Count == 2);
 
+// setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
+{
+    const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
+    Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
+    Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
+    Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
+}
+
 // who's in charge
 Is("a resting controller doesn't let go of a held button", !PadChoice.TakesOver(idle: true, pressed: false, activeIdle: false, activeSilentMs: 1500));
 Is("a resting controller doesn't take over from a resting one", !PadChoice.TakesOver(true, false, true, 5));
@@ -35,14 +43,6 @@ Is("Battle.net: a cut-off file doesn't crash", LauncherFiles.Blizzard(db[..^9]).
 var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\11\\InstallDir\n\x05root:\n  name: l1\n  background_image: BACK\n  thumb_image: \"cover.jpg\"\n  start_game:\n    register: HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft\\Launcher\\Installs\\110\\InstallDir\nlocalizations:\n  default:\n    BACK: wide.jpg\n";
 Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
 Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
-
-// setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
-{
-    const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
-    Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
-    Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
-    Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
-}
 
 // game notifications
 var seen = new Dictionary<string, LauncherFiles.Seen>();
