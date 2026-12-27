@@ -39,7 +39,7 @@ internal sealed class AppReaper
 
     void Tick()
     {
-        if (!_engine.Config.CloseAppsFully) { _apps.Clear(); return; }
+        if (!_engine.Config.CloseAppsFully || !_engine.InGameMode) { _apps.Clear(); return; }
         long now = Environment.TickCount64;
         int self = Environment.ProcessId;
 

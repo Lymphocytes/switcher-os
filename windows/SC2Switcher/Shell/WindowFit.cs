@@ -109,6 +109,7 @@ internal static class WindowFit
             foreach (var d in due) _opening.Remove(d);
             if (_opening.Count == 0) _openTick.Stop();
         }
+        if (_engine?.InGameMode != true) return; // on the normal desktop, Windows decides what comes to the front
         foreach (var h in due)
         {
             if (!IsWindow(h) || !IsWindowVisible(h) || GetForegroundWindow() == h) continue;
@@ -146,7 +147,7 @@ internal static class WindowFit
             return;
         }
         var cfg = _engine.Config;
-        if (!cfg.AppsFullScreen) return;
+        if (!cfg.AppsFullScreen || !_engine.InGameMode) return;
         if (_seen.Contains(h)) return; // only the first time: if you resize it yourself afterwards, it stays as you left it
         GetWindowThreadProcessId(h, out uint pid);
         if (pid == Environment.ProcessId) return;

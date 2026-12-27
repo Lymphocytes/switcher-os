@@ -262,13 +262,18 @@ internal sealed class Engine : IDisposable
         return ok;
     }
 
+    /// <summary>Game mode is on, but you asked for the normal desktop until the next Home press (the "Windows desktop" tile).</summary>
+    public volatile bool DesktopBreak;
+    /// <summary>Game mode is on and in use: what only belongs in game mode asks this, not Config.ShellMode.</summary>
+    public bool InGameMode => Config.ShellMode && !DesktopBreak;
+
     public void UpdatePointer() => UpdatePointer(Mode);
     volatile bool _realMouse;
     void OnRealMouse() { KeysUsed(true); if (_realMouse) return; _realMouse = true; Program.Trace("pointer: a real mouse moved; showing it"); UpdatePointer(); }
     void UpdatePointer(Mode mode)
     {
         // Game mode only: on the normal Windows desktop the pointer always shows.
-        bool hide = Config.HidePointer && Config.ShellMode && mode != Mode.KeyboardMouse && mode != Mode.Off // Steam's own layout may use the mouse
+        bool hide = Config.HidePointer && InGameMode && mode != Mode.KeyboardMouse && mode != Mode.Off // Steam's own layout may use the mouse
                     && !_realMouse;   // a real mouse is being used: show the pointer until the controller is used again
         try { if (hide) PointerHider.Hide(); else PointerHider.Show(); } catch { }
     }
