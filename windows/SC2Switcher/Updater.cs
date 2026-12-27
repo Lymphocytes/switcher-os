@@ -167,10 +167,11 @@ internal sealed class Updater : IDisposable
             // Idle means no controller input AND no mouse or keyboard input (on the desktop you may be typing
             // with the controller put down).
             long idle = Math.Min(Environment.TickCount64 - _engine.LastActivityAt, SystemIdleMs());
-            bool safe = _engine.Config.ShellMode
-                ? _engine.OnHome && idle >= 90_000
-                : _engine.TopNavType == null && !_engine.FullscreenOverride && idle >= 600_000;
-            if (!safe) return false;
+            if (!SwitcherOS.Updating.WaitRule.Quiet(_engine.Config.ShellMode, _engine.OnHome, _engine.TopNavType != null, SC2Switcher.Native.Win.ForegroundIsFullscreen(), idle)) return false;
+            // Nobody touched anything for a while, but a paused game, a download or a call may be going on behind Home.
+            var says = PendingVersion.ToString(3) + " is ready: it waits until ";
+            if (NowInUse().Until is { } until) { if (Status != says + until) Status = says + until; return false; }
+            if (Status.StartsWith(says, StringComparison.Ordinal)) Status = Ready(PendingVersion);
         }
         // One at a time: checking the file can take longer than the 30 s between tries (a big file on a busy PC),
         // and every try that got in used to start its own copy of setup. Once setup has been started, no further try starts another.
@@ -194,6 +195,15 @@ internal sealed class Updater : IDisposable
         finally { if (!started) Interlocked.Exchange(ref _applying, 0); }
     }
     int _applying;
+
+    static SwitcherOS.Updating.InUse NowInUse()
+    {
+        bool browser = false, link = false;
+        try { foreach (var p in Process.GetProcessesByName("SwitcherBrowser")) using (p) browser = true; } catch { }
+        // Link to Switch keeps this for as long as there is a call, a file on its way, sound, or a phone used as a controller.
+        try { if (Mutex.TryOpenExisting(@"Local\LinkToSwitch.InUse", out var m)) { m.Dispose(); link = true; } } catch (UnauthorizedAccessException) { link = true; } catch { }
+        return new(SC2Switcher.Shell.Perf.SteamDisplay.GameRunning || SC2Switcher.Native.Win.AnyFullscreen(), browser, SC2Switcher.Shell.FilesScreen.Working, link);
+    }
 
     /// <summary>Setup closes this program to replace it. When setup is gone and this still runs, nothing was installed, and it may be tried again.</summary>
     void Watch(Process setup, Version v)

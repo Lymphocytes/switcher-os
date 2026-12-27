@@ -101,6 +101,33 @@ internal static class Win
         return r.Left <= screen.Left && r.Top <= screen.Top && r.Right >= screen.Right && r.Bottom >= screen.Bottom;
     }
 
+    /// <summary>A window of another program fills a whole screen, also when Home is in front of it: a game, most likely. Frames, tool windows
+    /// and overlays that can't be clicked don't count, nor do windows that Windows hides (cloaked).</summary>
+    public static bool AnyFullscreen()
+    {
+        bool any = false; int self = Environment.ProcessId;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out var r)) return true;
+            long style = GetWindowLongPtr(h, -16).ToInt64(), ex = GetWindowLongPtr(h, -20).ToInt64();
+            if ((style & 0xC00000) == 0xC00000 || (ex & 0x080000A0) != 0) return true;   // caption; tool window, click-through, never active
+            if (DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
+            GetWindowThreadProcessId(h, out uint pid); if (pid == self) return true;
+            var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64);
+            if (sb.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
+            var screen = System.Windows.Forms.Screen.FromHandle(h).Bounds;
+            any = r.Left <= screen.Left && r.Top <= screen.Top && r.Right >= screen.Right && r.Bottom >= screen.Bottom;
+            return !any;
+        }, IntPtr.Zero);
+        return any;
+    }
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+
     public static int ForegroundPid()
     {
         var h = GetForegroundWindow();
