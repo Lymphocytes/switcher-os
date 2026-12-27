@@ -62,7 +62,7 @@ internal static class Program
         catch (System.Net.Sockets.SocketException e)
         {
             Log("port: " + e.Message);
-            MessageBox.Show("Another program is using the connection that Link to Switch needs. Close it, or restart the PC, and try again.", "Link to Switch");
+            if (!background) MessageBox.Show("Another program is using the connection that Link to Switch needs. Close it, or restart the PC, and try again.", "Link to Switch");
             return 1;
         }
         MenuServer.Start(); Updater.Start();
@@ -70,7 +70,7 @@ internal static class Program
         var main = new MainForm();
         Tray.Main = main;
         new Thread(() => { while (true) { show.WaitOne(); Ui(main.Bring); } }) { IsBackground = true }.Start();
-        if (!background) main.Bring();
+        if (background) _ = main.Handle; else main.Bring(); // what's copied on the PC is noticed through this window, also while it stays closed
         Application.Run();
         Hub.Stop();
         return 0;

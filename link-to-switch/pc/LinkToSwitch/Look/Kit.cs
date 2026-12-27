@@ -427,7 +427,7 @@ internal static partial class Kit
     public static Color OnTile(Hue h) { var k = Theme.Knob(h); return k.GetBrightness() < 0.4f ? L.Text : k; }
 
     /// <summary>The box you type in.</summary>
-    public static void Field(Graphics g, RectangleF r, float u, string text, string hint, float f, bool caret = false, string glyph = "\uE721")
+    public static void Field(Graphics g, RectangleF r, float u, string text, string hint, float f, bool caret = false, string glyph = "\uE721", int at = -1)
     {
         Theme.Fill(g, r, 18 * u * Math.Min(1, L.Corner * 1.2f), Theme.Mix(L.Well, Color.White, f));
         if (f < 0.5f) Theme.Ring(g, r, 18 * u * Math.Min(1, L.Corner * 1.2f), Theme.Fade(L.Mist, 0.35f), 2 * u);
@@ -435,11 +435,12 @@ internal static partial class Kit
         Theme.Pic(g, glyph, 40 * u, mist, new RectangleF(r.X + 28 * u, r.Y, 44 * u, r.Height));
         float x = r.X + 94 * u, w = r.Right - x - 28 * u; var tf = Theme.T(36 * u, text.Length > 0);
         float tw = text.Length == 0 ? 0 : Theme.Width(g, text, tf);
-        // a long text shows its end, where you're typing
+        float cw = at >= 0 && at < text.Length ? at == 0 ? 0 : Theme.Width(g, text[..at], tf) : tw;
+        // a long text shows the part where you're typing
         var st = g.Save(); g.SetClip(new RectangleF(x, r.Y, w, r.Height), CombineMode.Intersect);
-        float tx = x - (caret ? Math.Max(0, tw - w + 10 * u) : 0);
+        float tx = x - (caret ? Math.Max(0, cw - w + 10 * u) : 0);
         if (text.Length > 0) Theme.Line(g, text, tf, ink, tx, r.Y + r.Height / 2); else Theme.Line(g, hint, tf, mist, x + (caret ? 14 * u : 0), r.Y + r.Height / 2);
-        if (caret) { using var cb = new SolidBrush(Theme.Plate(Hue.Blue)); g.FillRectangle(cb, tx + tw + 4 * u, r.Y + r.Height / 2 - 23 * u, 4 * u, 46 * u); }
+        if (caret) { using var cb = new SolidBrush(Theme.Plate(Hue.Blue)); g.FillRectangle(cb, tx + cw + (cw < tw ? 0 : 4 * u), r.Y + r.Height / 2 - 23 * u, 4 * u, 46 * u); }
         g.Restore(st);
     }
 
@@ -482,13 +483,13 @@ internal static partial class Kit
     }
 
     /// <summary>A short message above the button guide.</summary>
-    public static void Toast(Graphics g, float u, Size s, string text)
+    public static void Toast(Graphics g, float u, Size s, string text, bool bad = false)
     {
         var f = Theme.T(30 * u, true);
         float w = Math.Min(Theme.Width(g, text, f) + 2, s.Width - 200 * u);
         var r = new RectangleF((s.Width - w) / 2 - 36 * u, s.Height - 190 * u, w + 72 * u, 72 * u);
         Theme.Fill(g, RectangleF.Inflate(r, 4 * u, 4 * u), 40 * u, Color.FromArgb(60, 0, 0, 0));
-        Theme.Fill(g, r, 36 * u * Math.Min(1, L.Corner * 1.2f), L.GoDeep);
+        Theme.Fill(g, r, 36 * u * Math.Min(1, L.Corner * 1.2f), bad ? Theme.Plate(Hue.Red) : L.GoDeep);
         Theme.Line(g, text, f, Color.White, new RectangleF(r.X + 36 * u, r.Y, w, r.Height));
     }
 

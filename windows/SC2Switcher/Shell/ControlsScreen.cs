@@ -37,7 +37,7 @@ internal sealed class ControlsScreen : ScreenForm
         if (g.Source == "Steam") SteamScreen.EnsureRunning(); // warm Steam up quietly while you look
     }
 
-    static Image? Read(string? path) { try { if (path != null && File.Exists(path)) using (var i = Image.FromFile(path)) return new Bitmap(i); } catch { } return null; }
+    static Image? Read(string? path) { try { if (Pictures.Have(path)) using (var i = Image.FromFile(path!)) return new Bitmap(i); } catch { } return null; }
 
     void DropArt() { _back?.Dispose(); _start?.Dispose(); _logo?.Dispose(); _back = _start = null; _logo = null; }
 
@@ -185,7 +185,7 @@ internal sealed class ControlsScreen : ScreenForm
         Two("L3", kb ? string.Join(" ", new[] { Control.LeftStickUp, Control.LeftStickLeft, Control.LeftStickDown, Control.LeftStickRight }.Select(c => Key(p, c))) : "Left stick", Control.L3);
         One("View", Control.View); Two("LP", Pad(p.LeftTrackpad), Control.LeftPadClick); One("L4", Control.L4); One("L5", Control.L5);
         One("RT", Control.RT); One("RB", Control.RB); One("Y", Control.Y); One("X", Control.X); One("B", Control.B); One("A", Control.A);
-        Two("R3", kb ? "Mouse" : "Right stick", Control.R3); One("Menu", Control.Menu); Two("RP", Pad(p.RightTrackpad), Control.RightPadClick); One("R4", Control.R4); One("R5", Control.R5);
+        Two("R3", kb ? "Mouse" : "Right stick", Control.R3); One("Menu", Control.Menu); Two("RP", m == Mode.Xbox && p.RightTrackpad == TrackpadRole.Mouse && !p.TrackpadMouseInXbox ? "" : Pad(p.RightTrackpad), Control.RightPadClick); One("R4", Control.R4); One("R5", Control.R5);
         return list;
     }
 
@@ -207,10 +207,12 @@ internal sealed class ControlsScreen : ScreenForm
         _loadStart = Environment.TickCount64;
         _pidsBefore = new HashSet<int>(Process.GetProcesses().Select(p => { try { return p.Id; } finally { p.Dispose(); } }));
         _hostedBefore = HostedWindows();
+        _steamBefore = game.Source == "Steam" ? SteamWindows() : new(); _asking = IntPtr.Zero;
         AllowSetForegroundWindow(-1); // let the game take the front from us
         Invalidate();
         try { game.Launch(); } catch (Exception ex) { Program.Trace("loading: launch failed " + ex.Message); }
         Program.Trace("loading: " + game.Name);
+        GameLibrary.Played(_engine.Config, game);
         _loadTimer ??= new System.Windows.Forms.Timer { Interval = 480 }; // looks for the game about twice a second
         _loadTimer.Tick -= LoadTick; _loadTimer.Tick += LoadTick;
         _loadTimer.Start();
@@ -231,14 +233,54 @@ internal sealed class ControlsScreen : ScreenForm
             Foreground.Bring(game);
             return;
         }
+        if (_game?.Source == "Steam") ShowSteamsQuestion();
         if (age > 150_000) { Program.Trace("loading: gave up waiting"); StopLoading(); CloseScreen(); }
+    }
+
+    HashSet<IntPtr> _steamBefore = new();
+    IntPtr _asking; long _askingSince;
+
+    /// <summary>Steam sometimes asks something before a game starts (which version, a cloud save conflict), in a window that would stay
+    /// hidden behind this screen. A new Steam window that's still there after a few seconds comes to the front; its "Launching" box is gone by then.</summary>
+    void ShowSteamsQuestion()
+    {
+        var h = SteamWindows().Except(_steamBefore).FirstOrDefault();
+        if (h == IntPtr.Zero) { _asking = h; return; }
+        if (h != _asking) { _asking = h; _askingSince = Environment.TickCount64; return; }
+        if (Environment.TickCount64 - _askingSince < 5000) return;
+        _steamBefore.Add(h); _asking = IntPtr.Zero; // once
+        Program.Trace("loading: Steam has a window open, brought to the front");
+        Foreground.Bring(h);
+    }
+
+    static HashSet<IntPtr> SteamWindows()
+    {
+        var steam = new HashSet<uint>();
+        foreach (var n in new[] { "steam", "steamwebhelper" })
+            foreach (var p in Process.GetProcessesByName(n)) using (p) steam.Add((uint)p.Id);
+        var list = new HashSet<IntPtr>();
+        if (steam.Count == 0) return list;
+        EnumWindows((h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            if (!steam.Contains(pid) || !IsWindowVisible(h) || IsIconic(h) || Cloaked(h) || (GetWindowLongPtr(h, -20).ToInt64() & 0x80) != 0) return true;
+            // not menus and pop-ups with no title, and not Steam's main window
+            var title = new System.Text.StringBuilder(64); GetWindowText(h, title, 64);
+            if (title.Length > 0 && title.ToString() != "Steam" && GetWindowRect(h, out var r) && r.Right - r.Left >= 300 && r.Bottom - r.Top >= 120) list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return list;
     }
 
     static readonly HashSet<string> NotTheGame = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer", "steam", "steamwebhelper", "steamservice", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
         "TextInputHost", "LockApp", "SystemSettings", "magpie", "LosslessScaling", "dwm",
-        "EpicGamesLauncher", "EpicWebHelper", "CrashReportClient", "UnityCrashHandler64", "werfault"
+        "EpicGamesLauncher", "EpicWebHelper", "CrashReportClient", "UnityCrashHandler64", "werfault",
+        // the other launchers: their own window comes up first when they weren't open yet
+        "EADesktop", "EALauncher", "EABackgroundService", "Origin", "upc", "UbisoftConnect", "UplayWebCore", "UbisoftGameLauncher", "UbisoftGameLauncher64",
+        "Battle.net", "Battle.net Launcher", "Agent", "GalaxyClient", "GalaxyClient Helper", "RiotClientServices", "RiotClientUx", "RiotClientUxRender", "Riot Client",
+        "Launcher", "LauncherPatcher", "RockstarService", "SocialClubHelper", "Amazon Games", "Amazon Games UI", "itch", "XboxPcApp", "Playnite.DesktopApp", "Playnite.FullscreenApp",
     };
 
     /// <summary>Windows' programs that show other apps' windows (Store apps, Android apps). They're often running already, so what's new is the window.</summary>
@@ -281,13 +323,13 @@ internal sealed class ControlsScreen : ScreenForm
             long area = (long)Math.Max(0, r.Right - r.Left) * Math.Max(0, r.Bottom - r.Top);
             string name;
             try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { return true; }
-            if (NotTheGame.Contains(name)) return true;
+            bool isExe = exe != null && name.Equals(exe, StringComparison.OrdinalIgnoreCase);
+            if (!isExe && NotTheGame.Contains(name)) return true;
             if (IsHost(name))
             {
                 if (_hostedBefore.Contains(h) || Cloaked(h) || area < screenArea / 10) return true;
                 found = h; return false;
             }
-            bool isExe = exe != null && name.Equals(exe, StringComparison.OrdinalIgnoreCase);
             bool isNew = !_pidsBefore.Contains((int)pid);
             if ((isExe && area >= screenArea / 10) || (isNew && area >= screenArea / 3)) { found = h; return false; }
             return true;
@@ -326,6 +368,7 @@ internal sealed class ControlsScreen : ScreenForm
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int max);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);

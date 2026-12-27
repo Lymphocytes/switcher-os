@@ -10,6 +10,9 @@ namespace SwitcherBrowser;
 
 internal sealed class Tab
 {
+    static int _ids;
+    public readonly int Id = ++_ids; // for the pages: places in the list change, this doesn't
+    public Tab? Opener;              // B goes back to this one when there is nothing else to go back to
     public CoreWebView2Controller C = null!;
     public CoreWebView2 W => C.CoreWebView2;
     public string Title = "New tab", Url = "";
@@ -17,7 +20,7 @@ internal sealed class Tab
     public bool Loading, Music, Audio, Overview;
     public int Blocked;
     public double Zoom = Store.Prefs.Zoom;
-    public string PageHost = "", NavTarget = "", ScriptHost = "", ScriptId = "";
+    public string PageHost = "", NavTarget = "", ScriptHost = "", ScriptId = "", SkipId = "";
     public bool ContentStarted;
 }
 
@@ -55,8 +58,8 @@ internal sealed class BrowserForm : Form
     Tab? _overviewFrom;
 
     /// <summary>The open tabs, for the tab switcher page.</summary>
-    public List<(string Title, string Url, bool Music, bool Current)> OpenTabs =>
-        Real.Select(t => (t.Title, t.Url, t.Music, t == (_overviewFrom ?? Cur))).ToList();
+    public List<(int Id, string Title, string Url, bool Music, bool Current)> OpenTabs =>
+        Real.Select(t => (t.Id, t.Title, t.Url, t.Music, t == (_overviewFrom ?? Cur))).ToList();
 
     public BrowserForm(string? startUrl, string? shot)
     {
@@ -89,12 +92,16 @@ internal sealed class BrowserForm : Form
 
     float TabsH => 82 * _s;
     float AddrH => 82 * _s;
-    float BarH => _immersive || _fullscreen ? 0 : TabsH + AddrH;
+    float BarH => (_immersive || _fullscreen) && !_editing ? 0 : TabsH + AddrH; // while you type an address you can see it
     Rectangle PageRect() => new(0, (int)BarH, ClientSize.Width, ClientSize.Height - (int)BarH);
     RectangleF PillRect => new(252 * _s, TabsH + 6 * _s, ClientSize.Width - 700 * _s, 58 * _s);
 
+    /// <summary>In the corner the bar shrinks less than the window, so you can still read it.</summary>
+    float BarScale() => Math.Max(Kit.Unit(ClientSize), Math.Min(Pages.Small * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size), ClientSize.Width / 1150f));
+
     void Relayout()
     {
+        _s = BarScale();
         foreach (var t in _tabs) t.C.Bounds = PageRect();
         var p = PillRect;
         _addr.BackColor = Theme.L.Well; _addr.ForeColor = Theme.L.Text;
@@ -103,7 +110,8 @@ internal sealed class BrowserForm : Form
         Invalidate();
     }
 
-    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = Kit.Unit(ClientSize); if (_env != null) Relayout(); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = Kit.Unit(ClientSize); if (_env != null) Relayout(); ShowNote(); }
+    protected override void OnMove(EventArgs e) { base.OnMove(e); if (_note.Visible) ShowNote(); }
     protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); Relayout(); }
 
     // ------------------------------------------------------------------ start
@@ -116,19 +124,67 @@ internal sealed class BrowserForm : Form
         WarmPageScripts();
         try
         {
-            var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var opts = new CoreWebView2EnvironmentOptions(EngineArgs);
             _env = await CoreWebView2Environment.CreateAsync(null, Store.ProfileDir, opts);
         }
+        catch (WebView2RuntimeNotFoundException) { NoEngine(); Close(); return; }
         catch (Exception ex) { Store.Log(ex); MessageBox.Show("The web engine (WebView2) couldn't start: " + ex.Message, "Switcher Browser"); Close(); return; }
+        if (IsDisposed) return; // closed again already
         Relayout();
-        var urls = _startUrl != null ? new List<string> { Store.ToUrl(_startUrl) } : Store.Prefs.Session.Where(u => u.StartsWith("http")).ToList();
+        // Your tabs from last time, then the link it was opened with. The list is copied: opening the first tab already saves it again.
+        var urls = _shot != null ? new List<string>() : Store.Prefs.Session.Where(u => u.StartsWith("http")).ToList();
+        int show = Store.Prefs.SessionActive;
+        if (!string.IsNullOrEmpty(_startUrl)) { urls.Add(Store.ToUrl(_startUrl)); show = urls.Count - 1; }
         if (urls.Count == 0) urls.Add(Pages.Start);
-        if (_shot != null && _startUrl == null) urls = new List<string> { Pages.Start };
-        foreach (var u in urls) await NewTab(u, false);
-        Select(Math.Clamp(_startUrl != null || _shot != null ? 0 : Store.Prefs.SessionActive, 0, _tabs.Count - 1));
+        foreach (var u in urls) await NewTab(u, false, _tabs.Count);
+        Select(Math.Clamp(show, 0, _tabs.Count - 1));
+        _started = true;
+        foreach (var u in _waiting) await NewTab(u);
+        _waiting.Clear();
         _tick.Start();
         if (_shot != null) _ = TakeShot();
     }
+
+    /// <summary>The web engine is part of Windows 11, but it can be missing on Windows 10 or a slimmed-down Windows.</summary>
+    void NoEngine()
+    {
+        var a = MessageBox.Show(this, "Switcher Browser needs WebView2, a free part of Windows from Microsoft. It's missing on this PC.\n\n" +
+            "Open Microsoft's download page now? Pick the Evergreen Bootstrapper there, install it, then open the browser again.\n\n" +
+            "If you have Brave, you can use that instead: in Settings, pick it as Web browser.", "Switcher Browser", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (a == DialogResult.Yes) Shell("https://developer.microsoft.com/microsoft-edge/webview2/");
+    }
+
+    bool _reviving; long _revivedAt; int _revives;
+
+    /// <summary>The web engine's own process stopped, and every page with it: start it again and open the same tabs.</summary>
+    async void Revive()
+    {
+        if (_reviving || IsDisposed) return;
+        _reviving = true;
+        try
+        {
+            _revives = Environment.TickCount64 - _revivedAt < 60_000 ? _revives + 1 : 0;
+            _revivedAt = Environment.TickCount64;
+            var keep = Real.Where(t => !t.Music && t.Url.StartsWith("http")).ToList();
+            var urls = keep.Select(t => t.Url).ToList();
+            int show = Math.Max(0, keep.IndexOf((Cur?.Overview == true ? _overviewFrom : Cur)!));
+            Store.Prefs.Session = urls.ToList(); Store.Prefs.SessionActive = show; Store.SavePrefs(); // whatever happens next, they are kept
+            foreach (var t in _tabs) { try { t.C.Close(); } catch { } }
+            _tabs.Clear(); _cur = -1; _overviewFrom = null; _fullscreen = false; _returnTo = -1;
+            EndEdit();
+            Invalidate();
+            if (_revives >= 3) { MessageBox.Show(this, "The web engine keeps stopping. Restart the PC, then open the browser again. Your tabs are kept.", "Switcher Browser"); Close(); return; }
+            _env = await CoreWebView2Environment.CreateAsync(null, Store.ProfileDir, new CoreWebView2EnvironmentOptions(EngineArgs));
+            if (IsDisposed) return;
+            if (urls.Count == 0) urls.Add(Pages.Start);
+            foreach (var u in urls) await NewTab(u, false, _tabs.Count);
+            Select(Math.Clamp(show, 0, _tabs.Count - 1));
+            Toast("The web engine stopped, so your tabs were opened again");
+            _reviving = false; // only now: until the tabs are back, nothing may save the empty list
+        }
+        catch (Exception ex) { Store.Log(ex); if (!IsDisposed) { MessageBox.Show(this, "The web engine stopped and couldn't start again. Open the browser again. Your tabs are kept.", "Switcher Browser"); Close(); } }
+    }
+    const string EngineArgs = "--autoplay-policy=no-user-gesture-required";
 
     public async Task<Tab> NewTab(string? url, bool select = true, int? at = null, bool music = false)
     {
@@ -161,7 +217,7 @@ internal sealed class BrowserForm : Form
         st.AreDefaultContextMenusEnabled = true;
         await w.AddScriptToExecuteOnDocumentCreatedAsync(Scripts.SpatialNav);
         await w.AddScriptToExecuteOnDocumentCreatedAsync(Scripts.MusicShim);
-        await w.AddScriptToExecuteOnDocumentCreatedAsync(AdBlock.YouTubeJs);
+        await YouTubeSkipper(t);
         if (t.Music && Directory.Exists(Store.Prefs.MusicFolder))
             w.SetVirtualHostNameToFolderMapping("music.switcher", Store.Prefs.MusicFolder, CoreWebView2HostResourceAccessKind.Allow);
         t.C.ZoomFactor = t.Zoom;
@@ -176,6 +232,14 @@ internal sealed class BrowserForm : Form
                 {
                     var copy = new MemoryStream(); using (font) font.CopyTo(copy); copy.Position = 0;
                     e.Response = _env!.CreateWebResourceResponse(copy, 200, "OK", "Content-Type: font/ttf\r\nCache-Control: max-age=31536000");
+                    return;
+                }
+                if (u.AbsolutePath.StartsWith("/icon/"))
+                {
+                    // only for our own pages: another site could learn from it where you've been
+                    if (t.PageHost != Pages.Host) { e.Response = _env!.CreateWebResourceResponse(null, 404, "Not found", ""); return; }
+                    var (data, type) = Pages.SiteIcon(u.AbsolutePath);
+                    e.Response = _env!.CreateWebResourceResponse(new MemoryStream(data), 200, "OK", "Content-Type: " + type + "\r\nCache-Control: no-store");
                     return;
                 }
                 var html = Pages.Render(u.AbsolutePath, this) ?? "<h1>Not found</h1>";
@@ -219,7 +283,7 @@ internal sealed class BrowserForm : Form
         {
             t.Loading = false;
             t.C.ZoomFactor = t.Zoom;
-            if (!t.Music && !t.Overview && !t.Url.Contains(Pages.Host)) Store.AddHistory(t.Title, t.Url);
+            if (e.IsSuccess && !t.Music && !t.Overview && !t.Url.Contains(Pages.Host)) Store.AddHistory(t.Title, t.Url);
             if (t.Music && _pendingMusic != null) { PostMusic(t, _pendingMusic); _pendingMusic = null; }
             _sessionDirty = true;
             if (t == Cur) InvalidateBar();
@@ -236,10 +300,12 @@ internal sealed class BrowserForm : Form
         {
             try
             {
+                var site = Domain(w.Source); // the page can change while its icon is on the way
                 using var s = await w.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                 if (s == null) { t.Icon = null; return; }
                 var ms = new MemoryStream(); await s.CopyToAsync(ms); ms.Position = 0;
                 t.Icon = ms.Length > 0 ? Image.FromStream(ms) : null;
+                if (t.Icon != null && !t.Music && site != Pages.Host) Store.SaveIcon(site, ms.ToArray());
                 InvalidateBar();
             }
             catch { }
@@ -247,8 +313,10 @@ internal sealed class BrowserForm : Form
         w.NewWindowRequested += async (_, e) =>
         {
             // Pop-ups and "open in new tab" become tabs. Handing over the new page keeps sign-in pop-ups working.
+            // One that no press asked for is an ad: it doesn't open.
+            if (!e.IsUserInitiated) { e.Handled = true; Toast("Pop-up blocked"); return; }
             var d = e.GetDeferral();
-            try { var nt = await NewTab(null, e.IsUserInitiated, _tabs.IndexOf(t) + 1); e.NewWindow = nt.W; e.Handled = true; }
+            try { var nt = await NewTab(null, true, _tabs.IndexOf(t) + 1); e.NewWindow = nt.W; e.Handled = true; }
             catch (Exception ex) { Store.Log(ex); }
             finally { d.Complete(); }
         };
@@ -271,12 +339,25 @@ internal sealed class BrowserForm : Form
             Toast("Downloading " + Path.GetFileName(dl.Path) + " (Menu > Downloads)");
         };
         w.WebMessageReceived += (_, e) => { try { var m = e.TryGetWebMessageAsString(); if (PageMessages.Allowed(e.Source, m)) OnMessage(t, m); } catch { } };
-        w.ProcessFailed += (_, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) { try { w.Reload(); } catch { } } };
+        w.ProcessFailed += (_, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) { BeginInvoke(Revive); return; } if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) { try { w.Reload(); } catch { } } };
         t.C.AcceleratorKeyPressed += (_, e) =>
         {
             if (e.KeyEventKind is not (CoreWebView2KeyEventKind.KeyDown or CoreWebView2KeyEventKind.SystemKeyDown)) return;
             if (Shortcut((int)e.VirtualKey)) e.Handled = true;
         };
+    }
+
+    /// <summary>The YouTube ad skipper is there while ad blocking is on. Pages that are already open follow along.</summary>
+    async Task YouTubeSkipper(Tab t)
+    {
+        try
+        {
+            bool on = Store.Prefs.AdBlock;
+            if (!on && t.SkipId.Length > 0) { t.W.RemoveScriptToExecuteOnDocumentCreated(t.SkipId); t.SkipId = ""; }
+            if (on && t.SkipId.Length == 0) t.SkipId = await t.W.AddScriptToExecuteOnDocumentCreatedAsync(AdBlock.YouTubeJs);
+            if (t.Url.Length > 0) await t.W.ExecuteScriptAsync("window.__sbAdsOff = " + (on ? "false;" + AdBlock.YouTubeJs : "true"));
+        }
+        catch (Exception ex) { Store.Log(ex); }
     }
 
     /// <summary>Puts this site's hiding rules and scriptlets in place before the page's own code runs.</summary>
@@ -309,7 +390,7 @@ internal sealed class BrowserForm : Form
             .Concat(Store.History.Take(300).Select(h => Uri.TryCreate(h.Url, UriKind.Absolute, out var u) ? u.Host.ToLowerInvariant() : "").Where(h => h.Length > 0)).Distinct().Take(40).ToList();
         Task.Run(async () =>
         {
-            for (int i = 0; i < 200 && AdEngine.Current == null; i++) await Task.Delay(250);
+            for (int i = 0; i < 200 && !AdEngine.Loaded; i++) await Task.Delay(250);
             var eng = AdEngine.Current; if (eng == null) return;
             foreach (var h in hosts) { try { var js = eng.PageScript(h); lock (_pageScripts) _pageScripts.TryAdd(h, js); } catch { } }
         });
@@ -333,6 +414,7 @@ internal sealed class BrowserForm : Form
         _sessionDirty = true;
         UpdateTitle();
         Invalidate();
+        if (old != null && old != t && old.Overview) { _overviewFrom = null; CloseTab(old); } // the tab switcher is only there while you look at it
     }
 
     void CloseTab(Tab t)
@@ -342,6 +424,7 @@ internal sealed class BrowserForm : Form
         if (!t.Music && !t.Overview && t.Url.StartsWith("http") && !t.Url.Contains(Pages.Host)) _closed.Push(t.Url);
         bool wasCur = i == _cur;
         _tabs.RemoveAt(i);
+        foreach (var o in _tabs) if (o.Opener == t) o.Opener = null;
         try { t.C.Close(); } catch { }
         if (!_tabs.Any(x => !x.Overview)) { foreach (var o in _tabs.ToList()) { try { o.C.Close(); } catch { } } _tabs.Clear(); _cur = -1; _ = NewTab(Pages.Start); return; }
         if (i < _cur || (wasCur && _cur >= _tabs.Count)) _cur--;
@@ -373,11 +456,37 @@ internal sealed class BrowserForm : Form
         if (ov != null) CloseTab(ov);
     }
 
+    bool _started;
+    readonly List<string> _waiting = new(); // links that came in while the browser was still starting
+
+    /// <summary>One of the browser's own pages: the tab that shows it already, or a new one that B closes again.</summary>
+    async void OpenOwn(string page)
+    {
+        var url = "https://" + Pages.Host + "/" + page;
+        var have = Real.FirstOrDefault(t => t.Url == url);
+        if (have != null) { if (have != Cur) { have.Opener = Cur?.Overview == true ? _overviewFrom : Cur; Select(_tabs.IndexOf(have)); } have.W.Reload(); return; }
+        var from = Cur?.Overview == true ? _overviewFrom : Cur;
+        var nt = await NewTab(url);
+        nt.Opener = from != null && _tabs.Contains(from) ? from : null;
+    }
+
+    /// <summary>B: back a page, or out of a tab the browser opened for one of its own pages.</summary>
+    void GoBack(Tab? t)
+    {
+        if (t == null) return;
+        if (t.W.CanGoBack) { t.W.GoBack(); return; }
+        if (t.Opener is not { } to || !_tabs.Contains(to)) return;
+        t.Opener = null;
+        Select(_tabs.IndexOf(to));
+        if (t.Url.Contains(Pages.Host)) CloseTab(t);
+    }
+
     public void OpenFromOutside(string url)
     {
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
-        if (!string.IsNullOrEmpty(url)) _ = NewTab(Store.ToUrl(url));
+        if (string.IsNullOrEmpty(url)) return;
+        if (_started) _ = NewTab(Store.ToUrl(url)); else _waiting.Add(Store.ToUrl(url));
     }
 
     // ------------------------------------------------------------------ keys
@@ -385,6 +494,13 @@ internal sealed class BrowserForm : Form
     [DllImport("user32.dll")] static extern short GetKeyState(int vk);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     static bool Down(int vk) => (GetKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>Ctrl+T: a new tab, ready for you to type where to go.</summary>
+    async Task TypeInNewTab()
+    {
+        var t = await NewTab(Pages.Start);
+        if (!IsDisposed && Cur == t) BeginEdit();
+    }
 
     /// <summary>Browser shortcuts; the controller layer sends these. True when handled here.</summary>
     bool Shortcut(int vk)
@@ -397,7 +513,7 @@ internal sealed class BrowserForm : Form
             {
                 case 0x41 when shift: ToggleOverview(); return true;                                     // Ctrl+Shift+A: tab switcher
                 case 0x54 when shift: if (_closed.Count > 0) _ = NewTab(_closed.Pop()); return true;   // Ctrl+Shift+T
-                case 0x54: _ = NewTab(Pages.Start); return true;                                         // Ctrl+T
+                case 0x54: _ = TypeInNewTab(); return true;                                              // Ctrl+T
                 case 0x57: case 0x73: if (t != null) CloseTab(t); return true;                           // Ctrl+W / Ctrl+F4
                 case 0x09: Step(shift ? -1 : 1); return true;  // Ctrl+Tab (LB/RB)
                 case 0x22: Step(1); return true;                // Ctrl+PgDn
@@ -405,9 +521,9 @@ internal sealed class BrowserForm : Form
                 case 0x4C: BeginEdit(); return true;                                                     // Ctrl+L
                 case 0x52: t?.W.Reload(); return true;                                                   // Ctrl+R
                 case 0x44: ToggleBookmark(); return true;                                                // Ctrl+D
-                case 0x48: _ = NewTab("https://browser.switcher/history"); return true;                 // Ctrl+H
-                case 0x4A: _ = NewTab("https://browser.switcher/downloads"); return true;               // Ctrl+J
-                case 0x4F when shift: _ = NewTab("https://browser.switcher/bookmarks"); return true;    // Ctrl+Shift+O
+                case 0x48: OpenOwn("history"); return true;                 // Ctrl+H
+                case 0x4A: OpenOwn("downloads"); return true;               // Ctrl+J
+                case 0x4F when shift: OpenOwn("bookmarks"); return true;    // Ctrl+Shift+O
                 case 0x30: case 0x60: if (t != null) { t.Zoom = Store.Prefs.Zoom; t.C.ZoomFactor = t.Zoom; Toast($"Zoom {t.Zoom * 100:0}%"); } return true;
                 case 0xBB: case 0x6B: Zoom(+1); return true;                                             // Ctrl +
                 case 0xBD: case 0x6D: Zoom(-1); return true;                                             // Ctrl -
@@ -418,7 +534,7 @@ internal sealed class BrowserForm : Form
         if (t?.Overview == true && ((alt && vk == 0x25) || vk is 0xA6 or 0x1B)) { CloseOverview(null); return true; } // B leaves the tab switcher
         if (alt && !ctrl)
         {
-            if (vk == 0x25) { if (t?.W.CanGoBack == true) t.W.GoBack(); return true; }
+            if (vk == 0x25) { GoBack(t); return true; }
             if (vk == 0x27) { if (t?.W.CanGoForward == true) t.W.GoForward(); return true; }
             if (vk == 0x44) { BeginEdit(); return true; }
             if (vk == 0x24) { t?.W.Navigate(Pages.Start); return true; }
@@ -426,7 +542,7 @@ internal sealed class BrowserForm : Form
         }
         switch (vk)
         {
-            case 0xA6: if (t?.W.CanGoBack == true) t.W.GoBack(); return true;    // browser back key
+            case 0xA6: GoBack(t); return true;    // browser back key
             case 0xA7: if (t?.W.CanGoForward == true) t.W.GoForward(); return true;
             case 0xA8: case 0x74: t?.W.Reload(); return true;                      // F5
             case 0xAC: t?.W.Navigate(Pages.Start); return true;                    // browser home key
@@ -486,6 +602,7 @@ internal sealed class BrowserForm : Form
         if (!_editing) return;
         _editing = false;
         _addr.Visible = false;
+        if (BarH == 0) Relayout();
         Cur?.C.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
         Invalidate();
     }
@@ -531,15 +648,15 @@ internal sealed class BrowserForm : Form
         switch (m.Split(':')[0])
         {
             case "address": BeginEdit(); break;
-            case "tab": if (int.TryParse(m[4..], out var ti)) { var list = Real.ToList(); CloseOverview(ti < list.Count ? list[ti] : null); } break;
-            case "closetab": if (int.TryParse(m[9..], out var xi)) { var list = Real.ToList(); if (xi < list.Count) { if (list[xi] == _overviewFrom) _overviewFrom = null; CloseTab(list[xi]); } if (_tabs.Contains(t)) Refresh(); } break;
+            case "tab": if (int.TryParse(m[4..], out var ti)) { var to = Real.FirstOrDefault(x => x.Id == ti); if (to != null) CloseOverview(to); else Refresh(); } break;
+            case "closetab": if (int.TryParse(m[9..], out var xi)) { if (Real.FirstOrDefault(x => x.Id == xi) is { } gone) { if (gone == _overviewFrom) _overviewFrom = null; CloseTab(gone); } if (_tabs.Contains(t)) Refresh(); } break;
             case "newtab": CloseOverview(null); _ = NewTab(Pages.Start); break;
-            case "unbookmark": if (int.TryParse(m[11..], out var bi) && bi < Store.Bookmarks.Count) { Store.Bookmarks.RemoveAt(bi); Store.SaveBookmarks(); Refresh(); } break;
+            case "unbookmark": if (Store.Bookmarks.FindIndex(b => b.Url == m[11..]) is >= 0 and var bi) { Store.Bookmarks.RemoveAt(bi); Store.SaveBookmarks(); } Refresh(); break;
             case "clearhistory": Store.History.Clear(); Store.SaveHistorySoon(); Toast("History cleared"); Refresh(); break;
             case "openfile": if (int.TryParse(m[9..], out var oi) && oi < Downloads.Count) Shell(Downloads[oi].Path); break;
             case "showfile": if (int.TryParse(m[9..], out var si) && si < Downloads.Count) { try { Process.Start("explorer.exe", "/select,\"" + Downloads[si].Path + "\""); } catch { } } break;
             case "canceldl": if (int.TryParse(m[9..], out var ci) && ci < Downloads.Count) { try { Downloads[ci].Op?.Cancel(); } catch { } Refresh(); } break;
-            case "toggleads": Store.Prefs.AdBlock = !Store.Prefs.AdBlock; Store.SavePrefs(); Refresh(); break;
+            case "toggleads": Store.Prefs.AdBlock = !Store.Prefs.AdBlock; Store.SavePrefs(); foreach (var at in _tabs) _ = YouTubeSkipper(at); Refresh(); break;
             case "search": Store.Prefs.Search = m[7..]; Store.SavePrefs(); Refresh(); break;
             case "zoom":
                 if (double.TryParse(m[5..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var z))
@@ -588,11 +705,12 @@ internal sealed class BrowserForm : Form
 
     async Task RunMusic(string json, string action)
     {
+        if (action == "play" && Cur?.Overview == true) CloseOverview(null); // it closes anyway: then the place to go back to stays right
         var tab = _tabs.FirstOrDefault(t => t.Music);
         if (action != "play") { if (tab != null) PostMusic(tab, json); return; }
         if (tab == null)
         {
-            if (!Directory.Exists(Store.Prefs.MusicFolder)) return;
+            if (!HasPlayer) return;
             int back = _cur;
             _pendingMusic = json;
             tab = await NewTab(MusicUrl, false, 0, true);
@@ -625,8 +743,12 @@ internal sealed class BrowserForm : Form
         if (Cur?.Music == true && i < _tabs.Count) Select(i);
     }
 
+    /// <summary>The music player is a page of your own in the music folder; the browser doesn't come with one.</summary>
+    public static bool HasPlayer => File.Exists(Path.Combine(Store.Prefs.MusicFolder, "player.html"));
+
     async Task ShowMusic()
     {
+        if (!HasPlayer) { Toast("No music player in " + Store.Prefs.MusicFolder); return; }
         var tab = _tabs.FirstOrDefault(t => t.Music) ?? await NewTab(MusicUrl, false, 0, true);
         Select(_tabs.IndexOf(tab));
     }
@@ -655,6 +777,7 @@ internal sealed class BrowserForm : Form
 
     void Tick()
     {
+        if (_reviving) return;
         WriteDownloading();
         _spin++;
         if (!_engineSeen && AdEngine.Current != null)
@@ -664,7 +787,7 @@ internal sealed class BrowserForm : Form
             foreach (var t in _tabs.Where(x => x.PageHost.Length > 0)) { t.ScriptHost = ""; _ = PageScript(t, t.PageHost, true); }
         }
         if (Cur?.Loading == true || _tabs.Any(t => t.Loading)) InvalidateBar();
-        if (_toast != null && Environment.TickCount64 > _toastUntil) { _toast = null; InvalidateBar(); }
+        if (_toast != null && Environment.TickCount64 > _toastUntil) { _toast = null; InvalidateBar(); ShowNote(); }
         if (_returnTo >= 0 && Environment.TickCount64 > _returnBy) GoBackFromMusic();
         if (_spin % 8 == 0) { MusicTick(); InvalidateBar(); }
         if (_spin % 8 == 4 && Theme.Follow()) // the switcher changed its look
@@ -678,7 +801,7 @@ internal sealed class BrowserForm : Form
 
     void SaveSession()
     {
-        if (_shot != null) return;
+        if (_shot != null || !_started) return; // closed while starting: the list from last time stays
         _sessionDirty = false;
         var keep = _tabs.Where(t => !t.Music && !t.Overview && t.Url.StartsWith("http")).ToList();
         Store.Prefs.Session = keep.Select(t => t.Url).ToList();
@@ -688,12 +811,15 @@ internal sealed class BrowserForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        SaveSession();
+        if (!_reviving) SaveSession();
         Store.Flush(true);
         base.OnFormClosing(e);
     }
 
-    void Toast(string t) { _toast = t.Length == 0 ? null : t; _toastUntil = Environment.TickCount64 + 3200; InvalidateBar(); }
+    void Toast(string t) { _toast = t.Length == 0 ? null : t; _toastUntil = Environment.TickCount64 + 3200; InvalidateBar(); ShowNote(); }
+    readonly Note _note = new();
+    /// <summary>With the bar hidden, messages show over the page.</summary>
+    void ShowNote() { if (IsHandleCreated && !IsDisposed && _shot == null) _note.Say(this, BarH == 0 ? _toast : null, _s); }
     void InvalidateBar() { if (IsHandleCreated) Invalidate(new Rectangle(0, 0, ClientSize.Width, (int)Math.Max(BarH, 1) + 1)); }
 
     static string Domain(string url) { try { return new Uri(url).Host.Replace("www.", ""); } catch { return url; } }

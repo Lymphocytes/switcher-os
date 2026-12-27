@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks how updates are found, downloaded and put in place, without Windows: dotnet run -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>CA1416</NoWarn></PropertyGroup>
+  <ItemGroup><Compile Include="..\SC2Switcher\Updating\*.cs" /></ItemGroup>
+</Project>

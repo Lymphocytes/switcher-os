@@ -8,6 +8,8 @@ namespace SC2Switcher.Shell.Hub;
 internal static class QuickSettings
 {
     public static bool? Wifi, Bluetooth, NightLight;
+    /// <summary>Wi-Fi and Bluetooth have been looked for: one that's still unknown isn't on this PC.</summary>
+    public static bool Loaded;
     public static bool Airplane => Wifi == false && Bluetooth != true;
     public static float? Brightness;
     const string Toasts = @"HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications";
@@ -26,6 +28,7 @@ internal static class QuickSettings
                 Bluetooth = radios.Where(r => r.Kind == RadioKind.Bluetooth).Select(r => (bool?)(r.State == RadioState.On)).FirstOrDefault();
             }
             catch { }
+            Loaded = true;
             try { NightLight = Settings.NightLight.IsOn(); } catch { }
             try { Brightness = DisplayApi.Brightness(); } catch { }
             Volatile.Write(ref _busy, 0);
@@ -33,7 +36,25 @@ internal static class QuickSettings
         });
     }
 
-    public static void SetRadio(RadioKind? kind, bool on)
+    /// <summary>Airplane mode: off and on again, but what you had already turned off yourself stays off.</summary>
+    public static void SetAirplane(bool on)
+    {
+        var cfg = Hub.Engine?.Config;
+        if (on && cfg != null)
+        {
+            var off = new List<string>();
+            if (Wifi == false) off.Add(nameof(RadioKind.WiFi));
+            if (Bluetooth == false) off.Add(nameof(RadioKind.Bluetooth));
+            cfg.OffBeforeAirplane = off; cfg.Save();
+        }
+        var stay = on || cfg == null ? new List<string>() : cfg.OffBeforeAirplane;
+        if (!on && cfg != null && stay.Count > 0) { cfg.OffBeforeAirplane = new(); cfg.Save(); }
+        if (Wifi != null) Wifi = !on && !stay.Contains(nameof(RadioKind.WiFi));
+        if (Bluetooth != null) Bluetooth = !on && !stay.Contains(nameof(RadioKind.Bluetooth));
+        SetRadio(null, !on, stay);
+    }
+
+    public static void SetRadio(RadioKind? kind, bool on, List<string>? except = null)
     {
         Task.Run(async () =>
         {
@@ -42,6 +63,7 @@ internal static class QuickSettings
                 var radios = await Radio.GetRadiosAsync();
                 foreach (var r in radios)
                     if (kind == null ? r.Kind is RadioKind.WiFi or RadioKind.Bluetooth or RadioKind.MobileBroadband : r.Kind == kind)
+                    if (except?.Contains(r.Kind.ToString()) != true)
                         await r.SetStateAsync(on ? RadioState.On : RadioState.Off);
             }
             catch (Exception e) { Program.Trace("quick: radio " + e.Message); }

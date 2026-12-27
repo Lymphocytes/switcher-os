@@ -6,7 +6,7 @@ namespace SC2Switcher.Shell;
 
 /// <summary>
 /// The controller's keyboard: staggered QWERTY with number hints on the top row, a symbols page and a wide space bar.
-/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock), RB ?123, ≡ Enter, B closes.
+/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock) or more symbols, RB ?123, ≡ Enter, B closes.
 /// In live mode every key goes straight to the app in front (like a real keyboard); otherwise the text is collected
 /// and returned when Enter is pressed.
 /// </summary>
@@ -26,22 +26,27 @@ internal sealed class OnScreenKeyboard
     public bool Live { get; set; }
     /// <summary>Show what's typed above the keys (off when the screen has its own box for it).</summary>
     public bool Strip { get; set; } = true;
+    /// <summary>Show dots instead of what's typed (a password box).</summary>
+    public bool Secret { get; set; }
+    /// <summary>Another text box has the focus: what was typed in the last one is gone from the strip.</summary>
+    public void NextBox() { _text = ""; _repaint(); }
     /// <summary>What has been typed so far.</summary>
     public string Text => _text;
     string _prompt = "", _text = "";
     int _row, _col;
-    bool _shift, _caps, _symbols;
+    bool _shift, _caps, _symbols, _more;
     long _shiftAt;
     List<List<Key>> _rows = new();
 
     public OnScreenKeyboard(Action repaint) { _repaint = repaint; Build(); }
 
-    public void Open(string prompt, string text)
+    /// <param name="capital">Start an empty box with a capital letter (not for a password).</param>
+    public void Open(string prompt, string text, bool capital = true)
     {
         _prompt = prompt; _text = text; IsOpen = true;
-        _symbols = false; _caps = false; _shift = text.Length == 0 && !Live; // capitalise the first letter like a phone, for our own boxes
+        _symbols = false; _caps = false; _shift = capital && text.Length == 0 && !Live; _shiftAt = 0; // capitalise the first letter like a phone, for our own boxes
         Build();
-        _row = Live ? 2 : 1; _col = 0;
+        _row = Live ? 2 : 1; _col = 0; _more = false;
     }
 
     public void Close() => IsOpen = false;
@@ -71,10 +76,11 @@ internal sealed class OnScreenKeyboard
         }
         else
         {
-            rows.Add("1234567890".Select(ch => K(ch.ToString())).ToList());
-            rows.Add("@#$_&-+()/".Select(ch => K(ch.ToString())).ToList());
-            var r3 = new List<Key> { new() { Label = "=\\<", Out = "{more}", W = 1.5f, Fn = true } };
-            r3.AddRange("*\"':;!?".Select(ch => K(ch.ToString())));
+            // two pages: together with the letters they hold every character on a US keyboard, so any password can be typed
+            rows.Add((_more ? "~`|^=%<>{}" : "1234567890").Select(ch => K(ch.ToString())).ToList());
+            rows.Add((_more ? "[]\\£€¥¢§°•" : "@#$_&-+()/").Select(ch => K(ch.ToString())).ToList());
+            var r3 = new List<Key> { new() { Label = _more ? "123" : "=\\<", Out = "{more}", W = 1.5f, Fn = true } };
+            r3.AddRange((_more ? "©®™×÷¿¡" : "*\"':;!?").Select(ch => K(ch.ToString())));
             r3.Add(new() { Label = "⌫", Out = "{bksp}", W = 1.5f, Fn = true });
             rows.Add(r3);
         }
@@ -102,7 +108,7 @@ internal sealed class OnScreenKeyboard
             case NavKey.Down: MoveRow(1); break;
             case NavKey.X: return Press("{bksp}");
             case NavKey.Y: return Press(" ");
-            case NavKey.LB: return Press("{shift}");
+            case NavKey.LB: return Press(_symbols ? "{more}" : "{shift}");
             case NavKey.RB: return Press("{sym}");
             case NavKey.Menu: return Press("{enter}");
             case NavKey.B: IsOpen = false; break;
@@ -136,7 +142,9 @@ internal sealed class OnScreenKeyboard
     /// <summary>A letter from a real keyboard goes straight into the text, exactly as typed.</summary>
     public void Type(char c) { if (!IsOpen || Live) return; _text += c; if (_shift && !_caps) { _shift = false; Build(); } _repaint(); }
     /// <summary>Backspace on a real keyboard.</summary>
-    public void Erase() { if (!IsOpen || Live) return; if (_text.Length > 0) _text = _text[..^1]; _repaint(); }
+    public void Erase() { if (!IsOpen || Live) return; DropLast(); _repaint(); }
+    /// <summary>Takes away the last character; an emoji is two chars and goes whole.</summary>
+    void DropLast() { if (_text.Length > 0) _text = _text[..^(_text.Length > 1 && char.IsSurrogatePair(_text[^2], _text[^1]) ? 2 : 1)]; }
 
     string? Press(string o)
     {
@@ -144,20 +152,20 @@ internal sealed class OnScreenKeyboard
         {
             case "{shift}":
                 long now = Environment.TickCount64;
-                if (_caps) { _caps = false; _shift = false; }
-                else if (_shift && now - _shiftAt < 600) { _caps = true; _shift = false; }
+                if (_caps) { _caps = false; _shift = false; now = 0; }
+                else if (now - _shiftAt < 600) { _caps = true; _shift = false; } // also when the box started with a capital, where the first press turned it off
                 else _shift = !_shift;
                 _shiftAt = now;
                 Build();
                 break;
-            case "{sym}": _symbols = !_symbols; Build(); break;
-            case "{more}": break;
+            case "{sym}": _symbols = !_symbols; _more = false; Build(); break;
+            case "{more}": _more = !_more; Build(); break;
             case "{emoji}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.Emoji(); return "";
             case "{clip}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.ClipboardHistory(); return "";
             case "{voice}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.VoiceTyping(); return "";
-            case "{tab}": if (Live) Input.Combo(0x09); break;
+            case "{tab}": if (Live) { Input.Combo(0x09); _text = ""; Secret = true; } break; // dots until it's known what kind of box comes next
             case "{bksp}":
-                if (_text.Length > 0) _text = _text[..^1];
+                DropLast();
                 if (Live) Input.Combo(0x08);
                 break;
             case "{enter}":
@@ -168,7 +176,8 @@ internal sealed class OnScreenKeyboard
             default:
                 _text += o;
                 if (Live) Input.TypeText(o);
-                if (_shift && !_caps) { _shift = false; Build(); }
+                _shiftAt = 0;
+                if (_shift && !_caps && o != " ") { _shift = false; Build(); } // a capital can still follow a space
                 break;
         }
         _repaint();
@@ -199,7 +208,7 @@ internal sealed class OnScreenKeyboard
             float my = top + 38 * u, x = left;
             var pf = Theme.T(26 * u); var tf = Theme.T(32 * u, true);
             if (_text.Length == 0) { Theme.Line(g, _prompt, pf, L.Mist, x + 14 * u, my); }
-            string shown = _text;
+            string shown = Secret ? new string('\u2022', _text.Length) : _text;
             while (shown.Length > 4 && Theme.Width(g, shown, tf) > 1600 * u) shown = shown[Math.Max(1, shown.Length / 12)..];
             if (shown.Length > 0) { Theme.Line(g, shown, tf, L.Text, x, my); x += Theme.Width(g, shown, tf) + 3 * u; }
             using (var cb = new SolidBrush(L.Go)) g.FillRectangle(cb, x, my - 20 * u, 4 * u, 40 * u);
@@ -224,9 +233,11 @@ internal sealed class OnScreenKeyboard
         }
         if (picked != null) DrawKey(g, picked, RectangleF.Inflate(picked.R, 9 * u, 6 * u), u, true);
 
-        if (!Live && Kit.Keys && !Kit.Mouse)   // a real keyboard is in use: it types by itself, and Enter finishes
+        if (Live && Kit.Keys)                  // a real keyboard's keys go to the app, so only the mouse and Esc do something here
+            Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", Kit.Mouse ? "Type" : null), ("B", "Close"));
+        else if (!Live && Kit.Keys && !Kit.Mouse)   // a real keyboard is in use: it types by itself, and Enter finishes
             Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Done"), ("B", "Close"));
-        else Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", "Shift"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
+        else Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", !_symbols ? "Shift" : _more ? "Numbers" : "More symbols"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
     }
 
     void DrawKey(Graphics g, Key k, RectangleF r, float u, bool sel)
@@ -246,7 +257,7 @@ internal sealed class OnScreenKeyboard
 /// The controller keyboard as its own always-on-top panel that never takes focus, so keys go to the app underneath.
 /// One instance is shared by Brave and by text boxes in any other app.
 /// </summary>
-internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
+internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOverlayNav
 {
     public static ControllerKeyboard? Instance;
     readonly Engine _engine;
@@ -254,6 +265,7 @@ internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
     public event Action? Closed;
 
     public bool NavOpen => Visible;
+    public bool HoldX => true;
 
     public ControllerKeyboard(Engine engine)
     {
@@ -264,7 +276,46 @@ internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
         TopMost = true;
         BackColor = Theme.L.Panel;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // the same key twice quickly is two letters
         _kb = new OnScreenKeyboard(Invalidate) { Live = true };
+        _look.Tick += (_, _) => Look();
+    }
+
+    // While it's open: is it a password box, and is it still the same box? Asked here because the pop-up can be off or the box picked by the browser controls.
+    readonly System.Windows.Forms.Timer _look = new() { Interval = 250 };
+    int _asking, _opened; bool _placed; string _box = "";
+
+    void Look()
+    {
+        if (Interlocked.Exchange(ref _asking, 1) != 0) return; // the last question isn't answered yet
+        int opened = _opened;
+        Task.Run(() =>
+        {
+            try
+            {
+                var (_, pid, key) = Uia.FocusInfo();
+                bool secret = Uia.FocusIsPassword; var rect = Uia.LastFocusRect;
+                if (pid != 0 && pid != Environment.ProcessId) BeginInvoke(() => { if (Visible && opened == _opened) Looked(key, secret, rect); });
+            }
+            catch { }
+            finally { Volatile.Write(ref _asking, 0); }
+        });
+    }
+
+    void Looked(string key, bool secret, Rectangle rect)
+    {
+        if (_box.Length > 0 && key != _box) _kb.NextBox();
+        _box = key;
+        if (_kb.Secret != secret) { _kb.Secret = secret; Invalidate(); }
+        if (!_placed) { _placed = true; var at = Place(rect); if (at != Bounds) Bounds = at; }
+    }
+
+    /// <summary>Along the bottom, or at the top when the text box is low on the screen and would be hidden.</summary>
+    Rectangle Place(Rectangle box)
+    {
+        var b = Screen.PrimaryScreen!.Bounds; int h = (int)(OnScreenKeyboard.Units * _u);
+        bool top = box.Height > 0 && box.Height < b.Height / 2 && box.Bottom > b.Bottom - h - 10 && box.Top > b.Top + h;
+        return top ? new Rectangle(b.Left, b.Top, b.Width, h) : new Rectangle(b.Left, b.Bottom - h, b.Width, h);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -275,22 +326,22 @@ internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
 
     public void Open(string prompt)
     {
-        var b = Screen.PrimaryScreen!.Bounds;
-        _u = Kit.Unit(b.Size); int h = (int)(OnScreenKeyboard.Units * _u);
-        // a text box low on the screen would be hidden: put the keyboard at the top instead
-        var fr = Uia.LastFocusRect;
-        bool top = fr.Height > 0 && fr.Height < b.Height / 2 && fr.Bottom > b.Bottom - h - 10 && fr.Top > b.Top + h;
-        Bounds = top ? new Rectangle(b.Left, b.Top, b.Width, h) : new Rectangle(b.Left, b.Bottom - h, b.Width, h);
+        _u = Kit.Unit(Screen.PrimaryScreen!.Bounds.Size);
+        // With the pop-up off nobody has kept track of the box: Look finds it and moves the keyboard if needed.
+        Bounds = Place(_engine.Config.AutoKeyboard ? Uia.LastFocusRect : Rectangle.Empty);
+        _opened++; _placed = false; _box = ""; _kb.Secret = false;
         _kb.Open(prompt, "");
         if (!Visible) Show();
         Win.SetWindowPos(Handle, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE | Win.SWP_SHOWWINDOW);
         _engine.PushNav(this);
         Invalidate();
+        Look(); _look.Start();
     }
 
     public void CloseKeyboard()
     {
         if (!Visible) return;
+        _look.Stop();
         _kb.Close();
         _engine.PopNav(this);
         Hide();
@@ -310,5 +361,5 @@ internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
         Theme.Setup(e.Graphics);
         _kb.Paint(e.Graphics, new Rectangle(0, 0, Width, Height), _u);
     }
-    protected override void OnMouseClick(MouseEventArgs e) { if (_kb.Click(e.Location) && !_kb.IsOpen) CloseKeyboard(); }
+    protected override void OnMouseClick(MouseEventArgs e) { if (e.Button == MouseButtons.Right) { CloseKeyboard(); return; } if (_kb.Click(e.Location) && !_kb.IsOpen) CloseKeyboard(); }
 }

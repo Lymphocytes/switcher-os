@@ -2,7 +2,7 @@ using SC2Switcher.UI;
 
 namespace SC2Switcher.Shell;
 
-/// <summary>One search for everything: apps, settings, files in your folders and the web.
+/// <summary>One search for everything: games, apps, settings, files in your folders and the web.
 /// Results update as you type on the controller keyboard; close the keyboard to move through them.</summary>
 internal sealed class SearchScreen : ScreenForm
 {
@@ -10,6 +10,7 @@ internal sealed class SearchScreen : ScreenForm
     {
         public string Title = "", Sub = "", Kind = "", Glyph = "";
         public string? AppId;
+        public string Key => Kind + "|" + Title + "|" + Sub + "|" + AppId;
         public Action Run = () => { };
     }
 
@@ -24,12 +25,14 @@ internal sealed class SearchScreen : ScreenForm
     long _typedAt;
     CancellationTokenSource? _fileScan;
     List<Hit> _files = new();
+    List<Game> _games = new();
+    bool _noApps;          // the results were made while the app list was still being read
 
     public SearchScreen(Engine engine, Action<string> openSettings, Action<string?> openBrowser) : base(engine, "Search")
     {
         _openSettings = openSettings; _openBrowser = openBrowser; _list = new ListMotion(M, "hits");
         _kb = new OnScreenKeyboard(Invalidate) { Strip = false };
-        IconCache.Changed += () => Later(Invalidate);
+        IconCache.Changed += () => Later(() => { if (_noApps && IconCache.Apps() != null) Requery(scan: false); Invalidate(); }); // the app list is there now
         _tick.Tick += (_, _) =>
         {
             if (_kb.IsOpen) _query = _kb.Text;
@@ -43,8 +46,9 @@ internal sealed class SearchScreen : ScreenForm
     public void Open()
     {
         IconCache.RefreshApps();
+        Task.Run(() => GameLibrary.Load(_engine.Config)).ContinueWith(t => { if (t.IsCompletedSuccessfully) Later(() => { _games = t.Result; Requery(scan: false); }); });
         _query = ""; _shown = "\0"; _sel = 0;
-        _kb.Open("Search apps, settings, files and the web", "");
+        _kb.Open("Search games, apps, settings, files and the web", "");
         Requery();
         OpenScreen(); M.From("kb", 0);
         _tick.Start();
@@ -83,8 +87,9 @@ internal sealed class SearchScreen : ScreenForm
 
     void Requery(bool scan = true)
     {
-        _shown = _query;
-        int keepSel = _sel;
+        if (scan) _shown = _query;
+        else if (_query != _shown) return; // still typing: the next search has it all
+        var picked = _sel < _hits.Count ? _hits[_sel].Key : null;
         var q = _query.Trim();
         var list = new List<Hit>();
         if (q.Length == 0)
@@ -95,7 +100,14 @@ internal sealed class SearchScreen : ScreenForm
         bool Match(string text) { var t = text.ToLowerInvariant(); return words.All(w => t.Contains(w)); }
         int Score(string name) { var n = name.ToLowerInvariant(); return n.StartsWith(words[0]) ? 0 : n.Contains(" " + words[0]) ? 1 : 2; }
 
-        var apps = (IconCache.Apps() ?? new List<AppEntry>()).Where(a => Match(a.Name)).OrderBy(a => Score(a.Name)).ThenBy(a => a.Name.Length).Take(8);
+        foreach (var gm in _games.Where(g => Match(g.Name)).OrderBy(g => Score(g.Name)).ThenBy(g => g.Name.Length).Take(8))
+        {
+            var g = gm;
+            list.Add(new Hit { Title = g.Name, Sub = g.Source == "Custom" ? "" : Launchers.Find(g.Source)?.Name ?? g.Source, Kind = "Game", Glyph = Theme.GlyphGame, Run = () => { CloseScreen(); GameLaunch.Play(g); } });
+        }
+        var known = IconCache.Apps();
+        _noApps = known == null;
+        var apps = (known ?? new List<AppEntry>()).Where(a => Match(a.Name)).OrderBy(a => Score(a.Name)).ThenBy(a => a.Name.Length).Take(8);
         foreach (var a in apps)
         {
             var id = a.Id;
@@ -109,7 +121,8 @@ internal sealed class SearchScreen : ScreenForm
         lock (_files) list.AddRange(_files.Where(f => Match(f.Title)).Take(8));
         list.Add(new Hit { Title = $"Search the web for \u201c{q}\u201d", Kind = "Web browser", Glyph = "\uE774", Run = () => { CloseScreen(); _openBrowser(q); } });
         _hits = list;
-        _sel = Math.Clamp(scan ? 0 : keepSel, 0, Math.Max(0, list.Count - 1));
+        // More results came in: stay on the one you're on, wherever it went.
+        _sel = scan || picked == null ? 0 : Math.Max(0, list.FindIndex(h => h.Key == picked));
         if (scan) StartFileScan(q);
         Invalidate();
     }
@@ -161,6 +174,8 @@ internal sealed class SearchScreen : ScreenForm
 
     // ------------------------------------------------------------------ input
 
+    public override bool HoldX => _kb.IsOpen;
+
     public override void Nav(NavKey k)
     {
         if (_kb.IsOpen)
@@ -178,7 +193,7 @@ internal sealed class SearchScreen : ScreenForm
             case NavKey.Up: _sel = Kit.Step(_sel, -1, n); break;
             case NavKey.Down: _sel = Kit.Step(_sel, 1, n); break;
             case NavKey.A: if (n > 0) { _engine.Haptic(); _hits[_sel].Run(); } return;
-            case NavKey.Y: _kb.Open("Search apps, settings, files and the web", _query); Invalidate(); return;
+            case NavKey.Y: _kb.Open("Search games, apps, settings, files and the web", _query); Invalidate(); return;
             case NavKey.B: CloseScreen(); return;
         }
         if (old != _sel) { _engine.Haptic(); Invalidate(); }
@@ -200,6 +215,8 @@ internal sealed class SearchScreen : ScreenForm
         base.OnKeyDown(e);
     }
 
+    protected override void OnMouseDoubleClick(MouseEventArgs e) { if (_kb.IsOpen) OnMouseClick(e); }
+
     protected override void OnMouseClick(MouseEventArgs e)
     {
         if (_kb.IsOpen) { if (_kb.Click(e.Location)) { _query = _kb.Text; _typedAt = Environment.TickCount64; Invalidate(); return; } }
@@ -210,7 +227,7 @@ internal sealed class SearchScreen : ScreenForm
     public void RenderPreview(string folder, string query)
     {
         IconCache.RefreshApps(); Thread.Sleep(300);
-        _query = query; _kb.Open("", query);
+        _query = _shown = query; _kb.Open("", query);
         Requery(scan: false);
         Shot(Path.Combine(folder, "search-typing.png"));
         _kb.Close(); _sel = 1;
@@ -223,11 +240,11 @@ internal sealed class SearchScreen : ScreenForm
     {
         Kit.Header(g, u, Width, "Search", _engine);
         float kb = M.To("kb", _kb.IsOpen ? 1 : 0, 240);
-        Kit.Field(g, new RectangleF(96 * u, 168 * u, Width - 192 * u, 92 * u), u, _query, "Apps, settings, files and the web", kb, _kb.IsOpen);
+        Kit.Field(g, new RectangleF(96 * u, 168 * u, Width - 192 * u, 92 * u), u, _query, "Games, apps, settings, files and the web", kb, _kb.IsOpen);
         var rows = _hits.Select(h => new RowLook
         {
             Title = h.Title, Sub = h.Sub, Value = h.Kind, Glyph = h.Glyph, Key = h.Title + h.Sub, Image = h.AppId != null ? IconCache.Get(h.AppId) : null,
-            Hue = h.Kind switch { "App" => Hue.Teal, "Settings" => Hue.Violet, "Folder" => Hue.Amber, "File" => Hue.Pink, _ => Hue.Blue },
+            Hue = h.Kind switch { "App" => Hue.Teal, "Game" => Hue.Green, "Settings" => Hue.Violet, "Folder" => Hue.Amber, "File" => Hue.Pink, _ => Hue.Blue },
         }).ToList();
         float bottom = _kb.IsOpen ? Height - 490 * u : Height - 128 * u;
         if (rows.Count > 0) Kit.List(g, u, _list, M, new RectangleF(74 * u, 286 * u, Width - 170 * u, bottom - 286 * u), rows, _sel, _rowHits, 92);

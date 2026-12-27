@@ -133,12 +133,16 @@ public sealed class PhoneSession : IDisposable
     {
         var id = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<Wire>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _jobs[id] = tcs;
+        _jobs[id] = tcs; if (t == "screen") _still[id] = true;
         args["t"] = t; args["job"] = id;
         Send(args);
-        try { return await Wait(tcs.Task, ms); }
+        try { var w = await Wait(tcs.Task, ms); if (t == "screen") _ = _gone.Task.ContinueWith(_ => w.Dispose()); return w; }
         catch { if (!_jobs.TryRemove(id, out _) && tcs.Task.IsCompletedSuccessfully) tcs.Task.Result.Dispose(); throw; }
+        finally { _still.TryRemove(id, out _); }
     }
+    /// <summary>The phone's screen sends nothing while its picture doesn't change, so silence there isn't a fault. The main connection notices when the phone is gone.</summary>
+    readonly ConcurrentDictionary<string, bool> _still = new();
+    internal bool CanBeStill(string id) => _still.ContainsKey(id);
     internal bool TakeJob(string id, Wire w) => _jobs.TryRemove(id, out var t) && t.TrySetResult(w);
 
     /// <summary>Quick packet to the phone: UDP when that works, otherwise the main connection.</summary>

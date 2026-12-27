@@ -10,6 +10,8 @@ internal struct RowLook
     public string? Value;
     public bool? On;          // a lever
     public float? Level;      // a slider
+    public bool Fixed;        // the slider only shows something, so it has no knob to move
+    public Action<RectangleF>? Slid; // told where the slider is, for the mouse
     public string? End;       // a small picture at the far right
     public bool Dim;          // can't be picked right now
     public string Key;        // names the lever, so it can swing
@@ -336,7 +338,8 @@ internal static partial class Kit
         if (it.Level is { } lv)
         {
             float sw = Math.Min(250 * u, r.Width * 0.34f);
-            Slider(g, new RectangleF(right - sw, cy - 6 * u, sw, 12 * u), m?.To("level " + (it.Key ?? it.Title), lv, 90) ?? lv, f); right -= sw + 28 * u;
+            var bar = new RectangleF(right - sw, cy - 6 * u, sw, 12 * u);
+            Slider(g, bar, m?.To("level " + (it.Key ?? it.Title), lv, 90) ?? lv, f, !it.Fixed); it.Slid?.Invoke(bar); right -= sw + 28 * u;
         }
         float w = right - x;
         if (string.IsNullOrEmpty(it.Sub)) Theme.Line(g, it.Title, Theme.T(title * u, true), chalk, new RectangleF(x, r.Y, w, r.Height));

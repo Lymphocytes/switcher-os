@@ -53,16 +53,17 @@ internal static class AdBlock
 (() => {
   if (!/(^|\.)youtube\.com$/.test(location.hostname) || window.__sbAds) return;
   window.__sbAds = true;
-  let muted = false;
+  let was = null; // sound and speed from before the ad
   setInterval(() => {
-    if (window.__sbAdsOff) return;
     const p = document.querySelector('.html5-video-player');
     const v = p && p.querySelector('video');
-    if (p && v && p.classList.contains('ad-showing')) {
-      if (!v.muted) { v.muted = true; muted = true; }
+    if (!window.__sbAdsOff && v && p.classList.contains('ad-showing')) {
+      if (!was) was = { muted: v.muted, rate: v.playbackRate };
+      v.muted = true;
       if (isFinite(v.duration) && v.duration > 0) v.currentTime = Math.max(0, v.duration - 0.1);
       v.playbackRate = 16;
-    } else if (v && muted) { v.muted = false; muted = false; v.playbackRate = 1; }
+    } else if (v && was) { v.muted = was.muted; v.playbackRate = was.rate; was = null; }
+    if (window.__sbAdsOff) return;
     document.querySelectorAll('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-overlay-close-button').forEach(b => b.click());
     document.querySelectorAll('ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,#masthead-ad,ytd-banner-promo-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,#player-ads,.ytd-merch-shelf-renderer,ytd-statement-banner-renderer')
       .forEach(e => { const item = e.closest('ytd-rich-item-renderer') || e; item.style.display = 'none'; });

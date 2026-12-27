@@ -108,11 +108,47 @@ internal static class ShellMode
     /// <summary>When something was last opened (so a moment of bare desktop while it starts isn't mistaken for "everything closed").</summary>
     public static long LastLaunch;
 
+    /// <summary>A program or file that was moved or deleted. Not one on a drive we can't see: this app runs as administrator, and
+    /// your own network drives aren't there for it, though Explorer can still open what's on them.</summary>
+    public static bool Missing(string? path) =>
+        path != null && !path.StartsWith(@"\\") && Path.IsPathFullyQualified(path) && !File.Exists(path) && !Directory.Exists(path) && Directory.Exists(Path.GetPathRoot(path));
+
+    public static void SayMissing(string name) => Say($"Can't find {name}. It may have been moved or deleted");
+
+    /// <summary>A short message over whatever is on screen.</summary>
+    static void Say(string text)
+    {
+        if (SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext) SC2Switcher.UI.Osd.Show(text);
+    }
+
+    static string NameOf(string target) => Path.IsPathRooted(target) ? Path.GetFileNameWithoutExtension(target) : "it";
+
+    static string? _waitingFor;
+
+    /// <summary>Store apps and Windows' own pages need the desktop. When game mode turned it off it takes a few seconds to come back:
+    /// that's waited for in the background, and then the app is opened. True when it is being waited for.</summary>
+    static bool AfterDesktop(string target, Action open)
+    {
+        if (WindowsParts.Explorer.TrayThere || !WindowsParts.NeedsDesktop(target)) return false;
+        if (SynchronizationContext.Current is not { } ui) { WindowsParts.DesktopFor(target); return false; }
+        if (_waitingFor == target) return true; // pressed again while waiting
+        _waitingFor = target;
+        Say("Getting Windows ready to open it. This takes a few seconds");
+        Task.Run(() =>
+        {
+            try { WindowsParts.DesktopFor(target); } catch (Exception e) { Program.Trace("launch: desktop " + e.Message); }
+            ui.Post(_ => { if (_waitingFor != target) return; _waitingFor = null; open(); }, null); // only what you picked last
+        });
+        return true;
+    }
+
     public static void Launch(string target, string args = "", string? dir = null)
     {
         if (Simulator.Blocks(target)) return;
+        if (Missing(target)) { Program.Trace("launch: not there: " + target); SayMissing(Path.GetFileNameWithoutExtension(target)); return; }
         LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + target);
+        WindowFit.RefreshGames();
         if (OpenSteam != null && string.IsNullOrEmpty(args) && string.Equals(Path.GetFileName(target), "steam.exe", StringComparison.OrdinalIgnoreCase)) { OpenSteam(); return; }
         // Folders and File Explorer open in the built-in file manager.
         if (OpenFiles != null && string.IsNullOrEmpty(args))
@@ -121,9 +157,15 @@ internal static class ShellMode
             if (!target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(target)) { OpenFiles(target); return; }
         }
         // This app runs as administrator, so it never starts a program itself: the desktop, the starter or your own sign-in token does.
-        if (!WindowsParts.Explorer.TrayThere && WindowsParts.NeedsDesktop(target)) WindowsParts.DesktopFor(target);
+        if (!AfterDesktop(target, () => Start(target, args, dir))) Start(target, args, dir);
+    }
+
+    static void Start(string target, string args, string? dir)
+    {
         if (string.IsNullOrEmpty(args) && WindowsParts.Explorer.TrayThere)
         {
+            // Older games look for their files in the folder they're started from: "explorer.exe <program>" can't be told which that is.
+            if (!string.IsNullOrEmpty(dir) && Path.GetExtension(target).ToLowerInvariant() is ".exe" or ".bat" or ".cmd" or ".com" && ThroughDesktop(target, "", dir)) return;
             try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = false }); return; }
             catch (Exception e) { Program.Trace("launch: not through Explorer (" + e.GetType().Name + ")"); }
         }
@@ -133,7 +175,9 @@ internal static class ShellMode
     static void StartAsYou(string target, string args, string? dir)
     {
         if (LaunchViaBroker(target, args, dir)) return;
-        if (!Unelevated.Start(target, args, dir)) Program.Trace("launch: couldn't start " + target + " as you, so it wasn't started");
+        if (Unelevated.Start(target, args, dir)) return;
+        Program.Trace("launch: couldn't start " + target + " as you, so it wasn't started");
+        Say($"Couldn't open {NameOf(target)}");
     }
 
     /// <summary>
@@ -141,24 +185,29 @@ internal static class ShellMode
     /// so apps start as a normal user even when Explorer isn't running. False if the service isn't there.
     /// </summary>
     /// <summary>Starts a program with arguments as you, not as administrator: File Explorer's desktop is asked to do it, since it runs as you.</summary>
-    public static void LaunchAs(string exe, string args, string? dir = null)
+    /// <remarks>quiet: it starts without a window, so it doesn't count as an app that is being opened.</remarks>
+    public static void LaunchAs(string exe, string args, string? dir = null, bool quiet = false)
     {
         if (args.Length == 0) { Launch(exe, "", dir); return; }
         if (Simulator.Blocks(exe + " " + args)) return;
-        LastLaunch = Environment.TickCount64;
+        if (!quiet) LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + exe + " " + args);
-        if (!WindowsParts.Explorer.TrayThere && WindowsParts.NeedsDesktop(exe)) WindowsParts.DesktopFor(exe);
-        if (!WindowsParts.Explorer.TrayThere) { StartAsYou(exe, args, dir); return; }
+        void Go() { if (!WindowsParts.Explorer.TrayThere || !ThroughDesktop(exe, args, dir)) StartAsYou(exe, args, dir); }
+        if (!AfterDesktop(exe, Go)) Go();
+    }
+
+    /// <summary>Asks File Explorer's desktop to start a program, which runs as you. False when it can't be asked.</summary>
+    static bool ThroughDesktop(string exe, string args, string? dir)
+    {
         try
         {
             dynamic windows = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"))!)!;
             object at = 0, none = 0; int h;
             dynamic desktop = windows.FindWindowSW(ref at, ref none, 8, out h, 1);
             desktop.Document.Application.ShellExecute(exe, args, dir ?? "", "open", 1);
-            return;
+            return true;
         }
-        catch (Exception e) { Program.Trace("launch: not through Explorer (" + e.GetType().Name + ")"); }
-        StartAsYou(exe, args, dir);
+        catch (Exception e) { Program.Trace("launch: not through Explorer (" + e.GetType().Name + ")"); return false; }
     }
 
     static bool LaunchViaBroker(string target, string args, string? dir)
@@ -177,6 +226,10 @@ internal static class ShellMode
     }
 
     /// <summary>Outside shell mode: a normal File Explorer window.</summary>
+    /// <summary>A web page in the switcher's own browser, where the controller cursor works. In the PC's usual one if there's none.</summary>
+    public static void Web(string url) { if (OpenWeb == null || !OpenWeb(url)) Launch(url); }
+    public static Func<string, bool>? OpenWeb;
+
     public static void OpenFilesFallback(string? folder)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", folder == null ? "" : "\"" + folder + "\"") { UseShellExecute = false }); } catch { }

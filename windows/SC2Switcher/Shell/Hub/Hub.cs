@@ -48,6 +48,9 @@ internal static class Hub
         _ui.Post(_ => { try { Changed?.Invoke(); } catch { } }, null);
     }
 
+    /// <summary>A short message at the top of the screen, from any thread.</summary>
+    public static void Say(string text) => _ui?.Post(_ => { try { Osd.Show(text); } catch { } }, null);
+
     public static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(12) };
     static Hub() { Http.DefaultRequestHeaders.UserAgent.ParseAdd("SwitcherOS/1.0"); }
 
@@ -327,11 +330,13 @@ internal static class Music
 {
     static Windows.Media.Playback.MediaPlayer? _p;
     static List<string> _files = new();
-    static int _i = -1;
+    static readonly SongOrder _order = new();
+    static readonly object _lock = new();
+    static long _readAt = -1_000_000; static bool _reading, _on; static int _bad;
     static Config? _cfg;
     public static string Title = "", Artist = "", Path = "";
     public static byte[]? Art;
-    public static bool Active => _p != null && _i >= 0;
+    public static bool Active => _on && _p != null;
     public static bool Playing => _p?.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
     public static TimeSpan Position => _p?.PlaybackSession.Position ?? TimeSpan.Zero;
     public static TimeSpan Length => _p?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
@@ -342,41 +347,56 @@ internal static class Music
 
     public static string Folder => _cfg?.MusicFolder is { Length: > 0 } f ? f : Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
 
-    public static int TrackCount => Files().Count;
+    /// <summary>How many songs there were when the folder was last read. It's read again in the background, so new songs turn up.</summary>
+    public static int TrackCount { get { Look(); return _files.Count; } }
+    /// <summary>The folder is being read for the first time, which can take a while when it's a big one.</summary>
+    public static bool Looking => _reading && _files.Count == 0;
 
-    static List<string> Files()
+    static void Look()
     {
-        if (_files.Count > 0) return _files;
+        lock (_lock) { if (_reading || Environment.TickCount64 - _readAt < 30_000) return; _reading = true; }
+        Task.Run(() =>
+        {
+            int had = _files.Count;
+            try { Read(); } finally { _reading = false; }
+            if (_files.Count != had || had == 0) Hub.Raise();
+        });
+    }
+
+    /// <summary>Reads the folder now. Slow for a big one: not on the screen's thread.</summary>
+    public static int Read()
+    {
+        var folder = Folder; List<string> l;
         try
         {
-            _files = Directory.EnumerateFiles(Folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 6 })
+            l = Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 6 })
                 .Where(f => Ext.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant())).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
         }
-        catch { _files = new(); }
-        return _files;
+        catch { l = new(); }
+        lock (_lock) if (folder == Folder) { _files = l; _readAt = Environment.TickCount64; }
+        return l.Count;
     }
 
-    public static void Rescan() { _files = new(); Stop(); Files(); Hub.Raise(); }
+    /// <summary>Another folder was picked.</summary>
+    public static void Rescan() { Stop(); lock (_lock) { _files = new(); _readAt = -1_000_000; } Look(); Hub.Raise(); }
 
-    public static void Start()
+    public static void Start() => Task.Run(() =>
     {
-        var f = Files();
-        if (f.Count == 0) return;
-        PlayAt(Shuffle ? Random.Shared.Next(f.Count) : 0);
-    }
+        if (_files.Count == 0) Read();
+        lock (_lock) { _order.Clear(); _bad = 0; Play(_order.First(_files, Shuffle, Random.Shared)); }
+    });
 
-    static void PlayAt(int i)
+    static void Play(string? song)
     {
-        var f = Files();
-        if (f.Count == 0) return;
-        _i = ((i % f.Count) + f.Count) % f.Count;
-        Path = f[_i];
+        if (song == null) return;
+        Path = song; _on = true;
         Title = System.IO.Path.GetFileNameWithoutExtension(Path); Artist = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(Path)) ?? ""; Art = null;
         if (_p == null)
         {
             _p = new Windows.Media.Playback.MediaPlayer { AudioCategory = Windows.Media.Playback.MediaPlayerAudioCategory.Media };
             _p.MediaEnded += (_, _) => Next();
-            _p.MediaFailed += (_, _) => Task.Delay(400).ContinueWith(_ => Next());
+            _p.MediaOpened += (_, _) => _bad = 0;
+            _p.MediaFailed += (_, _) => Failed(Path);
         }
         var path = Path;
         Task.Run(async () =>
@@ -406,8 +426,16 @@ internal static class Music
                 _p.Play();
                 Hub.Raise();
             }
-            catch (Exception e) { Program.Trace("music: " + e.Message); }
+            catch (Exception e) { Program.Trace("music: " + e.Message); Failed(path); }
         });
+    }
+
+    /// <summary>A song that can't be played is skipped. When it's one after the other, the player stops and says so.</summary>
+    static void Failed(string song)
+    {
+        if (!_on || song != Path) return;
+        if (++_bad >= Math.Min(SongOrder.GiveUp, Math.Max(1, _files.Count))) { Task.Run(Stop); Hub.Say("These songs can't be played on this PC"); return; }
+        Task.Delay(400).ContinueWith(_ => { if (song == Path) Next(); });
     }
 
     public static void PlayPause()
@@ -416,9 +444,9 @@ internal static class Music
         if (Playing) _p!.Pause(); else _p!.Play();
         Hub.Raise();
     }
-    public static void Next() { if (Active) PlayAt(Shuffle ? Random.Shared.Next(Files().Count) : _i + 1); }
-    public static void Prev() { if (!Active) return; if (Position.TotalSeconds > 4) _p!.PlaybackSession.Position = TimeSpan.Zero; else PlayAt(_i - 1); }
-    public static void Stop() { try { _p?.Pause(); _p?.Dispose(); } catch { } _p = null; _i = -1; Hub.Raise(); }
+    public static void Next() { lock (_lock) if (Active) Play(_order.Next(_files, Shuffle, Random.Shared)); }
+    public static void Prev() { lock (_lock) { if (!Active) return; if (Position.TotalSeconds > 4) _p!.PlaybackSession.Position = TimeSpan.Zero; else Play(_order.Previous(_files, Shuffle)); } }
+    public static void Stop() { lock (_lock) { _on = false; try { _p?.Pause(); _p?.Dispose(); } catch { } _p = null; } Hub.Raise(); }
 }
 
 // ====================================================================== wireless devices
@@ -529,6 +557,7 @@ internal static class Devices
             catch { }
             await Task.Delay(800);
             Poll();
+            QuickSettings.Refresh();
         });
     }
 }
@@ -541,15 +570,16 @@ internal static class Weather
     public static string Conditions = "";
     public static string Glyph = "";
     public static string Place = "";
-    static DateTime _at = DateTime.MinValue;
+    static DateTime _next = DateTime.MinValue; static int _missed;
     static (double Lat, double Lon)? _loc;
 
     public static void Poll()
     {
-        if (DateTime.Now - _at < TimeSpan.FromMinutes(15) && Temp != null) return;
+        if (DateTime.Now < _next) return;
         var cfg = Hub.Engine?.Config;
         if (cfg != null && !cfg.HomeWeather) return;
-        _at = DateTime.Now;
+        _next = DateTime.Now.AddMinutes(Math.Min(15, 1 << Math.Min(_missed, 4))); // no answer: again in a minute, then less and less often
+        _missed++;
         try
         {
             _loc ??= Locate(cfg);
@@ -562,9 +592,10 @@ internal static class Weather
             int code = cur.GetProperty("weather_code").GetInt32();
             bool day = cur.GetProperty("is_day").GetInt32() == 1;
             (Conditions, Glyph) = Describe(code, day);
+            _next = DateTime.Now.AddMinutes(15); _missed = 0;
             Hub.Raise();
         }
-        catch (Exception e) { Program.Trace("weather: " + e.Message); _at = DateTime.Now - TimeSpan.FromMinutes(12); }
+        catch (Exception e) { Program.Trace("weather: " + e.Message); }
     }
 
     /// <summary>
@@ -616,7 +647,7 @@ internal static class Weather
         catch (Exception e) { Program.Trace("weather: location " + e.Message); return null; }
     }
 
-    public static void Relocate() { _loc = null; _at = DateTime.MinValue; Temp = null; Task.Run(Poll); }
+    public static void Relocate() { _loc = null; _next = DateTime.MinValue; _missed = 0; Temp = null; Task.Run(Poll); }
 
     static (string, string) Describe(int c, bool day) => c switch
     {
@@ -723,7 +754,7 @@ internal static class Downloads
             // Steam is read often, the others every 20 seconds until one of them is busy.
             foreach (var l in Launchers.All)
                 foreach (var g in Launchers.Games(l, l.Id == "Steam" || Active.Any(a => a.Source == l.Id) ? 3000 : 20000))
-                    if (l.Id == "Steam" ? g.BytesToDownload > 0 && g.BytesDownloaded < g.BytesToDownload && g.StateFlags != 4 : SteamScreen.Coming(g))
+                    if (SteamScreen.Coming(g) && (l.Id != "Steam" || g.BytesToDownload > 0 && g.BytesDownloaded < g.BytesToDownload)) // not paused, and not only waiting its turn
                         list.Add(new Dl(g.Name, g.BytesDownloaded, g.BytesToDownload, l.Id));
         }
         catch { }

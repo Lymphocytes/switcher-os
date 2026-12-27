@@ -98,7 +98,7 @@ internal static class Wallpaper
         return files.GroupBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).OrderByDescending(f => f.LastWriteTime).Take(30).Select(f => f.FullName);
     }
 
-    public static readonly string[] PictureExts = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".jfif" };
+    public static readonly string[] PictureExts = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".jfif" }; // not .webp: the drawing code here can't open it
     public static bool IsPicture(string p) => PictureExts.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase);
 
     // ------------------------------------------------------------------ drawing
@@ -130,6 +130,7 @@ internal static class Wallpaper
             {
                 using var fs = File.OpenRead(key);
                 using var src = Image.FromStream(fs);
+                Upright(src);
                 float sc = Math.Max((float)w / src.Width, (float)h / src.Height);
                 g.DrawImage(src, (w - src.Width * sc) / 2, (h - src.Height * sc) / 2, src.Width * sc, src.Height * sc);
             }
@@ -143,6 +144,26 @@ internal static class Wallpaper
                 g.FillRectangle(bottom, 0, 0, w, h);
         }
         return bmp;
+    }
+
+    /// <summary>Phones save a photo the way the sensor saw it, with a note saying which way is up.</summary>
+    static void Upright(Image i)
+    {
+        const int Orientation = 0x0112;
+        if (!i.PropertyIdList.Contains(Orientation) || i.GetPropertyItem(Orientation)?.Value is not { Length: >= 2 } v) return;
+        var turn = BitConverter.ToUInt16(v, 0) switch
+        {
+            2 => RotateFlipType.RotateNoneFlipX, 3 => RotateFlipType.Rotate180FlipNone, 4 => RotateFlipType.Rotate180FlipX, 5 => RotateFlipType.Rotate90FlipX,
+            6 => RotateFlipType.Rotate90FlipNone, 7 => RotateFlipType.Rotate270FlipX, 8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone,
+        };
+        if (turn != RotateFlipType.RotateNoneFlipNone) i.RotateFlip(turn);
+    }
+
+    /// <summary>False for a picture that would leave Home black.</summary>
+    public static bool Opens(string key)
+    {
+        if (key.StartsWith("builtin:") || key.StartsWith("color:")) return true;
+        try { using var fs = File.OpenRead(key); using var i = Image.FromStream(fs, false, false); return i.Width > 0; } catch { return false; }
     }
 
     static Color Mix(Color a, Color b, float t) => Color.FromArgb(255, (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));

@@ -187,7 +187,9 @@ internal sealed class BrowserMenu : LayeredWindow
 {
     public sealed record Btn(string Title, string Glyph, Hue Hue, Action Run);
 
-    const int Cols = 5;
+    /// <summary>In the corner: fewer, wider tiles that leave out what there's no room for.</summary>
+    bool Compact => Kit.Unit(_area.Size) < 0.55f * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size);
+    int Cols => Compact ? 3 : 5;
     Btn[] _items = Array.Empty<Btn>(); // the first one is the search box
     int _sel;
     string _page = "";
@@ -234,6 +236,7 @@ internal sealed class BrowserMenu : LayeredWindow
     {
         g.Clear(Color.FromArgb(242, Theme.L.Ink)); // the page still shows through a little
         Theme.Setup(g);
+        if (Compact) { PaintSmall(g); return; }
         float u = Kit.Unit(_area.Size), w = _area.Width;
         float right = Kit.Clock(g, u, w, null) - 40 * u;
         Theme.Line(g, _page.Length > 0 ? _page : "Web browser", Theme.H(72 * u), Theme.L.Text, new RectangleF(96 * u, 54 * u, right - 96 * u, 92 * u));
@@ -252,6 +255,26 @@ internal sealed class BrowserMenu : LayeredWindow
                 Theme.Line(g, _items[i].Title, Theme.T(31 * u, true), f > 0 ? Theme.L.Lit : Theme.L.Text, new RectangleF(r.X + 26 * u, r.Bottom - 66 * u, r.Width - 42 * u, 46 * u));
             }
         Kit.Prompts(g, u, 96 * u, _area.Height - 66 * u, ("A", "Select"), ("LB RB", "Switch tab"), ("B", "Close"));
+    }
+
+    void PaintSmall(Graphics g)
+    {
+        int rows = (_items.Length + 1) / 3;
+        float hu = 138 + rows * 116 + 22, u = Math.Min(_area.Width / 1133f, _area.Height / hu);
+        float x0 = (_area.Width - 1133 * u) / 2, y0 = (_area.Height - hu * u) / 2;
+        Kit.Field(g, new RectangleF(x0 + 40 * u, y0 + 30 * u, 1053 * u, 84 * u), u, "", _items[0].Title, _sel == 0 ? 1 : 0);
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 1; i < _items.Length; i++)
+            {
+                if ((i == _sel) != (pass == 1)) continue;
+                var r = new RectangleF(x0 + (40 + (i - 1) % 3 * 356) * u, y0 + (138 + (i - 1) / 3 * 116) * u, 341 * u, 102 * u);
+                if (pass > 0) r.Inflate(6 * u, 4 * u);
+                Theme.Fill(g, r, 16 * u * Theme.L.Corner, Theme.L.Tile);
+                if (pass > 0) Kit.Plate(g, r, u, _items[i].Hue);
+                float d = 42 * u, cy = r.Y + r.Height / 2;
+                Theme.Pic(g, _items[i].Glyph, d, pass > 0 ? Theme.L.Lit : Kit.OnTile(_items[i].Hue), new RectangleF(r.X + 22 * u, cy - d / 2, d, d));
+                Theme.Line(g, _items[i].Title, Theme.T(29 * u, true), pass > 0 ? Theme.L.Lit : Theme.L.Text, new RectangleF(r.X + 80 * u, cy - 23 * u, r.Width - 92 * u, 46 * u));
+            }
     }
 
     /// <summary>For previews: the menu over a picture, without showing anything on screen.</summary>
@@ -276,11 +299,11 @@ internal sealed class BrowserHints : LayeredWindow
 
     public BrowserHints() { _t.Tick += (_, _) => Step(); }
 
-    public void Flash(Rectangle area, int ms = 5000)
+    public void Flash(Rectangle area, bool own, int ms = 5000)
     {
         _area = area;
         _until = Environment.TickCount64 + ms;
-        _strip?.Dispose(); _strip = Strip(area);
+        _strip?.Dispose(); _strip = Strip(area, own);
         if (!Visible) Show();
         Put();
         KeepOnTop();
@@ -300,7 +323,7 @@ internal sealed class BrowserHints : LayeredWindow
 
     void Put() { if (_strip != null) Present(_strip, _area.X, _area.Bottom - _strip.Height, (byte)(255 * Math.Clamp(_alpha, 0, 1))); }
 
-    static Bitmap Strip(Rectangle area)
+    static Bitmap Strip(Rectangle area, bool own)
     {
         float u = Kit.Unit(area.Size); int w = area.Width, h = (int)(170 * u);
         var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
@@ -308,14 +331,14 @@ internal sealed class BrowserHints : LayeredWindow
         g.Clear(Color.Transparent);
         using (var bg = new LinearGradientBrush(new RectangleF(0, -1, w, h + 2), Color.FromArgb(0, Theme.L.Ink), Color.FromArgb(240, Theme.L.Ink), 90f) { Blend = new Blend { Positions = new[] { 0f, .45f, 1f }, Factors = new[] { 0f, .85f, 1f } } }) g.FillRectangle(bg, 0, 0, w, h);
         Theme.Setup(g);
-        Kit.PromptsAt(g, u, 60 * u, h - 56 * u, 42, 27, 32, ("A", "Click"), ("B", "Back"), ("X", "Right-click"), ("Y", "Search or address"), ("Menu", "Browser menu"), ("LB RB", "Tabs"), ("View", "Show these again"));
+        Kit.PromptsAt(g, u, 60 * u, h - 56 * u, 42, 27, 32, ("A", "Click"), ("B", "Back"), ("X", "Right-click"), ("Y", "Search or address"), ("Menu", "Browser menu"), ("LB RB", "Tabs"), ("View", own ? "All tabs" : "Show these again"));
         return bmp;
     }
 
     /// <summary>For checking the look.</summary>
     public static void RenderPreview(Image backdrop, string file)
     {
-        using var bmp = new Bitmap(backdrop, 1920, 1080); using var st = Strip(new Rectangle(0, 0, 1920, 1080));
+        using var bmp = new Bitmap(backdrop, 1920, 1080); using var st = Strip(new Rectangle(0, 0, 1920, 1080), true);
         using (var g = Graphics.FromImage(bmp)) g.DrawImageUnscaled(st, 0, 1080 - st.Height);
         bmp.Save(file);
     }

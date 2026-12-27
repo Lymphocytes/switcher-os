@@ -97,6 +97,8 @@ internal abstract class ScreenForm : Form, INavigable
     }
 
     protected void Toast(string t, int ms = 2600) { _toast = t; _toastUntil = Environment.TickCount64 + ms; if (_slow.Enabled) { _slow.Stop(); _slow.Start(); } Invalidate(); }
+    /// <summary>The message on screen right now.</summary>
+    protected string? Toasted => _toast;
     protected void ClearToast() { _toast = null; Invalidate(); }
 
     // ------------------------------------------------------------------ asking before something is removed
@@ -168,6 +170,7 @@ internal abstract class ScreenForm : Form, INavigable
 
     /// <summary>The on-screen keyboard of this screen, if it has one: a real keyboard then types into it.</summary>
     protected virtual SC2Switcher.Shell.OnScreenKeyboard? Typing => null;
+    public virtual bool HoldX => Typing is { IsOpen: true };
 
     protected override void OnKeyPress(KeyPressEventArgs e)
     {
@@ -198,6 +201,9 @@ internal abstract class ScreenForm : Form, INavigable
         base.OnMouseDown(e);
         if (e.Button == MouseButtons.Right) { _wentBack = RightClickBack; if (_wentBack) Nav(NavKey.B); }
     }
+
+    /// <summary>Clicking the same key of the on-screen keyboard twice quickly is two letters, not a double click.</summary>
+    protected override void OnMouseDoubleClick(MouseEventArgs e) { if (Typing is { IsOpen: true }) OnMouseClick(e); else base.OnMouseDoubleClick(e); }
 
     protected abstract void Draw(Graphics g, float u);
 
