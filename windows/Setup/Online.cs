@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -50,7 +52,8 @@ static class Online
     public static string Download((Version v, string url, string sha256, long size) n, Action<int> percent)
     {
         if (n.size <= 0 || n.size > 1L << 30) throw new InvalidOperationException("The update's size looks wrong, so it wasn't downloaded.");
-        var file = Path.Combine(Path.GetTempPath(), $"SwitcherOS-Setup-{n.v}.exe");
+        ClearDownloads();
+        var file = Path.Combine(OwnFolder(), $"SwitcherOS-Setup-{n.v}.exe");
         using var http = Client(TimeSpan.FromMinutes(30));
         using (var resp = http.GetAsync(n.url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
         {
@@ -62,6 +65,33 @@ static class Online
         using (var f = File.OpenRead(file))
             if (Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant() != n.sha256) { File.Delete(file); throw new InvalidOperationException("The download didn't match GitHub's checksum, so it was thrown away. Try again later."); }
         return file;
+    }
+
+    const string OwnName = "SwitcherOS-Setup-";
+    static string WindowsTemp => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+
+    /// <summary>A new folder for one download, for administrators only from the moment it exists: the file in it is started with the rights setup has.</summary>
+    static string OwnFolder()
+    {
+        var only = new DirectorySecurity(); only.SetAccessRuleProtection(true, false);
+        foreach (var sid in new[] { "S-1-5-32-544", "S-1-5-18" })
+            only.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        only.SetOwner(new SecurityIdentifier("S-1-5-32-544"));
+        return only.CreateDirectory(Path.Combine(WindowsTemp, OwnName + Guid.NewGuid().ToString("N"))).FullName;
+    }
+
+    /// <summary>What earlier downloads left. The setup that runs from such a folder now can't be deleted yet: the next one does.</summary>
+    static void ClearDownloads()
+    {
+        try
+        {
+            foreach (var d in Directory.GetDirectories(WindowsTemp, OwnName + "*"))
+            {
+                SwitcherOS.Updating.Downloads.Clear(d);
+                try { if (!new DirectoryInfo(d).Attributes.HasFlag(FileAttributes.ReparsePoint)) Directory.Delete(d); } catch { }   // only when empty
+            }
+        }
+        catch { }
     }
 
     static HttpClient Client(TimeSpan timeout)

@@ -16,7 +16,8 @@ internal sealed class Updater : IDisposable
     public const string Repo = "Lymphocytes/switcher-os";
     public const string AssetName = "SwitcherOS-Setup.exe";
     static readonly string DownloadPrefix = $"https://github.com/{Repo}/releases/download/";
-    static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SwitcherOS", "updates");
+    static readonly string Folder = @"C:\SwitcherOS\updates";   // in the program folder, which setup keeps for administrators
+    static readonly string OldFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SwitcherOS", "updates");   // up to 2.0.2
 
     public static Updater? Current { get; private set; }
     readonly Engine _engine;
@@ -42,6 +43,7 @@ internal sealed class Updater : IDisposable
         _engine = engine;
         Current = this;
         if (!Supported) { Status = "Updates come with this build's own installer"; _check = new(_ => { }); _apply = new(_ => { }); return; }
+        ThreadPool.QueueUserWorkItem(_ => SwitcherOS.Updating.Downloads.Leave(OldFolder));   // what earlier updates left there
         _check = new System.Threading.Timer(_ => { if (_engine.Config.AutoUpdate) _ = CheckAsync(); }, null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(6));
         _apply = new System.Threading.Timer(_ => TryApply(false), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
@@ -88,13 +90,13 @@ internal sealed class Updater : IDisposable
                     best = v; url = u; digest = dg[7..].ToLowerInvariant(); size = a.GetProperty("size").GetInt64();
                 }
             }
-            if (best == null || url == null || digest == null) { Status = $"Up to date ({Installed.ToString(3)})"; return; }
+            if (best == null || url == null || digest == null) { Status = $"Up to date ({Installed.ToString(3)})"; SwitcherOS.Updating.Downloads.Clear(Folder); return; }
             if (PendingVersion == best && _pendingFile != null && File.Exists(_pendingFile)) { Status = $"{best.ToString(3)} is ready: it installs the next time you're on Home"; return; }
             if (size <= 0 || size > 1L << 30) { Status = "The update's size looks wrong; skipped"; return; }
 
             Status = $"Downloading {best.ToString(3)}...";
             Directory.CreateDirectory(Folder);
-            foreach (var old in Directory.GetFiles(Folder, "*.exe")) try { File.Delete(old); } catch { }
+            SwitcherOS.Updating.Downloads.Clear(Folder);
             var file = Path.Combine(Folder, $"SwitcherOS-Setup-{best.ToString(3)}.exe");
             var part = file + ".part";
             using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
