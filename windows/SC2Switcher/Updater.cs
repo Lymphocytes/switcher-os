@@ -43,7 +43,7 @@ internal sealed class Updater : IDisposable
         _engine = engine;
         Current = this;
         if (!Supported) { Status = "Updates come with this build's own installer"; _check = new(_ => { }); _apply = new(_ => { }); return; }
-        ThreadPool.QueueUserWorkItem(_ => { SwitcherOS.Updating.Downloads.Leave(OldFolder); SwitcherOS.Updating.Downloads.Clear(Folder); });   // what earlier updates left
+        ThreadPool.QueueUserWorkItem(_ => SwitcherOS.Updating.Downloads.Leave(OldFolder));   // what earlier updates left there
         _check = new System.Threading.Timer(_ => { if (_engine.Config.AutoUpdate) _ = CheckAsync(); }, null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(6));
         _apply = new System.Threading.Timer(_ => TryApply(false), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
@@ -90,7 +90,7 @@ internal sealed class Updater : IDisposable
                     best = v; url = u; digest = dg[7..].ToLowerInvariant(); size = a.GetProperty("size").GetInt64();
                 }
             }
-            if (best == null || url == null || digest == null) { Status = $"Up to date ({Installed.ToString(3)})"; return; }
+            if (best == null || url == null || digest == null) { Status = $"Up to date ({Installed.ToString(3)})"; SwitcherOS.Updating.Downloads.Clear(Folder); return; }
             if (PendingVersion == best && _pendingFile != null && File.Exists(_pendingFile)) { Status = $"{best.ToString(3)} is ready: it installs the next time you're on Home"; return; }
             if (size <= 0 || size > 1L << 30) { Status = "The update's size looks wrong; skipped"; return; }
 
