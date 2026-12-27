@@ -13,14 +13,14 @@ public interface INavigable
     void Nav(NavKey key);
 }
 
+/// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
+public interface IAppNav { bool AppInFront { get; } }
 /// <summary>A controller UI that reads the sticks itself (analog cursor): the left stick then isn't turned into D-pad presses.</summary>
 public interface IWantsSticks { }
 /// <summary>A screen that can say beforehand whether a key does anything there: no sound for one that doesn't.</summary>
 public interface IKnowsKeys { bool Does(NavKey key); }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
-/// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
-public interface IAppNav { bool AppInFront { get; } }
 
 /// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
 internal sealed class Engine : IDisposable
