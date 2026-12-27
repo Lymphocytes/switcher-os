@@ -107,6 +107,10 @@ public sealed class Profile
     public TrackpadRole LeftTrackpad { get; set; } = TrackpadRole.Scroll;
     [Category("6. Trackpads"), Description("What the right trackpad does.")]
     public TrackpadRole RightTrackpad { get; set; } = TrackpadRole.Mouse;
+    /// <summary>Whether the right trackpad set to Mouse is one in Xbox mode too: many games flip between controller and mouse prompts then.
+    /// True here so that a settings file from before this choice keeps it; a new setup starts with false.</summary>
+    [Browsable(false)]
+    public bool TrackpadMouseInXbox { get; set; } = true;
     [Category("6. Trackpads"), Description("Trackpad mouse speed in percent.")]
     public double TrackpadSensitivity { get; set; } = 100;
     [Category("6. Trackpads"), Description("Trackpad scroll speed in percent.")]
@@ -263,7 +267,7 @@ public sealed class Config
         }
         return null;
     }
-    public List<Profile> Profiles { get; set; } = new() { new Profile { Mode = Mode.Xbox } };
+    public List<Profile> Profiles { get; set; } = new() { new Profile { Mode = Mode.Xbox, TrackpadMouseInXbox = false } };
 
     /// <summary>The mode set for one app (exe name without .exe), or null when it follows the default.</summary>
     public Mode? AppMode(string exe)
@@ -383,7 +387,7 @@ public sealed class Config
                 var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), JsonOpts);
                 if (c != null)
                 {
-                    if (c.Profiles.Count == 0) c.Profiles.Add(new Profile());
+                    if (c.Profiles.Count == 0) c.Profiles.Add(new Profile { TrackpadMouseInXbox = false });
                     // Desktop mode was removed: the default becomes Xbox (Home and the menus drive themselves),
                     // anything else that used it becomes keyboard & mouse.
                     for (int i = 0; i < c.Profiles.Count; i++)

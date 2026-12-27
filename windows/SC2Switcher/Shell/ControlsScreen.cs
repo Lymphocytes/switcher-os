@@ -185,7 +185,7 @@ internal sealed class ControlsScreen : ScreenForm
         Two("L3", kb ? string.Join(" ", new[] { Control.LeftStickUp, Control.LeftStickLeft, Control.LeftStickDown, Control.LeftStickRight }.Select(c => Key(p, c))) : "Left stick", Control.L3);
         One("View", Control.View); Two("LP", Pad(p.LeftTrackpad), Control.LeftPadClick); One("L4", Control.L4); One("L5", Control.L5);
         One("RT", Control.RT); One("RB", Control.RB); One("Y", Control.Y); One("X", Control.X); One("B", Control.B); One("A", Control.A);
-        Two("R3", kb ? "Mouse" : "Right stick", Control.R3); One("Menu", Control.Menu); Two("RP", Pad(p.RightTrackpad), Control.RightPadClick); One("R4", Control.R4); One("R5", Control.R5);
+        Two("R3", kb ? "Mouse" : "Right stick", Control.R3); One("Menu", Control.Menu); Two("RP", m == Mode.Xbox && p.RightTrackpad == TrackpadRole.Mouse && !p.TrackpadMouseInXbox ? "" : Pad(p.RightTrackpad), Control.RightPadClick); One("R4", Control.R4); One("R5", Control.R5);
         return list;
     }
 

@@ -270,6 +270,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 Add(Tagged(Choice("Right trackpad", "", () => p.RightTrackpad, v => p.RightTrackpad = v, roles, RoleName, ch), "RightPad"));
                 Add(Slider("Mouse speed", "Trackpad mouse speed.", () => p.TrackpadSensitivity, v => p.TrackpadSensitivity = v, 20, 400, 10, "%", ch));
                 Add(Slider("Scroll speed", "", () => p.ScrollSensitivity, v => p.ScrollSensitivity = v, 20, 400, 10, "%", ch));
+                Add(Toggle("Mouse in Xbox mode", "Whether the right trackpad set to Mouse also moves the mouse in Xbox mode. Some games then switch between controller and mouse prompts.", () => p.TrackpadMouseInXbox, v => p.TrackpadMouseInXbox = v, ch));
                 break;
             }
 
