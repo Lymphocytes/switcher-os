@@ -67,6 +67,9 @@ internal static class WindowFit
     /// <summary>No window at all has the keyboard.</summary>
     public static bool NobodyInFront => GetForegroundWindow() == IntPtr.Zero;
 
+    /// <summary>The hidden desktop has the keyboard.</summary>
+    public static bool DesktopHasKeys => HiddenDesktopRule.IsDesktop(ClassName(GetForegroundWindow()));
+
     /// <summary>The window you were in gets the keyboard again. False when it's gone.</summary>
     public static bool GiveBack()
     {
