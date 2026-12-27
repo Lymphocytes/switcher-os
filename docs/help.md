@@ -12,11 +12,11 @@ This is for the Windows version, unless it says Linux.
 
 **Setup stopped or something is missing.** Restart once, because a driver may need it. Then look in `C:\SwitcherOS\setup.log`, which lists every step.
 
-**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. If you have an older version, install 2.0. You can open the menu with Ctrl+Alt+Home on a keyboard in the meantime. If that doesn't help, turn off **Controller settings > App > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
+**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. If you have an older version, install the [newest one](https://github.com/Lymphocytes/switcher-os/releases). You can open the menu with Ctrl+Alt+Home on a keyboard in the meantime. If that doesn't help, turn off **Controller settings > App > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
 
 <a name="controller-help"></a>**It still doesn't work right.** Open **Fix controller** from the Start menu or **Controller settings > App > Controller problems**. It works with a keyboard or mouse too. Try one fix at a time and press a button to see if it helped.
 
-**None of the fixes helped.** Open **Report a problem** from the same places.
+**None of the fixes helped.** Open **Report a problem** from **Controller settings > App > Controller problems**. In the Start menu it's called **Report a controller problem**.
 
 1. Pick what's wrong, and press a few buttons on the controller while it makes the report.
 2. Choose **See everything in it** to read the whole report.
@@ -24,7 +24,7 @@ This is for the Windows version, unless it says Linux.
 
 If we can make a fix, it arrives in **Fix controller**. You try it for 30 seconds, and it goes back by itself unless you keep it.
 
-**What's in a report?** The problem, your controller's model, how it's connected, the driver status, recent controller log lines, your controller settings, the fixes you tried, what you pressed when asked, your Windows and Switcher OS versions, and a random number used to limit how many are sent. It never holds your Windows user name, PC name, serial numbers, Steam name, games or files.
+**What's in a report?** The problem, your controller's model, how it's connected, the driver status, whether controllers are hidden from Steam, the fixes you tried, what you pressed while it was being made, your Windows and Switcher OS versions, and a random number used to limit how many are sent. It never holds your Windows user name, PC name, serial numbers, Steam name, games or files.
 
 **What happens to it?** Reports are read with help from an AI. They're deleted from our mailbox within 90 days, or sooner if you take one back from **Fix controller**. Backups can last another 7 days. Our private working notes may keep what a report said, and we keep a short record of the controller, the problem and what helped.
 

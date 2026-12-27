@@ -319,7 +319,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 Add(Toggle("Other controllers", "Also use Xbox, PlayStation, Switch Pro and other controllers, not just the Steam Controller. Takes effect after the app restarts.", () => c.OtherControllers, v => { c.OtherControllers = v; c.Save(); }, () => Invalidate()));
                 G("Controller problems");
                 Add(Act("Fix controller", "Quick fixes to try one at a time: find the controller again, read it another way, stop hiding it, set up its buttons. Each one can be undone. Also in the Start menu.", () => "", () => ControllerHelp.OpenFix(_engine)));
-                Add(Act("Report a problem", "Say what's wrong. You see the whole report first, and nothing in it identifies you or this PC. Also in the Start menu.", () => "", () => ControllerHelp.OpenReport(_engine)));
+                Add(Act("Report a problem", "Say what's wrong. You see the whole report first, and nothing in it identifies you or this PC. In the Start menu it's called Report a controller problem.", () => "", () => ControllerHelp.OpenReport(_engine)));
                 if (c.OtherControllers)
                 {
                     G("Controller setup");
