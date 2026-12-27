@@ -107,7 +107,6 @@ internal sealed class Engine : IDisposable
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
     public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.Mode;
-    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
     public void CycleMode(int dir = 1)
@@ -168,11 +167,25 @@ internal sealed class Engine : IDisposable
 
     // ------------------------------------------------------------------ mode & profiles
 
-    /// <summary>Set the mode for the active profile (remembered per game) and apply it.</summary>
-    public void SetMode(Mode m)
+    /// <summary>
+    /// The program a mode pick is for: the one in front. Null on our own screens, and while profiles aren't switched
+    /// automatically: a pick is then for everything that doesn't have its own mode.
+    /// </summary>
+    public string? ModeTarget => Config.AutoSwitchProfiles && Win.ForegroundProcessName() is { } exe && !IsOwn(exe) ? exe : null;
+    /// <summary>The mode that's on for <see cref="ModeTarget"/>.</summary>
+    public Mode PickedMode => ModeTarget == null ? Config.Default.Mode : Mode;
+
+    /// <summary>Set the mode for the program in front only (remembered for it) and apply it. The name is for its new profile.</summary>
+    public void SetMode(Mode m, string? name = null)
     {
-        if (FullscreenOverride) Config.FullscreenGameMode = m;
-        else ActiveProfile.Mode = m;
+        CheckForeground(); // it may have come to the front a moment ago
+        if (ModeTarget is not { } exe) Config.Default.Mode = m;
+        else if (m != Mode)
+        {
+            Config.SetAppMode(exe, name ?? exe, m);
+            ActiveProfile = Config.ProfileFor(exe);
+            FullscreenOverride = BrowserOverride = false; // it has its own mode now
+        }
         Config.Save();
         // picked with A: switch once the button is let go, so the new mode (or Steam's own mouse mode) doesn't get the press
         ThreadPool.QueueUserWorkItem(_ =>
@@ -196,7 +209,7 @@ internal sealed class Engine : IDisposable
     public void CheckForeground()
     {
         var exe = Win.ForegroundProcessName();
-        bool ownExe = exe != null && string.Equals(exe, Environment.ProcessPath is { } pp ? Path.GetFileNameWithoutExtension(pp) : "", StringComparison.OrdinalIgnoreCase);
+        bool ownExe = exe != null && IsOwn(exe);
         bool browser = false;
         // Installers, setup dialogs and consoles are made for a mouse: use keyboard & mouse for them
         // unless you gave that app its own mode.
@@ -208,6 +221,8 @@ internal sealed class Engine : IDisposable
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && ReferenceEquals(p, Config.Default) && Win.ForegroundIsFullscreen();
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
+
+    static bool IsOwn(string exe) => string.Equals(exe, Path.GetFileNameWithoutExtension(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase);
 
     static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "control", "cleanmgr", "magnify" };
     static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "wizard", "amd-software", "radeonsoftware-setup" };
@@ -624,7 +639,7 @@ internal sealed class Engine : IDisposable
 
             LastState = raw;
             var nav = TopNav();
-            if (nav == null && !BrowserOverride) CaptureButton(s, now);
+            if (nav == null) CaptureButton(s, now);
             if (nav != null)
             {
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
