@@ -200,6 +200,8 @@ internal sealed class SearchScreen : ScreenForm
         base.OnKeyDown(e);
     }
 
+    protected override void OnMouseDoubleClick(MouseEventArgs e) { if (_kb.IsOpen) OnMouseClick(e); }
+
     protected override void OnMouseClick(MouseEventArgs e)
     {
         if (_kb.IsOpen) { if (_kb.Click(e.Location)) { _query = _kb.Text; _typedAt = Environment.TickCount64; Invalidate(); return; } }

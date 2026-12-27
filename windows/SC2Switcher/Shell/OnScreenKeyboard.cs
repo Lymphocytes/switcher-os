@@ -271,6 +271,7 @@ internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOver
         TopMost = true;
         BackColor = Theme.L.Panel;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // the same key twice quickly is two letters
         _kb = new OnScreenKeyboard(Invalidate) { Live = true };
         _look.Tick += (_, _) => Look();
     }
@@ -355,5 +356,5 @@ internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOver
         Theme.Setup(e.Graphics);
         _kb.Paint(e.Graphics, new Rectangle(0, 0, Width, Height), _u);
     }
-    protected override void OnMouseClick(MouseEventArgs e) { if (_kb.Click(e.Location) && !_kb.IsOpen) CloseKeyboard(); }
+    protected override void OnMouseClick(MouseEventArgs e) { if (e.Button == MouseButtons.Right) { CloseKeyboard(); return; } if (_kb.Click(e.Location) && !_kb.IsOpen) CloseKeyboard(); }
 }
