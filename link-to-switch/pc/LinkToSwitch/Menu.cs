@@ -341,7 +341,7 @@ internal sealed class MenuTalk
         foreach (var c in Get("calls")!.Take(50))
         {
             var num = c.Str("number"); var name = c.Str("name"); var k = "c" + i++; _who[k] = (name, num); long s = c.Num("secs"); var t = Hub.Time(c);
-            Add(new MRow { Id = "c " + t.Ticks, Glyph = c.Str("kind") switch { "in" => "\uE77E", "out" => "\uE77D", _ => "\uE77C" }, Hue = c.Str("kind") == "missed" ? "Red" : "Blue", Title = name, Sub = c.Str("kind") switch { "in" => "Came in", "out" => "You called", "missed" => "Missed", "declined" => "Declined", var o => o } + (s > 0 ? s < 60 ? $", {s} s" : $", {s / 60} min" : ""), End = Ago(t), Pic = Face(p, num, c.Flag("face")), Go = num.Length > 0 ? "person:" + k : "" });
+            Add(new MRow { Id = "c " + t.Ticks, Glyph = c.Str("kind") switch { "in" => "\uE77E", "out" => "\uE77D", _ => "\uE77C" }, Hue = c.Str("kind") == "missed" ? "Red" : "Blue", Title = name, Sub = CallsPage.How(c.Str("kind"), s), End = Ago(t), Pic = Face(p, num, c.Flag("face")), Go = num.Length > 0 ? "person:" + k : "" });
         }
     }
     string Person(Phone? p, string key)
