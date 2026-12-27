@@ -139,13 +139,25 @@ internal static class Mailbox
         catch { }
     }
 
-    /// <summary>Withdraws a sent report: the mailbox deletes it.</summary>
-    public static void Withdraw(string reportId)
+    /// <summary>
+    /// Withdraws a sent report: the mailbox deletes it. True when it's gone there (deleted now, or not there any more).
+    /// Otherwise the report and its ticket are kept, so it can be tried again.
+    /// </summary>
+    public static bool Withdraw(string reportId)
     {
-        var l = Load();
-        var o = l.FirstOrDefault(x => x.Id == reportId);
-        if (o == null) return;
-        if (On) try { using var r = Req(HttpMethod.Delete, "/v1/reports/" + o.Id, o.Ticket); using var resp = Http.Send(r); } catch { }
-        l.Remove(o); Save(l);
+        var o = Load().FirstOrDefault(x => x.Id == reportId);
+        if (o == null) return true;
+        if (!On) return false;
+        try
+        {
+            using var r = Req(HttpMethod.Delete, "/v1/reports/" + o.Id, o.Ticket);
+            using var resp = Http.Send(r);
+            Program.Trace($"report a problem: take back {o.Id} ({(int)resp.StatusCode})");
+            if (!resp.IsSuccessStatusCode && resp.StatusCode != HttpStatusCode.NotFound) return false;
+        }
+        catch (Exception e) { Program.Trace($"report a problem: take back {o.Id} failed ({e.GetType().Name})"); return false; }
+        var l = Load();   // read again: another report may have been sent meanwhile
+        l.RemoveAll(x => x.Id == reportId); Save(l);
+        return true;
     }
 }

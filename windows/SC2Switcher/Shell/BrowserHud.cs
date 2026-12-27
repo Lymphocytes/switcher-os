@@ -117,6 +117,9 @@ internal sealed class BrowserCursor : LayeredWindow
         _anim.Start();
     }
 
+    /// <summary>Back above the browser window.</summary>
+    public void Raise() { if (Visible) KeepOnTop(); }
+
     public new void Hide() { _anim.Stop(); base.Hide(); }
 
     public void MoveTo(int x, int y, bool link, bool text, bool down)

@@ -23,6 +23,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         public bool TextGlyph, Header, Info, Card, Danger, Long, Picked;
         public Image? Icon;
         public string? Chip;
+        public string? Again, AgainSub;       // what a row that has to be pressed twice says after the first press
         public Hue? Tint; public float Big; public string? Id;   // from Link to Switch: its colour, a picture this high, its own name
         public string Key => Id ?? Title + "|" + Glyph;
     }
@@ -81,6 +82,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
         KeyPreview = true;
         Text = "Steam Controller menu";
+        _ = new StayInFront(this);
         _anim.Tick += (_, _) => Animate();
         _clock.Tick += (_, _) =>
         {
@@ -131,6 +133,15 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     internal static (IntPtr, string, string)? FrontApp() => Describe(SC2Switcher.Native.Win.GetForegroundWindow());
 
+    /// <summary>What a controller mode pick is for, by name. Null when it's for everything without its own mode.</summary>
+    internal static string? ModeFor(Engine engine) => engine.ModeTarget is not { } exe ? null : exe.ToLowerInvariant() switch
+    {
+        "explorer" => "the Windows desktop and File Explorer",
+        "applicationframehost" => "Store apps", "wsaclient" => "Android apps", // Windows runs all of them in one program
+        _ => FrontApp()?.Item2 ?? exe,
+    };
+    internal static string ModeForText(string? name) => name != null ? "For " + name : "For apps that don't have their own mode";
+
     static (IntPtr, string, string)? Describe(IntPtr h)
     {
         if (h == IntPtr.Zero) return null;
@@ -174,7 +185,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 l.Add(new Row
                 {
                     Glyph = game ? Theme.GlyphGame : "\uE737", Title = t.Name + " ›",
-                    SubF = () => (game ? "" : "Full screen, side by side, minimize. ") + AppSummary(atExe),
+                    SubF = () => (game ? "" : "Full screen, side by side, minimize. ") + AppSummary(atExe, game),
                     Run = () => Page("app"),
                 });
             l.Add(new Row { Glyph = Theme.GlyphKeyboard, Title = "Keyboard", Sub = "Type into " + t.Name, Run = () => { HideMenu(); OpenKeyboard(); } });
@@ -192,7 +203,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         l.Add(new Row { Glyph = "\uE80F", Title = "Home", Sub = "Your games, apps and what's open", Run = () => { HideMenu(); _openLibrary(); } });
         if (!PipOpen()) l.Add(new Row { Glyph = "\uE774", Title = "Web browser", Sub = "In a corner, on top of your game", Run = () => { HideMenu(); OpenPip(); } });
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
-        l.Add(new Row { Glyph = ModeGlyph(_engine.Mode), TextGlyph = IsTextGlyph(_engine.Mode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.Mode), Run = () => Page("modes") });
+        l.Add(new Row { Glyph = ModeGlyph(_engine.PickedMode), TextGlyph = IsTextGlyph(_engine.PickedMode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.PickedMode), Run = () => Page("modes") });
         l.Add(new Row { Glyph = Theme.GlyphSettings, Title = "Controller settings", Sub = "Profiles, remapping, deadzones, gyro", Run = () => { HideMenu(); _openSettings(); } });
         l.Add(new Row { Glyph = Theme.GlyphPower, Title = "Power ›", Sub = "Sleep, restart, shut down, desktop mode", Run = () => Page("power") });
         return l;
@@ -200,9 +211,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     List<Row> ModeRows()
     {
-        var prof = _engine.ActiveProfile;
+        string? name = ModeFor(_engine);
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
-        l.Add(H("Profile: " + _engine.ProfileLabel + ""));
+        l.Add(H(ModeForText(name)));
         foreach (var (m, sub) in new[]
         {
             (SC2Switcher.Mode.Xbox, "Works with almost every PC game"),
@@ -210,7 +221,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             (SC2Switcher.Mode.KeyboardMouse, "Each game gets its own keys"),
             (SC2Switcher.Mode.Off, "Windows and Steam see it as normal"),
         })
-            l.Add(new Row { Glyph = ModeGlyph(m), TextGlyph = IsTextGlyph(m), Title = ModeName(m), Sub = sub, Mode = m, Run = () => { _engine.SetMode(m); Rebuild(); } });
+            l.Add(new Row { Glyph = ModeGlyph(m), TextGlyph = IsTextGlyph(m), Title = ModeName(m), Sub = sub, Mode = m, Run = () => { _engine.SetMode(m, name); Rebuild(); } });
         return l;
     }
 
@@ -298,13 +309,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
-    string AppModeText(string exe) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.Default.Mode) + ")")
+    string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
         + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Switch profiles automatically is off");
 
-    string AppSummary(string exe)
+    string AppSummary(string exe, bool game)
     {
         var c = _engine.Config;
-        var p = new List<string> { "Controller: " + AppModeText(exe) };
+        var p = new List<string> { "Controller: " + AppModeText(exe, game) };
         if (Config.Has(c.AppsNoFullScreen, exe)) p.Add("stays windowed");
         if (Config.Has(c.AppsNoKeyboard, exe)) p.Add("no pop-up keyboard");
         if (Config.Has(c.AppsKeepRunning, exe)) p.Add("keeps running");
@@ -355,20 +366,19 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row { Glyph = "\uE921", Title = "Minimize", Sub = "It stays open in Recent Apps", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Minimize(t.Hwnd); } });
         }
         l.Add(H(game ? t.Name : "Settings for " + t.Name));
-        l.Add(new Row { Glyph = ModeGlyph(c.AppMode(exe) ?? c.Default.Mode), TextGlyph = IsTextGlyph(c.AppMode(exe) ?? c.Default.Mode), Title = "Controller mode", SubF = () => AppModeText(exe),
+        l.Add(new Row { Glyph = ModeGlyph(c.ModeFor(exe, game)), TextGlyph = IsTextGlyph(c.ModeFor(exe, game)), Title = "Controller mode", SubF = () => AppModeText(exe, game),
             Run = () => CycleMode(1), ALabel = "Next", Adjust = CycleMode });
         l.Add(new Row { Glyph = "\uE7FC", Title = "Sticks, triggers, gyro and buttons", Sub = "Its own copy of your controller settings",
             Run = () =>
             {
-                if (c.AppMode(exe) == null) { c.SetAppMode(exe, t.Name, c.Default.Mode); c.Save(); _engine.ProfilesEdited(); }
-                var prof = c.ProfileFor(exe);
+                var prof = c.OwnProfile(exe, t.Name); c.Save(); _engine.ProfilesEdited();
                 HideMenu(); OpenProfile(prof);
             } });
         if (game)
         {
-            var mp = c.AppMode(exe) != null ? c.ProfileFor(exe) : null;
-            bool mpOn = mp?.MultiplePlayers == true;
-            var mode = c.AppMode(exe) ?? c.Default.Mode;
+            var mp = c.ProfileFor(exe);
+            bool mpOn = !ReferenceEquals(mp, c.Default) && mp.MultiplePlayers;
+            var mode = c.ModeFor(exe, game);
             l.Add(new Row
             {
                 Glyph = "\uE716", Title = "Multiple players", Chip = mpOn ? "ON" : "OFF", ALabel = mpOn ? "Turn off" : "Turn on",
@@ -399,6 +409,18 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     static string Chip(bool? on) => on == null ? "…" : on.Value ? "ON" : "OFF";
 
+    const string LosesController = "Your controller may stop working";
+
+    /// <summary>Turning Bluetooth off can switch off the controller you're holding, the only thing here that could turn it on again: that takes a second press.</summary>
+    bool SureWithoutBluetooth(string title)
+    {
+        long now = Environment.TickCount64;
+        if (!_engine.ActiveNeedsBluetooth || (_armed?.Title == title && now < _armedUntil)) { _armed = null; return true; }
+        _armed = _rows.FirstOrDefault(r => r.Title == title && !r.Header); _armedUntil = now + 6000;
+        Dirty();
+        return false;
+    }
+
     List<Row> QuickRows()
     {
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
@@ -408,11 +430,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             X = () => { HideMenu(); OpenWinSettings("Network"); }, XLabel = "Networks" });
         l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = Devices.ConnectedCount > 0 ? $"{Devices.ConnectedCount} connected" : "No devices connected",
             Chip = Chip(QuickSettings.Bluetooth), ALabel = QuickSettings.Bluetooth == true ? "Turn off" : "Turn on",
-            Run = () => { if (QuickSettings.Bluetooth is bool b) { QuickSettings.Bluetooth = !b; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.Bluetooth, !b); Rebuild(); } },
+            Again = "turn it off", AgainSub = LosesController,
+            Run = () => { if (QuickSettings.Bluetooth is bool b && (!b || SureWithoutBluetooth("Bluetooth"))) { QuickSettings.Bluetooth = !b; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.Bluetooth, !b); Rebuild(); } },
             X = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, XLabel = "Devices" });
         l.Add(new Row { Glyph = "\uE709", Title = "Airplane mode", Sub = "Turns off Wi-Fi and Bluetooth", Chip = QuickSettings.Wifi == null ? "…" : QuickSettings.Airplane ? "ON" : "OFF",
             ALabel = QuickSettings.Airplane ? "Turn off" : "Turn on",
-            Run = () => { bool on = !QuickSettings.Airplane; QuickSettings.Wifi = !on; QuickSettings.Bluetooth = !on; QuickSettings.SetRadio(null, !on); Rebuild(); } });
+            Again = "turn it on", AgainSub = LosesController,
+            Run = () => { bool on = !QuickSettings.Airplane; if (on && !SureWithoutBluetooth("Airplane mode")) return; QuickSettings.Wifi = !on; QuickSettings.Bluetooth = !on; QuickSettings.SetRadio(null, !on); Rebuild(); } });
         l.Add(new Row { Glyph = "\uE767", Title = "Volume", SubF = () => AudioApi.GetMute(true) ? "Muted" : $"{AudioApi.GetVolume(true) * 100:0}%",
             Level = () => AudioApi.GetVolume(true), Adjust = d => { AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.05f); if (AudioApi.GetMute(true)) AudioApi.SetMute(true, false); },
             Run = () => AudioApi.SetMute(true, !AudioApi.GetMute(true)), ALabel = "Mute" });
@@ -467,7 +491,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             var act = n.Actions.FirstOrDefault();
             l.Add(new Row
             {
-                Glyph = AppGlyph(n.AppId), Title = n.Title, Sub = n.App + ": " + n.Body, Chip = Hub.Ago(n.At), Long = true,
+                Id = "notification " + n.Id, Glyph = AppGlyph(n.AppId), Title = n.Title, Sub = n.App + ": " + n.Body, Chip = Hub.Ago(n.At), Long = true,
                 Run = () => { HideMenu(); Notifs.Dismiss(nn); Notifs.Open(nn); }, ALabel = "Open",
                 X = () => { Notifs.Dismiss(nn); Rebuild(); }, XLabel = "Dismiss",
                 Y = act.Uri == null ? null : () => { HideMenu(); Notifs.Dismiss(nn); Notifs.Press(nn, act.Uri); }, YLabel = act.Label,
@@ -560,7 +584,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 var pid = a.Pid;
                 l.Add(new Row
                 {
-                    Glyph = a.Muted ? "\uE74F" : "\uE767", Title = a.Name, SubF = () => $"{Math.Round(AudioApi.AppGet(pid) * 100)}%",
+                    Id = "app volume " + pid, Glyph = a.Muted ? "\uE74F" : "\uE767", Title = a.Name, SubF = () => $"{Math.Round(AudioApi.AppGet(pid) * 100)}%",
                     Level = () => AudioApi.AppGet(pid), Adjust = d => AudioApi.AppSet(pid, AudioApi.AppGet(pid) + d * 0.05f),
                     Run = () => { AudioApi.AppMute(pid, !a.Muted); Rebuild(); }, ALabel = a.Muted ? "Unmute" : "Mute",
                 });
@@ -595,7 +619,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         var devs = Devices.List;
         l.Add(H("Bluetooth"));
         if (Devices.BluetoothOn is { } on)
-            l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = on ? "On" : "Off", Chip = on ? "ON" : "OFF", Run = () => { Devices.SetBluetooth(!on); }, ALabel = on ? "Turn off" : "Turn on" });
+            l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = on ? "On" : "Off", Chip = on ? "ON" : "OFF", Again = "turn it off", AgainSub = LosesController, Run = () => { if (on && !SureWithoutBluetooth("Bluetooth")) return; Devices.SetBluetooth(!on); }, ALabel = on ? "Turn off" : "Turn on" });
         else l.Add(I("\uE702", "Bluetooth", "Not available on this PC"));
         foreach (var d in devs.Where(d => d.Kind == "Bluetooth"))
             l.Add(new Row { Glyph = d.Glyph, Title = d.Name, Sub = d.Detail, Chip = d.Connected ? "CONNECTED" : null, Run = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, ALabel = "Manage" });
@@ -669,12 +693,12 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         if (Phone.Alerts.Count > 0)
         {
             l.Add(H("From your phone"));
-            foreach (var n in Phone.Alerts.Take(15)) { var nn = n; l.Add(new Row { Glyph = "\uE8EA", Title = n.Title, Sub = n.Body, Chip = Hub.Ago(n.At), Run = () => { Notifs.Dismiss(nn); Rebuild(); }, ALabel = "Dismiss" }); }
+            foreach (var n in Phone.Alerts.Take(15)) { var nn = n; l.Add(new Row { Id = "alert " + n.Id, Glyph = "\uE8EA", Title = n.Title, Sub = n.Body, Chip = Hub.Ago(n.At), Run = () => { Notifs.Dismiss(nn); Rebuild(); }, ALabel = "Dismiss" }); }
         }
         if (Phone.Messages.Count > 0)
         {
             l.Add(H("Recent messages"));
-            foreach (var m in Phone.Messages.Take(15)) l.Add(new Row { Glyph = "\uE8BD", Title = m.From, Sub = m.Text, Chip = Hub.Ago(m.At), Run = () => { HideMenu(); Phone.Open(); }, ALabel = "Reply in Phone Link" });
+            foreach (var m in Phone.Messages.Take(15)) l.Add(new Row { Id = $"message {m.From} {m.At.Ticks} {m.Text}", Glyph = "\uE8BD", Title = m.From, Sub = m.Text, Chip = Hub.Ago(m.At), Run = () => { HideMenu(); Phone.Open(); }, ALabel = "Reply in Phone Link" });
         }
         if (Phone.Alerts.Count == 0 && Phone.Messages.Count == 0) l.Add(I("\uE73E", "Nothing new from your phone", "Texts and phone notifications show up here"));
         if (LinkMenu.Installed) l.Add(new Row { Glyph = "\uE8EA", Title = "Use Link to Switch instead", Sub = "Everything here in this menu, straight over your own network, with no account. Needs its Android app", Long = true, Run = () => { _tryLink = true; SetTab(4); }, ALabel = "Open" });
@@ -700,7 +724,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     {
         _page = p; _armed = null; _list.Reset();
         _rows = Build(); _lastBuild = Environment.TickCount64;
-        _sel = keep ? Math.Clamp(_sel, 0, Math.Max(0, _rows.Count - 1)) : FirstSel(p == "perf" ? _rows.FindIndex(r => r.Picked) : p == "modes" ? _rows.FindIndex(r => r.Mode == _engine.Mode) : p == "main" ? 0 : 1);
+        _sel = keep ? Math.Clamp(_sel, 0, Math.Max(0, _rows.Count - 1)) : FirstSel(p == "perf" ? _rows.FindIndex(r => r.Picked) : p == "modes" ? _rows.FindIndex(r => r.Mode == _engine.PickedMode) : p == "main" ? 0 : 1);
         Dirty();
     }
 
@@ -895,15 +919,15 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         foreach (var it in _rows)
         {
             if (it.Header) { l.Add(new RowLook { Header = it.Title, Title = "" }); continue; }
-            bool armed = ReferenceEquals(it, _armed) && Environment.TickCount64 < _armedUntil;
+            bool armed = it.Key == _armed?.Key && Environment.TickCount64 < _armedUntil;
             bool more = it.Title.EndsWith(" ›");
             var r = new RowLook
             {
                 Glyph = it.TextGlyph ? it.Glyph.StartsWith('△') ? Theme.GlyphPlayStation : Theme.GlyphSteam : it.Glyph, Hue = HueOf(it), Key = it.Key,
-                Title = armed ? $"Press {Kit.Say("A")} again to {it.Title.ToLowerInvariant()}" : more ? it.Title[..^2] : it.Title,
-                Sub = it.SubF?.Invoke() ?? it.Sub, End = more ? "\uE76C" : null,
+                Title = armed ? $"Press {Kit.Say("A")} again to {it.Again ?? it.Title.ToLowerInvariant()}" : more ? it.Title[..^2] : it.Title,
+                Sub = armed && it.AgainSub != null ? it.AgainSub : it.SubF?.Invoke() ?? it.Sub, End = more ? "\uE76C" : null,
             };
-            if (it.Picked || it.Mode != null && it.Mode == _engine.Mode) r.End = "\uE73E";
+            if (it.Picked || it.Mode != null && it.Mode == _engine.PickedMode) r.End = "\uE73E";
             if (it.Chip is "ON" or "OFF") r.On = it.Chip == "ON";
             else if (it.Chip != null) r.Value = it.Chip == "CONNECTED" ? "Connected" : it.Chip;
             if (it.Level != null) { r.Level = it.Level(); if (!it.Card) { r.Value = r.Sub; r.Sub = ""; } }
