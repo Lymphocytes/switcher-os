@@ -118,6 +118,9 @@ internal sealed class TrayApp : ApplicationContext
         _menu.OpenKeyboard = () => { var t = new System.Windows.Forms.Timer { Interval = 350 }; t.Tick += (_, _) => { t.Dispose(); _keyboard.OpenNow(); }; t.Start(); }; // after the menu has given the app back its focus
         ShellMode.SetEnabled = SetShellMode;
 
+        // The desktop says when its taskbar starts, and the icon is added again then. Windows keeps that message from programs that run as
+        // administrator unless they ask for it, so the icon stayed away when the desktop only started after the switcher.
+        ChangeWindowMessageFilter(RegisterWindowMessage("TaskbarCreated"), 1 /*MSGFLT_ADD*/);
         _tray = new NotifyIcon { Icon = Theme.AppIcon(), Text = "Steam Controller mode switcher", Visible = true };
         _tray.ContextMenuStrip = BuildTrayMenu();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleMenu(); };
@@ -303,6 +306,9 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder sb, int max);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ChangeWindowMessageFilter(uint msg, uint action);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
 
     static bool AppInFront()
     {
