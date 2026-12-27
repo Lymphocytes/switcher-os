@@ -189,6 +189,7 @@ internal sealed class ControlsScreen : ScreenForm
     long _loadStart;
     System.Windows.Forms.Timer? _loadTimer;
     HashSet<int> _pidsBefore = new();
+    HashSet<IntPtr> _hostedBefore = new();
 
     /// <summary>Starts the game and shows its art with a spinner until the game's own window opens (B goes back).</summary>
     void StartLoading(Game game)
@@ -196,6 +197,7 @@ internal sealed class ControlsScreen : ScreenForm
         _loading = true;
         _loadStart = Environment.TickCount64;
         _pidsBefore = new HashSet<int>(Process.GetProcesses().Select(p => { try { return p.Id; } finally { p.Dispose(); } }));
+        _hostedBefore = HostedWindows();
         AllowSetForegroundWindow(-1); // let the game take the front from us
         Invalidate();
         try { game.Launch(); } catch (Exception ex) { Program.Trace("loading: launch failed " + ex.Message); }
@@ -226,9 +228,31 @@ internal sealed class ControlsScreen : ScreenForm
     static readonly HashSet<string> NotTheGame = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer", "steam", "steamwebhelper", "steamservice", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
-        "TextInputHost", "ApplicationFrameHost", "LockApp", "SystemSettings", "magpie", "LosslessScaling", "dwm",
+        "TextInputHost", "LockApp", "SystemSettings", "magpie", "LosslessScaling", "dwm",
         "EpicGamesLauncher", "EpicWebHelper", "CrashReportClient", "UnityCrashHandler64", "werfault"
     };
+
+    /// <summary>Windows' programs that show other apps' windows (Store apps, Android apps). They're often running already, so what's new is the window.</summary>
+    static bool IsHost(string name) => name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || name.Equals("WsaClient", StringComparison.OrdinalIgnoreCase);
+
+    static bool Cloaked(IntPtr h) => DwmGetWindowAttribute(h, 14 /*DWMWA_CLOAKED*/, out int c, 4) == 0 && c != 0;
+
+    /// <summary>The Store and Android app windows on screen now. Windows keeps hidden (cloaked) ones too, which it may use for the game: those aren't listed.</summary>
+    static HashSet<IntPtr> HostedWindows()
+    {
+        var hosts = new HashSet<uint>();
+        foreach (var n in new[] { "ApplicationFrameHost", "WsaClient" })
+            foreach (var p in Process.GetProcessesByName(n)) using (p) hosts.Add((uint)p.Id);
+        var list = new HashSet<IntPtr>();
+        if (hosts.Count == 0) return list;
+        EnumWindows((h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            if (hosts.Contains(pid) && IsWindowVisible(h) && !IsIconic(h) && !Cloaked(h)) list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
 
     /// <summary>A window from a program that started after Play (or the game's exe) that's big enough to be the game.</summary>
     IntPtr FindGameWindow()
@@ -249,6 +273,11 @@ internal sealed class ControlsScreen : ScreenForm
             string name;
             try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { return true; }
             if (NotTheGame.Contains(name)) return true;
+            if (IsHost(name))
+            {
+                if (_hostedBefore.Contains(h) || Cloaked(h) || area < screenArea / 10) return true;
+                found = h; return false;
+            }
             bool isExe = exe != null && name.Equals(exe, StringComparison.OrdinalIgnoreCase);
             bool isNew = !_pidsBefore.Contains((int)pid);
             if ((isExe && area >= screenArea / 10) || (isNew && area >= screenArea / 3)) { found = h; return false; }
@@ -288,6 +317,7 @@ internal sealed class ControlsScreen : ScreenForm
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out WRect r);
