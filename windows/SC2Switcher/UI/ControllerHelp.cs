@@ -34,13 +34,16 @@ internal static class ControllerHelp
     }
 
     /// <summary>Runs slow work off the screen's thread, then updates the menu.</summary>
-    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true, Action? done = null)
+    static void Work(HelpMenu m, string busy, Func<string> work, Action? done = null) => Work(m, busy, () => (work(), true), done);
+
+    /// <summary>The same, for work that can also say in plain words that it didn't go well: that isn't shown in green.</summary>
+    static void Work(HelpMenu m, string busy, Func<(string Text, bool Good)> work, Action? done = null)
     {
         if (m.Busy) return;
         m.Busy = true;
         Say(m, busy);
-        Task.Run(() => { try { return work(); } catch (Exception e) { return "That didn't work: " + e.Message; } })
-            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result, good: good); done?.Invoke(); }); });
+        Task.Run<(string Text, bool Good)>(() => { try { return work(); } catch (Exception e) { return ("That didn't work: " + e.Message, false); } })
+            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result.Text, good: t.Result.Good, warn: !t.Result.Good); done?.Invoke(); }); });
     }
 
     // ------------------------------------------------------------------ Fix controller
@@ -236,16 +239,19 @@ internal static class ControllerHelp
             {
                 if (!SendingOn) { Say(m, "Sending isn't switched on yet in this version, so nothing was sent. The report stays saved on this PC.", warn: true); return; }
                 var f = _reportFile!;
-                Work(m, "Sending\u2026", () => Mailbox.Send(f));
+                Work(m, "Sending\u2026", () =>
+                {
+                    var said = Mailbox.Send(f, out bool sent);
+                    if (sent) { _reportFile = null; _problem = -1; }   // done: it can't be sent twice, or "deleted" when it's already there
+                    return (said, sent);
+                }, done: () => { if (_reportFile == null) m.SetTesting(HelpMenu.Testing.No); });   // back at the top of the list
             }));
             l.Add(I("\uE74D", "Delete it", "Throws the report away", Red, () =>
             {
-                foreach (var ext in new[] { ".json", ".txt" })
-                    try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(Path.ChangeExtension(_reportFile!, ext), Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); } catch { }
-                _reportFile = null; _problem = -1;
+                ThrowAway();
                 Say(m, "Deleted. Nothing was sent.");
             }));
-            l.Add(I("\uE72B", "Back", "Start again", Gray, () => { _reportFile = null; _problem = -1; Say(m, "Pick what's wrong."); }));
+            l.Add(I("\uE72B", "Start again", "Throws this one away and goes back to the list", Gray, () => { ThrowAway(); Say(m, "Pick what's wrong."); }));
             return l;
         }
         if (_pickPad)
@@ -277,6 +283,14 @@ internal static class ControllerHelp
         l.Add(I("\uE90F", "Fix controller", "Try the quick fixes first", Teal, () => { m.Close(); OpenFix(engine); }));
         l.Add(I("\uE8BB", "Close", "Back to where you were", Gray, () => m.Close()));
         return l;
+    }
+
+    /// <summary>The report that's ready goes to the Recycle Bin.</summary>
+    static void ThrowAway()
+    {
+        foreach (var ext in new[] { ".json", ".txt" })
+            try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(Path.ChangeExtension(_reportFile!, ext), Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); } catch { }
+        _reportFile = null; _problem = -1;
     }
 
     static string KindGlyph(string kind) => kind switch { "steam" => "\uE7FC", "xbox" => "\uE7FC", "playstation" => "\uE7FC", _ => "\uE765" };
@@ -328,7 +342,7 @@ internal static class ControllerHelp
             using var presses = new PressLog(engine);
             var raw = Path.Combine(dir, "part-" + Guid.NewGuid().ToString("N") + ".txt");
             using (var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--controller-report \"" + raw + "\"") { UseShellExecute = false, CreateNoWindow = true }))
-                if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } return "The report couldn't be made."; }
+                if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } throw new InvalidOperationException("the report couldn't be made. Try again."); }
             var body = File.Exists(raw) ? File.ReadAllText(raw) : "(the controller report couldn't be made)";
             try { File.Delete(raw); } catch { }
             if (pressed != null)
