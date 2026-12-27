@@ -46,7 +46,7 @@ internal static class WindowFit
         _hook = SetWinEventHook(3 /*EVENT_SYSTEM_FOREGROUND*/, 3, IntPtr.Zero, _proc, 0, 0, 0 /*OUTOFCONTEXT*/);
         _later.Tick += (_, _) => { _later.Stop(); var h = _pending; _pending = IntPtr.Zero; Consider(h); };
         _showProc = OnShow;
-        _showHook = SetWinEventHook(0x8002 /*EVENT_OBJECT_SHOW*/, 0x8002, IntPtr.Zero, _showProc, 0, 0, 0);
+        _showHook = SetWinEventHook(0x8002 /*EVENT_OBJECT_SHOW*/, 0x8003 /*EVENT_OBJECT_HIDE*/, IntPtr.Zero, _showProc, 0, 0, 0);
         _openTick.Tick += (_, _) => OpeningTick();
     }
 
@@ -91,7 +91,9 @@ internal static class WindowFit
 
     static void OnShow(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
     {
-        if (idObject != 0 || h == IntPtr.Zero || _focused.Contains(h)) return;
+        if (idObject != 0 || h == IntPtr.Zero) return;
+        if (ev == 0x8003) { if (_focused.Remove(h)) { if (_back.Count > 400) _back.Clear(); _back.Add(h); } return; } // an app going to the tray: it may come back
+        if (_focused.Contains(h)) return;
         if (GetAncestor(h, 2 /*GA_ROOT*/) != h) return;
         lock (_opening) _opening[h] = Environment.TickCount64 + 350;
         if (!_openTick.Enabled) _openTick.Start();
@@ -133,12 +135,25 @@ internal static class WindowFit
             if (pid == Environment.ProcessId || name.Length == 0 || Skip.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
             string path = ""; try { using var p = Process.GetProcessById((int)pid); path = p.MainModule?.FileName ?? ""; } catch { }
             if (IsGame(path)) continue;
+            // An app coming back with a window you had before: only when you just opened it from one of our screens.
+            if (_back.Remove(h) && !OpenedFromHere()) { _focused.Add(h); continue; }
             var fg = GetForegroundWindow();
             if (fg != IntPtr.Zero && IsGameWindow(fg)) { ProcName(fg, out uint fpid); if (fpid != pid) continue; }
             _focused.Add(h); if (_focused.Count > 400) _focused.Clear();
             Program.Trace($"opened: {name} [{cls}] {kind}, brought to the front");
             Foreground.Bring(h);
         }
+    }
+
+    /// <summary>Windows that went to the front once and were hidden since (an app that closes to the tray).</summary>
+    static readonly HashSet<IntPtr> _back = new();
+
+    /// <summary>You opened something in the last minute, and one of our own screens is still in front.</summary>
+    static bool OpenedFromHere()
+    {
+        if (Environment.TickCount64 - ShellMode.LastLaunch > 60_000) return false;
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint front);
+        return front == Environment.ProcessId;
     }
 
     /// <summary>How many times a window with no title bar has been looked at while it might still turn full screen.</summary>
@@ -148,9 +163,7 @@ internal static class WindowFit
     /// and one of our own screens is still in front, so nothing you're using is covered.</summary>
     static bool CouldFillScreen(IntPtr h, string cls)
     {
-        if (Environment.TickCount64 - ShellMode.LastLaunch > 60_000) return false;
-        GetWindowThreadProcessId(GetForegroundWindow(), out uint front);
-        if (front != Environment.ProcessId) return false;
+        if (!OpenedFromHere()) return false;
         if (IsIconic(h) || GetWindow(h, 4 /*GW_OWNER*/) != IntPtr.Zero) return false;
         if (cls is "Shell_TrayWnd" or "Progman" or "WorkerW" or "ConsoleWindowClass" or "Windows.UI.Core.CoreWindow" or "#32768" /*menus*/) return false;
         long st = GetWindowLongPtr(h, -16).ToInt64(), ex = GetWindowLongPtr(h, -20).ToInt64();
@@ -173,8 +186,9 @@ internal static class WindowFit
         if (cls is "Progman" or "WorkerW")
         {
             // only when the bare desktop really stays in front: not for a moment while an app you just opened is starting
-            if (Environment.TickCount64 - ShellMode.LastLaunch < 10_000) return;
-            var t = new System.Windows.Forms.Timer { Interval = 1500 };
+            // (then it's looked at again once that time is over: the app may have been closed already)
+            long starting = 10_000 - (Environment.TickCount64 - ShellMode.LastLaunch);
+            var t = new System.Windows.Forms.Timer { Interval = (int)Math.Max(1500, starting + 200) };
             t.Tick += (_, _) =>
             {
                 t.Stop(); t.Dispose();
@@ -250,20 +264,26 @@ internal static class WindowFit
     {
         if (path.Length == 0) return false;
         if (path.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)) return true;
-        if (Environment.TickCount64 - _gamesAt > 300_000 || _games == null)
-        {
-            _gamesAt = Environment.TickCount64;
-            try
-            {
-                _games = SC2Switcher.UI.GameLibrary.Load(_engine!.Config)
-                    .SelectMany(g => new[] { g.ExePath, g.InstallDir }).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
-            }
-            catch { _games = new(); }
-        }
-        return _games.Any(g => path.StartsWith(g, StringComparison.OrdinalIgnoreCase));
+        if (_games == null) ReadGames();
+        else if (Environment.TickCount64 - _gamesAt > 60_000) RefreshGames();
+        return _games!.Any(g => path.StartsWith(g, StringComparison.OrdinalIgnoreCase));
     }
-    static List<string>? _games;
+    static volatile List<string>? _games;
     static long _gamesAt;
+
+    /// <summary>Reads the list of games again in the background: something is being opened, and it may be a game that was just added or installed.</summary>
+    public static void RefreshGames() { if (_engine == null) return; _gamesAt = Environment.TickCount64; Task.Run(ReadGames); }
+
+    static void ReadGames()
+    {
+        _gamesAt = Environment.TickCount64;
+        try
+        {
+            _games = SC2Switcher.UI.GameLibrary.Load(_engine!.Config)
+                .SelectMany(g => new[] { g.ExePath, g.Target, g.InstallDir }).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+        }
+        catch { _games ??= new(); }
+    }
 
     static Rectangle ScreenOf(IntPtr h) => Screen.FromHandle(h).Bounds;
 

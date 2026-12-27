@@ -148,6 +148,7 @@ internal static class ShellMode
         if (Missing(target)) { Program.Trace("launch: not there: " + target); SayMissing(Path.GetFileNameWithoutExtension(target)); return; }
         LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + target);
+        WindowFit.RefreshGames();
         if (OpenSteam != null && string.IsNullOrEmpty(args) && string.Equals(Path.GetFileName(target), "steam.exe", StringComparison.OrdinalIgnoreCase)) { OpenSteam(); return; }
         // Folders and File Explorer open in the built-in file manager.
         if (OpenFiles != null && string.IsNullOrEmpty(args))

@@ -11,6 +11,7 @@ internal sealed class Game
     public string Source = "";          // a launcher's Id, or Custom
     public string? ImagePath;
     public string? ExePath;
+    public string? Target;              // a game added as a shortcut: the program it starts
     public string? HeroPath;            // wide background art (Steam library_hero)
     public string? LogoPath;            // transparent title logo (Steam logo.png)
     public Action Launch = () => { };
@@ -32,6 +33,7 @@ internal sealed class Game
     public string? FindExe()
     {
         if (ExePath != null && ExePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return ExePath;
+        if (Target != null) return Target;
         if (InstallDir == null || !Directory.Exists(InstallDir)) return null;
         string[] skip = { "unins", "crash", "report", "setup", "redist", "vc_", "dxsetup", "eac", "easyanticheat", "beservice", "helper", "launcherpatcher", "dotnet", "ue4prereq", "cefsharp", "updater" };
         try
@@ -64,7 +66,7 @@ internal static class GameLibrary
             var cg = c;
             games.Add(new Game
             {
-                Name = c.Name, Source = "Custom", ExePath = c.Path, ImagePath = c.Image,
+                Name = c.Name, Source = "Custom", ExePath = c.Path, Target = Shortcut.Program(c.Path), ImagePath = c.Image,
                 Launch = () => Start(cg.Path, cg.Arguments, System.IO.Path.GetDirectoryName(cg.Path)),
             });
         }
