@@ -151,6 +151,8 @@ internal sealed class CallsPage : Page
 {
     sealed record Past(string Number, string Name, bool Known, bool Face, DateTime Time, long Secs, string Kind);
     public override string Glyph => "\uE717"; public override string Title => "Calls";
+    /// <summary>What happened with a call, in words.</summary>
+    public static string How(string kind, long secs) => kind switch { "in" => "Came in", "out" => "You called", "missed" => "Missed", "declined" => "Declined", "blocked" => "Blocked", "elsewhere" => "Answered on another device", "voicemail" => "Voicemail", var o => o } + (secs > 0 ? secs < 60 ? $", {secs} s" : $", {secs / 60} min" : "");
     Rows? _r; List<Past>? _all; string _why = "";
     public override void News(string what) { if (what == "all") _all = null; if (what is "all" or "calls" or "contacts" && P is { On: true } p && p.Can.Contains("calls")) Load(p); }
     async void Load(Phone p)
@@ -178,7 +180,7 @@ internal sealed class CallsPage : Page
             {
                 var ir = new RectangleF(r.X + 20 * u + 10 * u * f, r.Y + r.Height / 2 - 33 * u, 66 * u, 66 * u); MainForm.Face(gr, u, p, it.Known ? it.Name : "", it.Number, it.Face, ir, f); bool miss = it.Kind == "missed"; var c1 = Theme.Mix(miss ? Theme.Bad : L.Text, L.Lit, f); var m = Theme.Mix(L.Mist, L.Lit, f); float tx = ir.Right + 22 * u;
                 Theme.Line(gr, it.Name, Theme.T(30 * u, true), c1, new RectangleF(tx, r.Y + 8 * u, r.Width - 420 * u, 40 * u)); Theme.Pic(gr, it.Kind switch { "in" => "\uE77E", "out" => "\uE77D", _ => "\uE77C" }, 26 * u, m, new RectangleF(tx, r.Y + 50 * u, 28 * u, 28 * u));
-                Theme.Line(gr, it.Kind switch { "in" => "Came in", "out" => "You called", "missed" => "Missed", "declined" => "Declined", var o => o } + (it.Secs > 0 ? it.Secs < 60 ? $", {it.Secs} s" : $", {it.Secs / 60} min" : ""), Theme.T(25 * u), m, new RectangleF(tx + 38 * u, r.Y + 47 * u, r.Width - 460 * u, 34 * u)); Theme.Line(gr, (it.Time.Date == DateTime.Today ? "" : MainForm.Ago(it.Time) + "  ") + it.Time.ToString("t"), Theme.T(26 * u), m, new RectangleF(r.Right - 330 * u, r.Y, 306 * u, r.Height), 1);
+                Theme.Line(gr, How(it.Kind, it.Secs), Theme.T(25 * u), m, new RectangleF(tx + 38 * u, r.Y + 47 * u, r.Width - 460 * u, 34 * u)); Theme.Line(gr, (it.Time.Date == DateTime.Today ? "" : MainForm.Ago(it.Time) + "  ") + it.Time.ToString("t"), Theme.T(26 * u), m, new RectangleF(r.Right - 330 * u, r.Y, 306 * u, r.Height), 1);
             } }, () => Pick(it));
         }
         int i = _r.L.FindIndex(x => x.Key == was); _r.Sel = i >= 0 ? i : at; float w = Math.Min(1300 * u, a.Width); _r.Draw(g, u, new RectangleF(a.X, a.Y, w, a.Height), rowH: 92);
