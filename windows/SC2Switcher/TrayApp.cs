@@ -142,7 +142,17 @@ internal sealed class TrayApp : ApplicationContext
             Task.Run(() => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); });
         };
 
-        _fg.Tick += (_, _) => _engine.Away = SessionLock.Now;
+        int back = 0; // seconds left to look whether the window you were in has the keyboard again
+        _fg.Tick += (_, _) =>
+        {
+            bool away = SessionLock.Now;
+            if (_engine.Away && !away) back = 5;
+            _engine.Away = away;
+            if (away || back == 0) return;
+            back = ShellOn && WindowFit.NobodyInFront ? back - 1 : 0;
+            // Without the Windows desktop, nothing gives the keyboard back after the lock screen: no window is in front at all.
+            if (back > 0 && back < 4 && !WindowFit.GiveBack() && !ScreenForm.BringFront()) ShowHome();
+        };
         // Windows says so the moment it locks; the check above follows a full second later, and is the one that notices the unlocking.
         var here = SynchronizationContext.Current;
         Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
