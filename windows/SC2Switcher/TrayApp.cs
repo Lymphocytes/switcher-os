@@ -127,7 +127,9 @@ internal sealed class TrayApp : ApplicationContext
         // closed the last app and only the bare desktop is left: back to Home
         SC2Switcher.Shell.WindowFit.DesktopInFront += () =>
         {
-            if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
+            if (!ShellOn || Home.IsInFront || MenuOpen) return;
+            // A screen of ours may still be showing while the hidden desktop gets the keys: Windows gives them to it when a game closes or Explorer starts.
+            if (!ScreenForm.BringFront()) ShowHome();
         };
         _front.Tick += (_, _) => _engine.CheckForeground();
         _fg.Tick += (_, _) => { Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
@@ -138,6 +140,16 @@ internal sealed class TrayApp : ApplicationContext
         {
             Covers.Slim(40); if (!_files.Visible) IconCache.ForgetFiles();
             Task.Run(() => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); });
+        };
+
+        _fg.Tick += (_, _) => _engine.Away = SessionLock.Now;
+        // Windows says so the moment it locks; the check above follows a full second later, and is the one that notices the unlocking.
+        var here = SynchronizationContext.Current;
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is not (Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)) return;
+            _engine.Away = true;
+            here?.Post(_ => { _fg.Stop(); _fg.Start(); }, null);
         };
 
         // First run after this fix: stop Windows from turning the controller's Guide button into ms-gamebar popups.
@@ -151,7 +163,9 @@ internal sealed class TrayApp : ApplicationContext
         _sessionEnd.Asked = () => WindowsParts.SkipDesktopNextTime(cfg);
         _sessionEnd.GoesOn = WindowsParts.KeepDesktopNextTime;
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) WindowsParts.PutBack(); // a previous run that died in game mode: Windows parts back
-        ShellMode.RestoreIfLeftHidden(!cfg.ShellMode); // a previous run that died may have left the taskbar hidden
+        // A previous run that died may have left the taskbar hidden. In game mode it stays hidden, and so does the note of how you had it:
+        // the taskbar may not be running yet, and reading it again would lose your choice.
+        if (!cfg.ShellMode) ShellMode.RestoreIfLeftHidden();
         Program.Trace("engine start");
         _engine.Start();
         try { SC2Switcher.Controller.ControllerFix.EndLeftTrial(_engine); } catch { }
@@ -168,6 +182,7 @@ internal sealed class TrayApp : ApplicationContext
             () => ui?.Post(_ => { Program.Trace("shortcut: fix controller"); SC2Switcher.UI.ControllerHelp.OpenFix(_engine); }, null),
             () => ui?.Post(_ => { Program.Trace("shortcut: report a problem"); SC2Switcher.UI.ControllerHelp.OpenReport(_engine); }, null));
         Program.Trace("engine started");
+        Task.Run(() => WindowsParts.StartSkippedDesktop(cfg));
         if (cfg.HomeReopensApp) Watcher.Ensure();
         Program.Trace("shell mode = " + cfg.ShellMode + ", profiles = " + cfg.Profiles.Count + ", pins = " + cfg.PinnedApps.Count);
         if (cfg.ShellMode) EnterShell();
@@ -222,6 +237,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void LeaveShell()
     {
+        ScreenForm.CloseAll(); // Settings, Files and the rest would stay over the desktop
         Home.CloseHome();
         WindowsParts.PutBack();
         ShellMode.RestoreTaskbar();
@@ -232,6 +248,7 @@ internal sealed class TrayApp : ApplicationContext
     void ShowDesktop()
     {
         _engine.DesktopBreak = true;
+        ScreenForm.CloseAll();
         Home.CloseHome();
         WindowsParts.DesktopBack();
         ShellMode.RestoreTaskbar();

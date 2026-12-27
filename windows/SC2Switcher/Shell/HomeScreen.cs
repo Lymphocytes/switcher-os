@@ -114,6 +114,12 @@ internal sealed class HomeScreen : ScreenForm, IHome
 
     public void CloseHome() { _hasNav = false; base.CloseScreen(); }
 
+    protected override void Resized()
+    {
+        ForgetArt();
+        if (Visible) { PlaceBanner(); Follow(); }
+    }
+
     protected override void ThemeChanged()
     {
         ForgetArt();
@@ -401,7 +407,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
                 BeginInvoke(() =>
                 {
                     if (_loading == key) _loading = null;
-                    if (made == null || !ReferenceEquals(look, Theme.L)) { made?.Dispose(); if (made != null) Follow(); return; }
+                    if (made == null || !ReferenceEquals(look, Theme.L) || size != Size) { made?.Dispose(); if (made != null) Follow(); return; }
                     if (_arts.Remove(key, out var old) && old != _cur && old != _prev) old.Dispose();
                     _arts[key] = made; made.Used = Environment.TickCount64;
                     if (WantKey == key) SwapTo(key, made);

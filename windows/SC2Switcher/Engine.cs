@@ -143,6 +143,12 @@ internal sealed class Engine : IDisposable
 
     // ------------------------------------------------------------------ navigation routing
 
+    /// <summary>
+    /// The PC is locked or shows another user: our screens, the Home button and the pop-ups don't listen, or anyone could use
+    /// them without the password. The controller itself still works, so it can be used to sign in.
+    /// </summary>
+    public volatile bool Away;
+
     public void PushNav(INavigable n)
     {
         lock (_lock)
@@ -156,6 +162,7 @@ internal sealed class Engine : IDisposable
     public void PopNav(INavigable n) { lock (_lock) _navStack.Remove(n); }
     INavigable? TopNav()
     {
+        if (Away) return null;
         bool? ours = null;
         for (int i = _navStack.Count - 1; i >= 0; i--)
         {
@@ -684,7 +691,7 @@ internal sealed class Engine : IDisposable
     }
 
     /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
-    public void HomeTapFromKeyboard() { LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
+    public void HomeTapFromKeyboard() { if (Away) return; LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
 
     /// <summary>Report a problem listens here to what's pressed while it makes a report (reader thread).</summary>
     public event Action<IPad?, TritonState>? StateSeen;
@@ -767,7 +774,7 @@ internal sealed class Engine : IDisposable
             _swallow &= s.Buttons;
             _prevButtons = s.Buttons;
         }
-        if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
+        if (homeTap && !Away) _ui.Post(_ => HomeTapped?.Invoke(), null);
     }
 
     TritonButtons _swallow, _homeEaten, _prevRaw;
@@ -786,13 +793,13 @@ internal sealed class Engine : IDisposable
         {
             _qamHeldFired = true;
             _active?.Tick();
-            ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
+            if (!Away) ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
         }
         if (!qam && _qamDownAt >= 0)
         {
             if (!_qamHeldFired && now - _qamDownAt < (Config.CaptureButton ? 700 : SlowPressMs))
             {
-                _ui.Post(_ => QamTapped?.Invoke(), null);
+                _ui.Post(_ => { if (!Away) QamTapped?.Invoke(); }, null);
             }
             _qamDownAt = -1;
         }

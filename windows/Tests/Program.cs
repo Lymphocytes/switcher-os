@@ -59,6 +59,12 @@ Is("a press takes over from a resting controller", PadChoice.TakesOver(false, tr
 Is("a press takes over even while the other is held", PadChoice.TakesOver(false, true, false, 5));
 Is("two held controllers don't keep swapping", !PadChoice.TakesOver(false, false, false, 5));
 
+// "Press A again to shut down"
+Is("confirm: the first press asks", ConfirmRule.Press(false, 0, 10_000) == ConfirmRule.Next.Ask);
+Is("confirm: a double press is not an answer", ConfirmRule.Press(true, 13_000, 10_060) == ConfirmRule.Next.Ignore && ConfirmRule.Press(true, 13_000, 10_349) == ConfirmRule.Next.Ignore);
+Is("confirm: a second press is", ConfirmRule.Press(true, 13_000, 10_350) == ConfirmRule.Next.Go && ConfirmRule.Press(true, 13_000, 13_000) == ConfirmRule.Next.Go);
+Is("confirm: too late asks again", ConfirmRule.Press(true, 13_000, 13_001) == ConfirmRule.Next.Ask);
+
 // Restart, Shut down and Sign out: what's still open is asked about first
 Is("leaving: nothing open, nothing to ask", !StillOpenRule.Asks(0) && StillOpenRule.Asks(1));
 Is("leaving: folder windows have nothing to save", !StillOpenRule.Counts("explorer") && StillOpenRule.Counts("notepad"));
@@ -113,6 +119,13 @@ Is("news: games already there are not news", Say("a", "1", true, first: true) ==
 Is("news: a new game is ready to play", Say("b", "", false) == null && Say("b", "1", true) == "Ready to play" && Say("b", "1", true) == null);
 Is("news: an update is told once", Say("a", "1", false, true) == "Needs an update before you can play" && Say("a", "1", false, true) == null && Say("a", "2", true) == "Updated to the newest version" && Say("a", "2", true) == null);
 Is("news: checking files is not news", Say("a", "2", false) == null && Say("a", "2", true) == null);
+
+// a PC whose sign-in skips the desktop, though game mode shouldn't turn it off
+Is("desktop: back when Windows parts stay on", DesktopRule.BringBack(true, true, false, true));
+Is("desktop: back when only the desktop stays on", DesktopRule.BringBack(true, true, true, false));
+Is("desktop: stays away when game mode turns it off", !DesktopRule.BringBack(true, true, true, true));
+Is("desktop: left alone when Windows starts it itself", !DesktopRule.BringBack(true, false, false, true));
+Is("desktop: leaving game mode has its own way", !DesktopRule.BringBack(false, true, false, true));
 
 // Windows parts in game mode: whatever happens, exactly what was there comes back
 {
@@ -175,6 +188,16 @@ Is("news: checking files is not news", Say("a", "2", false) == null && Say("a", 
     Directory.Delete(dir, true);
 }
 
+// start-up apps: how an entry is read
+{
+    bool There(string f) => f is @"C:\Program Files\My App\app.exe" or @"C:\Tools\t.exe";
+    Is("start-up: quotation marks", StartupCommand.Split("\"C:\\Program Files\\My App\\app.exe\" /min \"a b\"", There) == (@"C:\Program Files\My App\app.exe", "/min \"a b\""));
+    Is("start-up: spaces and no quotation marks", StartupCommand.Split(@"C:\Program Files\My App\app.exe /min", There) == (@"C:\Program Files\My App\app.exe", "/min") && StartupCommand.Split(@"C:\Program Files\My App\app.exe", There) == (@"C:\Program Files\My App\app.exe", ""));
+    Is("start-up: without .exe", StartupCommand.Split(@"C:\Tools\t -x", There) == (@"C:\Tools\t.exe", "-x"));
+    Is("start-up: a program Windows finds itself", StartupCommand.Split("rundll32.exe some.dll,Go", There) == ("rundll32.exe", "some.dll,Go") && StartupCommand.Split("  notepad  ", There) == ("notepad", ""));
+    Is("start-up: nothing", StartupCommand.Split("  ", There) == ("", "") && StartupCommand.Split("\"open", There) == ("open", ""));
+}
+
 // the helper: a crash brings Windows back, a restart doesn't
 Is("helper: nothing while the switcher runs", !GoneRule.PutBack(true, false, false, 999_999));
 Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(false, false, false, 1000) && GoneRule.PutBack(false, false, false, 1500));
@@ -193,6 +216,10 @@ Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, f
 }
 
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
+Is("helper: a cancelled shutdown that closed the switcher starts it again", GoneRule.StartAgain(false, true, 1500, 9000) && GoneRule.StartAgain(false, true, -1, 60_000));
+Is("helper: Windows is still closing, or was a moment ago", !GoneRule.StartAgain(true, true, 0, 600_000) && !GoneRule.StartAgain(false, true, 500, 600_000) && !GoneRule.StartAgain(false, true, -1, 30_000));
+Is("helper: Windows gives up on closing by itself after a minute: started again, not put back", !GoneRule.PutBack(false, false, true, 62_000, 250) && !GoneRule.PutBack(false, false, true, 62_000, 1600) && GoneRule.StartAgain(false, true, 1600, 62_000));
+Is("helper: a crash or a normal exit doesn't start it again", !GoneRule.StartAgain(false, false, -1, 600_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
 // the performance overlay's numbers
@@ -220,6 +247,12 @@ Is("helper: quicker than the starter's own restart of the switcher", GoneRule.Gr
     Is("steam file: a missing section is added", G(c, "Corner") == "0" && G(c, "Level") == "4" && !c.Replace("\r\n", "").Contains('\n'));
     bool no = false; try { SC2Switcher.Shell.Perf.VdfEdit.Set(v[..^4], "system", ("Corner", "3")); } catch (FormatException) { no = true; } Is("steam file: half a file is refused", no);
 }
+
+// Locked: the menu and Home don't listen
+Is("locked: a locked PC", AwayRule.Away((AwayRule.Active, AwayRule.Locked)));
+Is("locked: another user is on the screen", AwayRule.Away((AwayRule.Disconnected, AwayRule.Unlocked)));
+Is("locked: signed in and in use", !AwayRule.Away((AwayRule.Active, AwayRule.Unlocked)));
+Is("locked: Windows doesn't say, so the controller keeps working", !AwayRule.Away(null) && !AwayRule.Away((AwayRule.Active, -1)));
 
 // the browser: which page may send which message
 {

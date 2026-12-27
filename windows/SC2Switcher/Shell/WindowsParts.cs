@@ -240,7 +240,7 @@ internal static class WindowsParts
         if (p.Default) Config.SetIn(cfg.WindowsPartsKeep, p.Id, !off); else Config.SetIn(cfg.WindowsPartsKeep, "+" + p.Id, off);
         cfg.Save();
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) return;
-        Task.Run(() => Change(j => { if (off) { if (!KeptOn(p)) j.TurnOff(new[] { p }); } else j.PutBack(x => x.Id == p.Id); }));
+        Task.Run(() => Change(j => { if (off) { if (!KeptOn(p)) j.TurnOff(new[] { p }); } else j.PutBack(x => x.Id == p.Id); })).ContinueWith(_ => StartSkippedDesktop(cfg));
     }
 
     static bool _skipSet;
@@ -261,7 +261,18 @@ internal static class WindowsParts
     public static void SetAll(Config cfg, bool off)
     {
         cfg.WindowsPartsOff = off; cfg.Save();
-        if (off && cfg.ShellMode) GameModeOn(cfg, 200); else Task.Run(PutBack);
+        if (off && cfg.ShellMode) GameModeOn(cfg, 200); else Task.Run(() => { PutBack(); StartSkippedDesktop(cfg); });
+    }
+
+    /// <summary>Starts the Windows desktop if this sign-in skipped it although game mode shouldn't turn it off (see <see cref="DesktopRule"/>).</summary>
+    public static void StartSkippedDesktop(Config cfg)
+    {
+        try
+        {
+            bool Missing() => DesktopRule.BringBack(cfg.ShellMode, Explorer.ShellValue?.Contains("SwitcherSignal", StringComparison.OrdinalIgnoreCase) == true, cfg.WindowsPartsOff, Chosen(cfg, All.First(p => p.Kind == "explorer")));
+            if (Missing()) Change(_ => { if (Missing()) Program.Trace("parts: this sign-in started without the desktop, starting it: " + Explorer.Start(null)); });
+        }
+        catch (Exception e) { Program.Trace("parts: " + e.Message); }
     }
 
     static readonly HashSet<string> Told = new();
