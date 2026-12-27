@@ -89,7 +89,7 @@ internal sealed class BrowserForm : Form
 
     float TabsH => 82 * _s;
     float AddrH => 82 * _s;
-    float BarH => _immersive || _fullscreen ? 0 : TabsH + AddrH;
+    float BarH => (_immersive || _fullscreen) && !_editing ? 0 : TabsH + AddrH; // while you type an address you can see it
     Rectangle PageRect() => new(0, (int)BarH, ClientSize.Width, ClientSize.Height - (int)BarH);
     RectangleF PillRect => new(252 * _s, TabsH + 6 * _s, ClientSize.Width - 700 * _s, 58 * _s);
 
@@ -103,7 +103,8 @@ internal sealed class BrowserForm : Form
         Invalidate();
     }
 
-    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = Kit.Unit(ClientSize); if (_env != null) Relayout(); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = Kit.Unit(ClientSize); if (_env != null) Relayout(); ShowNote(); }
+    protected override void OnMove(EventArgs e) { base.OnMove(e); if (_note.Visible) ShowNote(); }
     protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); Relayout(); }
 
     // ------------------------------------------------------------------ start
@@ -116,9 +117,10 @@ internal sealed class BrowserForm : Form
         WarmPageScripts();
         try
         {
-            var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var opts = new CoreWebView2EnvironmentOptions(EngineArgs);
             _env = await CoreWebView2Environment.CreateAsync(null, Store.ProfileDir, opts);
         }
+        catch (WebView2RuntimeNotFoundException) { NoEngine(); Close(); return; }
         catch (Exception ex) { Store.Log(ex); MessageBox.Show("The web engine (WebView2) couldn't start: " + ex.Message, "Switcher Browser"); Close(); return; }
         Relayout();
         var urls = _startUrl != null ? new List<string> { Store.ToUrl(_startUrl) } : Store.Prefs.Session.Where(u => u.StartsWith("http")).ToList();
@@ -129,6 +131,47 @@ internal sealed class BrowserForm : Form
         _tick.Start();
         if (_shot != null) _ = TakeShot();
     }
+
+    /// <summary>The web engine is part of Windows 11, but it can be missing on Windows 10 or a slimmed-down Windows.</summary>
+    void NoEngine()
+    {
+        var a = MessageBox.Show(this, "Switcher Browser needs WebView2, a free part of Windows from Microsoft. It's missing on this PC.\n\n" +
+            "Open Microsoft's download page now? Pick the Evergreen Bootstrapper there, install it, then open the browser again.\n\n" +
+            "If you have Brave, you can use that instead: in Settings, pick it as Web browser.", "Switcher Browser", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (a == DialogResult.Yes) Shell("https://developer.microsoft.com/microsoft-edge/webview2/");
+    }
+
+    bool _reviving; long _revivedAt; int _revives;
+
+    /// <summary>The web engine's own process stopped, and every page with it: start it again and open the same tabs.</summary>
+    async void Revive()
+    {
+        if (_reviving || IsDisposed) return;
+        _reviving = true;
+        try
+        {
+            _revives = Environment.TickCount64 - _revivedAt < 60_000 ? _revives + 1 : 0;
+            _revivedAt = Environment.TickCount64;
+            var keep = Real.Where(t => !t.Music && t.Url.StartsWith("http")).ToList();
+            var urls = keep.Select(t => t.Url).ToList();
+            int show = Math.Max(0, keep.IndexOf((Cur?.Overview == true ? _overviewFrom : Cur)!));
+            Store.Prefs.Session = urls.ToList(); Store.Prefs.SessionActive = show; Store.SavePrefs(); // whatever happens next, they are kept
+            foreach (var t in _tabs) { try { t.C.Close(); } catch { } }
+            _tabs.Clear(); _cur = -1; _overviewFrom = null; _fullscreen = false; _returnTo = -1;
+            EndEdit();
+            Invalidate();
+            if (_revives >= 3) { MessageBox.Show(this, "The web engine keeps stopping. Restart the PC, then open the browser again. Your tabs are kept.", "Switcher Browser"); Close(); return; }
+            _env = await CoreWebView2Environment.CreateAsync(null, Store.ProfileDir, new CoreWebView2EnvironmentOptions(EngineArgs));
+            if (IsDisposed) return;
+            if (urls.Count == 0) urls.Add(Pages.Start);
+            foreach (var u in urls) await NewTab(u, false, _tabs.Count);
+            Select(Math.Clamp(show, 0, _tabs.Count - 1));
+            Toast("The web engine stopped, so your tabs were opened again");
+            _reviving = false; // only now: until the tabs are back, nothing may save the empty list
+        }
+        catch (Exception ex) { Store.Log(ex); if (!IsDisposed) { MessageBox.Show(this, "The web engine stopped and couldn't start again. Open the browser again. Your tabs are kept.", "Switcher Browser"); Close(); } }
+    }
+    const string EngineArgs = "--autoplay-policy=no-user-gesture-required";
 
     public async Task<Tab> NewTab(string? url, bool select = true, int? at = null, bool music = false)
     {
@@ -271,7 +314,7 @@ internal sealed class BrowserForm : Form
             Toast("Downloading " + Path.GetFileName(dl.Path) + " (Menu > Downloads)");
         };
         w.WebMessageReceived += (_, e) => { try { var m = e.TryGetWebMessageAsString(); if (PageMessages.Allowed(e.Source, m)) OnMessage(t, m); } catch { } };
-        w.ProcessFailed += (_, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) { try { w.Reload(); } catch { } } };
+        w.ProcessFailed += (_, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) { BeginInvoke(Revive); return; } if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) { try { w.Reload(); } catch { } } };
         t.C.AcceleratorKeyPressed += (_, e) =>
         {
             if (e.KeyEventKind is not (CoreWebView2KeyEventKind.KeyDown or CoreWebView2KeyEventKind.SystemKeyDown)) return;
@@ -486,6 +529,7 @@ internal sealed class BrowserForm : Form
         if (!_editing) return;
         _editing = false;
         _addr.Visible = false;
+        if (BarH == 0) Relayout();
         Cur?.C.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
         Invalidate();
     }
@@ -655,6 +699,7 @@ internal sealed class BrowserForm : Form
 
     void Tick()
     {
+        if (_reviving) return;
         WriteDownloading();
         _spin++;
         if (!_engineSeen && AdEngine.Current != null)
@@ -664,7 +709,7 @@ internal sealed class BrowserForm : Form
             foreach (var t in _tabs.Where(x => x.PageHost.Length > 0)) { t.ScriptHost = ""; _ = PageScript(t, t.PageHost, true); }
         }
         if (Cur?.Loading == true || _tabs.Any(t => t.Loading)) InvalidateBar();
-        if (_toast != null && Environment.TickCount64 > _toastUntil) { _toast = null; InvalidateBar(); }
+        if (_toast != null && Environment.TickCount64 > _toastUntil) { _toast = null; InvalidateBar(); ShowNote(); }
         if (_returnTo >= 0 && Environment.TickCount64 > _returnBy) GoBackFromMusic();
         if (_spin % 8 == 0) { MusicTick(); InvalidateBar(); }
         if (_spin % 8 == 4 && Theme.Follow()) // the switcher changed its look
@@ -688,12 +733,15 @@ internal sealed class BrowserForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        SaveSession();
+        if (!_reviving) SaveSession();
         Store.Flush(true);
         base.OnFormClosing(e);
     }
 
-    void Toast(string t) { _toast = t.Length == 0 ? null : t; _toastUntil = Environment.TickCount64 + 3200; InvalidateBar(); }
+    void Toast(string t) { _toast = t.Length == 0 ? null : t; _toastUntil = Environment.TickCount64 + 3200; InvalidateBar(); ShowNote(); }
+    readonly Note _note = new();
+    /// <summary>With the bar hidden, messages show over the page.</summary>
+    void ShowNote() { if (IsHandleCreated && !IsDisposed && _shot == null) _note.Say(this, BarH == 0 ? _toast : null, _s); }
     void InvalidateBar() { if (IsHandleCreated) Invalidate(new Rectangle(0, 0, ClientSize.Width, (int)Math.Max(BarH, 1) + 1)); }
 
     static string Domain(string url) { try { return new Uri(url).Host.Replace("www.", ""); } catch { return url; } }
