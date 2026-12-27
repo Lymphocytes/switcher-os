@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using SwitcherOS.Updating;
 
 namespace SC2Switcher;
 
@@ -24,6 +25,8 @@ internal sealed class Updater : IDisposable
     readonly object _gate = new();
     bool _busy;
     public static Version Installed { get; } = Trim(typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0));
+    static readonly string? InstalledName = typeof(Updater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
     public string Status { get; private set; } = "Not checked yet";
     public Version? PendingVersion { get; private set; }
     string? _pendingFile, _pendingHash;
@@ -76,8 +79,10 @@ internal sealed class Updater : IDisposable
             foreach (var rel in doc.RootElement.EnumerateArray())
             {
                 if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
-                var v = ParseTag(rel.GetProperty("tag_name").GetString());
-                if (v == null || v <= Installed || (best != null && v <= best)) continue;
+                var tag = rel.GetProperty("tag_name").GetString();
+                if (ReleaseRule.IsPreview(tag, rel.TryGetProperty("prerelease", out var pre) && pre.GetBoolean())) continue;
+                var v = ParseTag(tag);
+                if (v == null || !ReleaseRule.Replaces(v, Installed, InstalledName) || (best != null && v <= best)) continue;
                 foreach (var a in rel.GetProperty("assets").EnumerateArray())
                 {
                     if (a.GetProperty("name").GetString() != AssetName) continue;
