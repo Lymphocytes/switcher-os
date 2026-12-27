@@ -677,7 +677,11 @@ internal sealed class FilesScreen : ScreenForm
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (_kb.IsOpen) { if (_kb.Click(e.Location)) Invalidate(); return; }
+        if (_kb.IsOpen)
+        {
+            if (_kb.Click(e.Location) && !_kb.IsOpen) { var d = _kbDone; _kbDone = null; d?.Invoke(_kb.Text); } // Enter, like in Nav
+            Invalidate(); return;
+        }
         if (_menu != null)
         {
             foreach (var (r, i) in _menuHits) if (r.Contains(e.Location)) { _menuSel = i; MenuNav(NavKey.A); Invalidate(); return; }

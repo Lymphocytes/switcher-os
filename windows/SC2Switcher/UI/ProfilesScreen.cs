@@ -499,7 +499,11 @@ internal sealed class ProfilesScreen : ScreenForm
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (_kb.IsOpen) { if (_kb.Click(e.Location)) Invalidate(); return; }
+        if (_kb.IsOpen)
+        {
+            if (_kb.Click(e.Location) && !_kb.IsOpen) { var d = _kbDone; _kbDone = null; d?.Invoke(_kb.Text); Rebuild(); } // Enter, like in Nav
+            Invalidate(); return;
+        }
         if (_pickerRow != null)
         {
             foreach (var (r, i) in _pickHits) if (r.Contains(e.Location)) { _pickerSel = i; PickerNav(NavKey.A); Invalidate(); return; }
