@@ -58,7 +58,8 @@ sealed class Pager : Form
         else
         {
             var wa = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-            int h = Math.Min(wa.Height - 80, 900), w = Math.Min(wa.Width - 80, h * 16 / 9);
+            // Bigger on a big screen: a 4K TV is read from the couch.
+            int h = Math.Min(wa.Height - 80, Math.Max(900, wa.Height * 4 / 5)), w = Math.Min(wa.Width - 80, h * 16 / 9);
             ClientSize = new Size(w, w * 9 / 16); StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(960, 540);
         }
         foreach (var name in new[] { "main-r.ttf", "main-b.ttf" })
@@ -79,7 +80,7 @@ sealed class Pager : Form
     public void Show(Screen s)
     {
         if (InvokeRequired) { BeginInvoke(() => Show(s)); return; }
-        _s = s; _sel = 0; _hold = 0; _armed = false; Invalidate();
+        _s = s; _sel = 0; _first = 0; _hold = 0; _armed = false; Invalidate();
     }
     /// <summary>"Report a problem": there on every page (X on a controller, F1 on a keyboard, or a click on its hint).</summary>
     public Action? Report;
@@ -136,7 +137,7 @@ sealed class Pager : Form
         bool held = (bits & 4) != 0 || _okDown;
         if (row is { Hold: true })
         {
-            if (!held) _armed = true;
+            if (!held && (ContainsFocus || _full)) _armed = true;
             if (held && _armed) { _hold += 1.7; Invalidate(); if (_hold >= 100) { _hold = 0; _okDown = false; row.Run?.Invoke(); } }
             else if (_hold > 0) { _hold = 0; Invalidate(); }
         }
@@ -145,7 +146,8 @@ sealed class Pager : Form
     }
 
     Row? Current => _sel >= 0 && _sel < _s.Rows.Count ? _s.Rows[_sel] : null;
-    void Move(int by) { if (_s.Rows.Count == 0) return; _sel = Math.Clamp(_sel + by, 0, _s.Rows.Count - 1); _hold = 0; Invalidate(); }
+    void Move(int by) { if (_s.Rows.Count == 0) return; _sel = Math.Clamp(_sel + by, 0, _s.Rows.Count - 1); _hold = 0;
+        _first = Math.Clamp(_first, Math.Max(0, _sel - Rooms + 1), _sel); Invalidate(); }
     void Choose()
     {
         var r = Current; if (r == null || r.Hold) return;
@@ -172,15 +174,20 @@ sealed class Pager : Form
     protected override void OnMouseMove(MouseEventArgs e) { int i = RowAt(e.Location); if (i >= 0 && i != _sel) { _sel = i; _hold = 0; Invalidate(); } }
     protected override void OnMouseDown(MouseEventArgs e) { if (_reportHint.Contains(e.Location)) { Report?.Invoke(); return; } int i = RowAt(e.Location); if (i < 0) return; _sel = i; if (_s.Rows[i].Hold) _okDown = true; else Choose(); }
     protected override void OnMouseUp(MouseEventArgs e) => _okDown = false;
+    protected override void OnMouseWheel(MouseEventArgs e) { if (e.Delta != 0) Move(e.Delta > 0 ? -1 : 1); }
+    /// <summary>Another window came in front: it gets the key or button going up, so a hold ends here and has to begin again.</summary>
+    protected override void OnDeactivate(EventArgs e) { _okDown = false; _armed = false; _hold = 0; Invalidate(); base.OnDeactivate(e); }
 
     // ------------------------------------------------------------------ drawing
 
     float S => Math.Min(ClientSize.Width / 1920f, ClientSize.Height / 1080f);
     float P(float v) => v * S;
-    int First => _sel > 4 ? _sel - 4 : 0;
+    const int Rooms = 6;                                // rows that fit on a page
+    int _first;                                         // the topmost row on screen. Only choosing with the buttons or the wheel scrolls: a list that scrolls under the mouse can't be clicked
+    int First => _first;
     bool Tight => _s.Rows.Count > 5;                    // six rows end above the key hints only when they sit closer together
     RectangleF RowRect(int i) => new(P(140), P(320) + (i - First) * P(Tight ? 106 : 116), ClientSize.Width - P(280), P(Tight ? 98 : 104));
-    int RowAt(Point p) { for (int i = First; i < _s.Rows.Count && i < First + 6; i++) if (RowRect(i).Contains(p)) return i; return -1; }
+    int RowAt(Point p) { for (int i = First; i < _s.Rows.Count && i < First + Rooms; i++) if (RowRect(i).Contains(p)) return i; return -1; }
 
     static GraphicsPath Round(RectangleF r, float rad)
     {
@@ -227,7 +234,7 @@ sealed class Pager : Form
             }
             Txt(g, _s.Note, F(23), Dim, new RectangleF(x, P(320) + _s.Steps.Length * P(84) + P(20), w - P(280), P(200)), wrap: true);
         }
-        for (int i = First; i < _s.Rows.Count && i < First + 6; i++)
+        for (int i = First; i < _s.Rows.Count && i < First + Rooms; i++)
         {
             var r = _s.Rows[i]; var rc = RowRect(i); bool on = i == _sel;
             Fill(g, rc, P(11), r.Hold ? C(0x47201c) : on ? Blue : Tile);
