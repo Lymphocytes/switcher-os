@@ -52,7 +52,10 @@ internal static class Updater
             using (var r = await http.GetAsync(best.Url, HttpCompletionOption.ResponseHeadersRead))
             {
                 r.EnsureSuccessStatusCode(); await using var from = await r.Content.ReadAsStreamAsync(); await using var to = File.Create(part);
-                var b = new byte[81920]; long n = 0; int k; while ((k = await from.ReadAsync(b)) > 0) { if ((n += k) > best.Size) throw new InvalidDataException("size"); await to.WriteAsync(b.AsMemory(0, k)); }
+                var b = new byte[81920]; long n = 0; int k;
+                // the time limit above ends when the file starts to arrive: a connection that goes silent after that would keep this waiting for good
+                async Task<int> Next() { using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)); return await from.ReadAsync(b, stop.Token); }
+                while ((k = await Next()) > 0) { if ((n += k) > best.Size) throw new InvalidDataException("size"); await to.WriteAsync(b.AsMemory(0, k)); }
             }
             if (new FileInfo(part).Length != best.Size || Hash(part) != best.Sha256) { File.Delete(part); Say("The download didn't match, so it was thrown away"); Program.Log("update: checksum"); return; }
             File.Move(part, Zip, true); _hash = best.Sha256; _size = best.Size; Ready = best.Version;

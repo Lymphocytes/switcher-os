@@ -58,6 +58,8 @@ internal sealed class ProfilesScreen : ScreenForm
         _list = new ListMotion(M, "rows"); _pick = new ListMotion(M, "pick");
         _kb = new OnScreenKeyboard(Invalidate);
         _save.Tick += (_, _) => { _save.Stop(); _engine.ProfilesEdited(); };
+        Updater.Changed += UpdateChanged;
+        Disposed += (_, _) => Updater.Changed -= UpdateChanged;
     }
 
     Profile P => Cfg.Profiles[Math.Clamp(_profile, 0, Cfg.Profiles.Count - 1)];
@@ -90,6 +92,23 @@ internal sealed class ProfilesScreen : ScreenForm
         base.CloseScreen();
         var after = _onClose; _onClose = null;
         after?.Invoke();
+    }
+
+    /// <summary>The update row's text changed, or there is a version to install now: the row for it appears without leaving the page.</summary>
+    void UpdateChanged()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (!Visible || Tabs[_tab].Label != "App" || _pickerRow != null) return;
+                var on = _row < _rows.Count ? _rows[_row].Label : null;
+                Rebuild();
+                int i = _rows.FindIndex(r => r.Label == on); if (i >= 0) _row = i;   // a row may have come in above
+            });
+        }
+        catch (InvalidOperationException) { }   // closing
     }
 
     void Changed() { _save.Stop(); _save.Start(); Invalidate(); }
@@ -335,9 +354,9 @@ internal sealed class ProfilesScreen : ScreenForm
                     G("Updates");
                     Add(Toggle("Automatic updates", "Downloads new Switcher OS versions from its GitHub releases, checks each file against GitHub's checksum, and installs it when you're on Home and not playing. Your settings stay.",
                         () => c.AutoUpdate, v => { c.AutoUpdate = v; c.Save(); }, () => Invalidate()));
-                    Add(Act("Check for updates now", "Version " + Updater.Installed.ToString(3), () => Updater.Current?.Status ?? "", () => { _ = Updater.Current?.CheckAsync(); Toast("Checking for updates"); }));
+                    Add(Act("Check for updates now", "Version " + Updater.Installed.ToString(3), () => Updater.Current?.Status ?? "", () => { _ = Task.Run(() => Updater.Current?.CheckAsync()); Toast("Checking for updates"); }));
                     if (Updater.Current?.PendingVersion is { } pv)
-                        Add(Act("Install " + pv.ToString(3) + " now", "The switcher closes for a moment and comes back.", () => "", () => Updater.Current?.TryApply(true)));
+                        Add(Act("Install " + pv.ToString(3) + " now", "The switcher closes for a moment and comes back.", () => "", () => { Toast("Starting the update"); Task.Run(() => Updater.Current?.TryApply(true)); }));   // it reads the whole file first
                 }
                 G("Startup");
                 Add(Toggle("Home button reopens the app", "After you exit, a tiny helper waits in the background and starts the app again when you press Home.",

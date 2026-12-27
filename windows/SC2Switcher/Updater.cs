@@ -25,7 +25,12 @@ internal sealed class Updater : IDisposable
     readonly object _gate = new();
     bool _busy;
     public static Version Installed { get; } = Trim(typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0));
-    public string Status { get; private set; } = "Not checked yet";
+    string _status = "Not checked yet";
+    public string Status { get => _status; private set { _status = value; Changed?.Invoke(); } }
+    /// <summary>The status or the version that is ready changed. Raised on any thread.</summary>
+    public static event Action? Changed;
+    readonly SwitcherOS.Updating.Tries _tries = new(Path.Combine(Folder, "tried.txt"));
+    int _missed;   // checks in a row that didn't get through
     public Version? PendingVersion { get; private set; }
     string? _pendingFile, _pendingHash;
 
@@ -73,6 +78,7 @@ internal sealed class Updater : IDisposable
             http.DefaultRequestHeaders.UserAgent.ParseAdd("SwitcherOS-Updater");   // generic: nothing about this PC or its user
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases?per_page=30");
+            _missed = 0;
             using var doc = JsonDocument.Parse(json);
             Version? best = null; string? url = null, digest = null; long size = 0;
             foreach (var rel in doc.RootElement.EnumerateArray())
@@ -91,38 +97,62 @@ internal sealed class Updater : IDisposable
                 }
             }
             if (best == null || url == null || digest == null) { Status = $"Up to date ({Installed.ToString(3)})"; SwitcherOS.Updating.Downloads.Clear(Folder); return; }
-            if (PendingVersion == best && _pendingFile != null && File.Exists(_pendingFile)) { Status = $"{best.ToString(3)} is ready: it installs the next time you're on Home"; return; }
+            if (PendingVersion == best && _pendingFile != null && File.Exists(_pendingFile)) { Status = Ready(best); return; }
             if (size <= 0 || size > 1L << 30) { Status = "The update's size looks wrong; skipped"; return; }
 
             Status = $"Downloading {best.ToString(3)}...";
             Directory.CreateDirectory(Folder);
-            SwitcherOS.Updating.Downloads.Clear(Folder);
             var file = Path.Combine(Folder, $"SwitcherOS-Setup-{best.ToString(3)}.exe");
+            SwitcherOS.Updating.Downloads.Clear(Folder, keep: file);
+            if (await Matches(file, size, digest)) { Take(best, file, digest); Program.Trace($"update {best} was downloaded before"); return; }
             var part = file + ".part";
+            int shown = -1;
             using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
                 await using var src = await resp.Content.ReadAsStreamAsync();
                 await using var dst = File.Create(part);
-                await src.CopyToAsync(dst);
+                await SwitcherOS.Updating.Fetch.Copy(src, dst, size, SwitcherOS.Updating.Fetch.Silence, n => { int p = (int)(n * 100 / size); if (p != shown) { shown = p; Status = $"Downloading {best.ToString(3)}: {p}%"; } });
             }
-            string hash;
-            await using (var f = File.OpenRead(part)) hash = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
-            if (hash != digest || new FileInfo(part).Length != size)
+            if (!await Matches(part, size, digest))
             {
                 File.Delete(part);
                 Status = "The download didn't match GitHub's checksum, so it was thrown away";
-                Program.Trace($"update {best}: checksum mismatch ({hash} vs {digest})");
+                Program.Trace($"update {best}: checksum mismatch");
                 return;
             }
             File.Move(part, file, true);
-            _pendingFile = file; _pendingHash = hash; PendingVersion = best; Interlocked.Exchange(ref _applying, 0); // a fresh download may be tried again
-            Status = $"{best.ToString(3)} is ready: it installs the next time you're on Home";
-            Program.Trace($"update {best} downloaded and verified ({hash})");
+            Take(best, file, digest);
+            Program.Trace($"update {best} downloaded and verified ({digest})");
         }
-        catch (Exception e) { Status = "Couldn't check for updates (" + e.GetType().Name + ")"; Program.Trace("update check: " + e.Message); }
+        catch (Exception e)
+        {
+            bool net = e is HttpRequestException or TaskCanceledException or TimeoutException or HttpIOException;
+            // Without internet two minutes after the start, the next look used to be six hours later.
+            if (net) try { _check.Change(TimeSpan.FromMinutes(Math.Min(5 << Math.Min(_missed++, 6), 360)), TimeSpan.FromHours(6)); } catch (ObjectDisposedException) { }
+            Status = net ? "Couldn't reach GitHub. It tries again by itself" + (_engine.Config.AutoUpdate ? "" : " when automatic updates are on") : e is IOException or UnauthorizedAccessException ? "Couldn't save the update: is the disk full?" : "Couldn't check for updates";
+            Program.Trace("update check: " + e.GetType().Name + " " + e.Message);
+        }
         finally { lock (_gate) _busy = false; }
     }
+
+    /// <summary>The file is there, and is the one GitHub describes.</summary>
+    static async Task<bool> Matches(string file, long size, string sha256)
+    {
+        if (!File.Exists(file) || new FileInfo(file).Length != size) return false;
+        await using var f = File.OpenRead(file);
+        return Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant() == sha256;
+    }
+
+    void Take(Version v, string file, string hash)
+    {
+        _pendingFile = file; _pendingHash = hash; PendingVersion = v; Interlocked.Exchange(ref _applying, 0); // a fresh download may be tried again
+        Status = Ready(v);
+    }
+
+    /// <summary>What happens next with a version that is downloaded, in words.</summary>
+    string Ready(Version v) => v.ToString(3) + (_tries.Count(v) > 0 ? @" is ready, but couldn't be installed last time. C:\SwitcherOS\update.log says why. You can choose Install to try again now"
+        : _engine.Config.AutoUpdate ? " is ready: it installs the next time you're on Home" : " is ready: choose Install to put it in");
 
     /// <summary>
     /// Installs a downloaded update. Unless <paramref name="now"/>, only on the Home screen after 90 s with no
@@ -133,7 +163,7 @@ internal sealed class Updater : IDisposable
         if (!Supported || _pendingFile == null || !File.Exists(_pendingFile)) return false;
         if (!now)
         {
-            if (!_engine.Config.AutoUpdate) return false;
+            if (!_engine.Config.AutoUpdate || PendingVersion == null || !_tries.Due(PendingVersion, DateTime.UtcNow)) return false;
             // Idle means no controller input AND no mouse or keyboard input (on the desktop you may be typing
             // with the controller put down).
             long idle = Math.Min(Environment.TickCount64 - _engine.LastActivityAt, SystemIdleMs());
@@ -151,17 +181,32 @@ internal sealed class Updater : IDisposable
             // Check it once more right before running it, in case the file was changed since the download.
             string h;
             using (var f = File.OpenRead(_pendingFile)) h = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
-            if (h != _pendingHash) { Program.Trace("update: file changed after download; not run"); _pendingFile = null; Status = "The downloaded update changed on disk, so it wasn't run"; return false; }
+            if (h != _pendingHash) { Program.Trace("update: file changed after download; not run"); _pendingFile = null; PendingVersion = null; Status = "The downloaded update changed on disk, so it wasn't run"; return false; }
             Program.Trace("installing update " + PendingVersion);
-            Process.Start(new ProcessStartInfo(_pendingFile, "--update") { UseShellExecute = false, WorkingDirectory = Folder });
+            _tries.Note(PendingVersion!, DateTime.UtcNow);   // before the start: setup closes this program
+            var setup = Process.Start(new ProcessStartInfo(_pendingFile, "--update") { UseShellExecute = false, WorkingDirectory = Folder })!;
             started = true;
-            _pendingFile = null;
+            Status = "Installing " + PendingVersion!.ToString(3) + "...";
+            _ = Task.Run(() => Watch(setup, PendingVersion!));
             return true;
         }
-        catch (Exception e) { Program.Trace("update start: " + e.Message); return false; }
+        catch (Exception e) { Program.Trace("update start: " + e.Message); Status = "Windows didn't let the update start"; return false; }
         finally { if (!started) Interlocked.Exchange(ref _applying, 0); }
     }
     int _applying;
+
+    /// <summary>Setup closes this program to replace it. When setup is gone and this still runs, nothing was installed, and it may be tried again.</summary>
+    void Watch(Process setup, Version v)
+    {
+        using (setup)
+        {
+            setup.WaitForExit();
+            int code = setup.ExitCode;
+            Program.Trace($"update {v}: setup left with {code}, this version still runs");
+            Status = code == 5 ? $"There isn't enough free space on the disk to install {v.ToString(3)}" : Ready(v);
+            Interlocked.Exchange(ref _applying, 0);
+        }
+    }
 
     public void Dispose() { _check.Dispose(); _apply.Dispose(); if (Current == this) Current = null; }
 
