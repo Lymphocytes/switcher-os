@@ -541,22 +541,20 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
     /// <summary>
     /// After a click: ask Windows UI Automation what has keyboard focus in Brave now. If it's a text box
-    /// (or the address bar), bring up the controller keyboard. The pointer shape only decides when Windows can't tell:
-    /// the pointer is a text pointer over anything you can read, too.
+    /// (or the address bar), bring up the controller keyboard. The pointer shape is only a fallback.
     /// </summary>
     void CheckForTextBox(bool overText)
     {
         var ui = SynchronizationContext.Current;
         var t = new Thread(() =>
         {
-            bool? edit = null;
-            foreach (var wait in overText ? new[] { 220, 450, 900 } : new[] { 220, 450 })
+            bool edit = false;
+            foreach (var wait in new[] { 220, 450 })
             {
                 Thread.Sleep(wait);
-                edit = Uia.FocusIsTextBox();
-                if (edit == true) break;
+                if (Uia.FocusIsTextBox()) { edit = true; break; }
             }
-            if (edit ?? overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
+            if (edit || overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
@@ -755,12 +753,12 @@ internal static class Uia
         catch { return (false, 0, ""); }
     }
 
-    public static bool? FocusIsTextBox()
+    public static bool FocusIsTextBox()
     {
         try
         {
             _uia ??= (IUIAutomation)new CUIAutomation();
-            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return null;
+            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return false;
             try
             {
                 el.GetCurrentPropertyValue(30003, out var ct);                 // ControlType
@@ -769,12 +767,10 @@ internal static class Uia
                 el.GetCurrentPropertyValue(30043, out var hasValue);           // IsValuePatternAvailable
                 el.GetCurrentPropertyValue(30046, out var readOnly);           // ValueIsReadOnly
                 el.GetCurrentPropertyValue(30009, out var focusable);          // IsKeyboardFocusable
-                if (type is 50000 /*Button*/ or 50005 /*Hyperlink*/) return false;
-                if (hasValue is true && readOnly is false && focusable is true) return true;
-                return type is 50030 /*Document: the page itself*/ or 50002 /*CheckBox*/ or 50006 /*Image*/ or 50007 /*ListItem*/ or 50011 /*MenuItem*/ or 50013 /*RadioButton*/ or 50019 /*TabItem*/ ? false : null;
+                return hasValue is true && readOnly is false && focusable is true && type != 50000 /*Button*/ && type != 50005 /*Hyperlink*/;
             }
             finally { Marshal.ReleaseComObject(el); }
         }
-        catch { return null; }
+        catch { return false; }
     }
 }
