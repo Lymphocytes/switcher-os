@@ -100,6 +100,9 @@ internal sealed class Engine : IDisposable
     public string ControllerKind { get { lock (_lock) return _active?.Kind ?? ""; } }
     /// <summary>The controller in use is a real Xbox or PlayStation controller (not the Steam Controller or another kind).</summary>
     public bool ActiveIsXboxOrPlayStation { get { lock (_lock) return _active is XusbPad or XInputPad or SonyPad; } }
+    /// <summary>Whether the controller in use would stop working without Bluetooth. An Xbox controller only says it's wireless, so that counts too.</summary>
+    public bool ActiveNeedsBluetooth { get { lock (_lock) return _active is { } p && !(p is TritonDevice { IsPuck: true })
+        && (p.Connection is "Bluetooth" or "Wireless" || p.Path.Contains("00001812", StringComparison.OrdinalIgnoreCase)); } }
     public int Battery { get { lock (_lock) return _active?.Battery ?? -1; } }
     public bool Charging { get { lock (_lock) return _active?.Charging ?? false; } }
     /// <summary>Set when a full-screen game without its own profile is in front.</summary>
