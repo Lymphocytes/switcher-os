@@ -91,15 +91,16 @@ internal sealed partial class SettingsHub
         var list = new List<Item>();
         string dev = m.Device;
         var st = DisplayApi.State(dev);
-        float? bright = m.Primary ? DisplayApi.Brightness() : null;
+        float? bright = DisplayApi.Brightness(dev);
         if (bright != null)
         {
             float b = bright.Value;
-            list.Add(Slider("Brightness", () => b, d => { b = Math.Clamp(b + d * 0.05f, 0, 1); DisplayApi.SetBrightness(b); }, () => $"{b * 100:0}%"));
+            list.Add(Slider("Brightness", () => b, d => { b = Math.Clamp(b + d * 0.05f, 0, 1); DisplayApi.SetBrightness(b, dev); }, () => $"{b * 100:0}%"));
         }
         var res = DisplayApi.Resolutions(dev);
         int ri = res.FindIndex(r => r.W == st.W && r.H == st.H);
-        var resNames = res.Select((r, i) => $"{r.W} × {r.H}" + (i == 0 ? " (recommended)" : "")).ToArray();
+        var best = DisplayApi.Native(m);
+        var resNames = res.Select(r => $"{r.W} × {r.H}" + (r == best ? " (recommended)" : "")).ToArray();
         list.Add(Pick("Resolution", resNames, ri, i =>
         {
             var before = DisplayApi.State(dev);
