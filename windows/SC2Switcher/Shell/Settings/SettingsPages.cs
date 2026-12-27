@@ -665,7 +665,8 @@ internal sealed partial class SettingsHub
         {
             var c = _engine.Config;
             const string GB = @"HKCU\Software\Microsoft\GameBar";
-            return new List<Item>
+            bool amd = SC2Switcher.Shell.Capture.HasAmd;
+            var list = new List<Item>
             {
                 Header("Captures"),
                 Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y to save the last moments"),
@@ -692,6 +693,13 @@ internal sealed partial class SettingsHub
                     "Off saves performance; AMD's Instant Replay does this instead"),
                 Win("More Game Bar settings", "gaming-gamebar"),
             };
+            if (!amd)
+            {
+                // recording is AMD Software's: say so instead of sending it keys it isn't there to hear
+                list.RemoveAll(i => i.Title is "Start or stop recording" or "Take a screenshot" or "AMD recording settings");
+                list.Insert(2, Info("Recording and screenshots", "Not available", "They need AMD Software, which isn't on this PC"));
+            }
+            return list;
         },
     };
 
