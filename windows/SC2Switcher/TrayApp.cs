@@ -149,6 +149,7 @@ internal sealed class TrayApp : ApplicationContext
         ShellMode.RestoreIfLeftHidden(!cfg.ShellMode); // a previous run that died may have left the taskbar hidden
         Program.Trace("engine start");
         _engine.Start();
+        try { SC2Switcher.Controller.ControllerFix.EndLeftTrial(_engine); } catch { }
         try { _keyNav = new SC2Switcher.Native.KeyboardNav(_engine.KeyNav, _engine.HomeTapFromKeyboard); } catch (Exception e) { Program.Trace("keyboard nav: " + e.Message); }
         ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.WindowFit.StopBundledMagpie());   // the scaler bundled up to 1.2
         _updater = new Updater(_engine);

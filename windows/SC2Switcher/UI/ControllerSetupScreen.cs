@@ -45,6 +45,7 @@ internal sealed class ControllerSetupScreen : Form, INavigable, IOverlayNav, IRa
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
     int _step;
     bool _armed;
+    readonly SetupInput _input = new();
     GenericHidPad.Raw? _rest;
     string _flash = "";
     long _flashUntil;
@@ -138,22 +139,22 @@ internal sealed class ControllerSetupScreen : Form, INavigable, IOverlayNav, IRa
             return;
         }
         string key = Steps[_step].key;
-        string? src = null;
+        string? button = null, axis = null;
         var newButton = raw.Buttons.FirstOrDefault(b => !_rest!.Buttons.Contains(b));
-        if (newButton != 0) src = "b" + newButton;
-        else if (raw.Hat >= 0) src = "h" + raw.Hat;
-        else
+        if (newButton != 0) button = "b" + newButton;
+        else if (raw.Hat >= 0) button = "h" + raw.Hat;
+        if (button == null || key is "LT" or "RT")
         {
             foreach (var (u, v) in raw.Axes)
             {
                 double r = _rest!.Axes.TryGetValue(u, out var rr) ? rr : 0, d = v - r;
                 if (Math.Abs(d) < 0.6) continue;
                 string sign = d > 0 ? "+" : "-";
-                src = IsStick(key) ? $"a{u}{sign}" : $"a{u}{sign}@{r.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}";
+                axis = IsStick(key) ? $"a{u}{sign}" : $"a{u}{sign}@{r.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}";
                 break;
             }
         }
-        if (src == null) return;
+        if (_input.Take(key, button, axis, Environment.TickCount64) is not { } src) return;
         _armed = false;
         // A stick needs a stick: a button or the D-pad there means "skip this one".
         if (IsStick(key) && !src.StartsWith("a")) { Next(null); return; }
@@ -192,8 +193,11 @@ internal sealed class ControllerSetupScreen : Form, INavigable, IOverlayNav, IRa
         }
         var c = _engine.Config;
         // A new dictionary, swapped in whole: the controller's reader thread reads the old one meanwhile.
-        c.PadMaps = new Dictionary<string, Dictionary<string, string>>(c.PadMaps) { [_pad.ModelKey] = new Dictionary<string, string>(_map) };
+        c.PadMaps.TryGetValue(_pad.ModelKey, out var before);
+        var saved = SetupInput.Saved(_map, before);
+        c.PadMaps = new Dictionary<string, Dictionary<string, string>>(c.PadMaps) { [_pad.ModelKey] = saved };
         c.Save();
+        try { ControllerFix.ButtonsSetUp(_pad.ModelKey, saved); } catch { }
         Program.Trace($"controller setup: saved {_map.Count} inputs for {_pad.ModelKey}");
         _timer.Stop();
         var t = new System.Windows.Forms.Timer { Interval = 1400 };

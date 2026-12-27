@@ -142,7 +142,7 @@ namespace SC2Switcher.Controller
     class SwitchProPad : FakePad { }
     class XusbPad : FakePad { }
     class XInputPad : FakePad { }
-    class GenericHidPad : FakePad { public static Func<string, Dictionary<string, string>> MapFor; public string ModelKey = ""; }
+    class GenericHidPad : FakePad { public static Func<string, Dictionary<string, string>> MapFor; public string ModelKey = ""; public static bool ParseAxis(string s, out ushort u, out int sign, out double rest) { u = 48; sign = 1; rest = 0; return true; } }
     class XInputPads : IDisposable { public static volatile int OwnSlot; public static volatile bool VirtualActive; public static long CreatingUntil; public XInputPads(Action<IPad> a) { } public void Dispose() { } }
     class XusbPads : IDisposable { public static Action<IPad> Add; public static int Unreadable, Readable; public static string LastError; public XusbPads(Action<IPad> a) { Add = a; } public void Dispose() { } }
     static class GameInputShare { public static void Start() { } public static void Stop() { } }

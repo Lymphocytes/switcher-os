@@ -176,6 +176,7 @@ internal static class ControllerHelp
         if (!m.IsDisposed) m.SetTesting(HelpMenu.Testing.No);
         if (keep)
         {
+            try { ControllerFix.Keep(); } catch { }
             // Kept: the answer is used up (moved to fixes\used), and Undo stays until it's undone.
             try
             {
