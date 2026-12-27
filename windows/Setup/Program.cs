@@ -332,8 +332,8 @@ sealed class Installer
         else if (InstalledBefore12 && !ShellLauncherOn()) cfg["ShellMode"] = false;
         // A Switcher OS PC installed from the kit before 1.2 has no Windows desktop behind the switcher (Shell Launcher):
         // there, game mode has to stay on, or there'd be no taskbar and no Home.
-        if (ShellLauncherOn()) cfg["ShellMode"] = true;
         if (gameMode is bool gm) cfg["ShellMode"] = gm;
+        if (ShellLauncherOn()) cfg["ShellMode"] = true;
         // A PC set up from the install drive is a console from the first start: game mode on, and the Windows parts it replaces off while it's on.
         if (freshPc) cfg["WindowsPartsOff"] = true;
         // Only for new settings: whoever took every pin off Home wants it that way.
@@ -352,6 +352,33 @@ sealed class Installer
         try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".before-setup-*").OrderByDescending(f => f, StringComparer.Ordinal).Skip(5)) File.Delete(old); }
         catch { }
     }
+
+    /// <summary>What "Start in game mode" shows before you touch it: how this PC starts now.</summary>
+    public static bool GameModeNow()
+    {
+        if (InstalledBefore12) return false;   // those versions always turned it on, so it says nothing about what you want
+        try { return JsonNode.Parse(File.ReadAllText(Path.Combine(RealConfigDir, "config.json")))?["ShellMode"] is JsonValue v && v.TryGetValue(out bool on) && on; }
+        catch { return false; }
+    }
+
+    static string? Reg(RegistryKey root, string key, string? value) { try { using var k = root.OpenSubKey(key); return (k?.GetValue(value) as string)?.Trim('"').Replace('/', '\\'); } catch { return null; } }
+
+    /// <summary>Steam keeps its own note of where it is, also when it isn't in Program Files.</summary>
+    public static bool HasSteam() => new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe"),
+        Reg(Registry.CurrentUser, @"Software\Valve\Steam", "SteamExe"),
+        Reg(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") is { Length: > 0 } dir ? Path.Combine(dir, "steam.exe") : null,
+    }.Any(File.Exists);
+
+    /// <summary>Brave, for everyone on this PC or for this account only.</summary>
+    public static bool HasBrave() => new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        Reg(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe", null),
+        Reg(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe", null),
+    }.Any(File.Exists);
 
     // ---------------------------------------------------------------- Windows pieces
 
@@ -660,7 +687,7 @@ static class Shots
         var screens = new (string name, Screen s)[]
         {
             ("1-home", new Screen { Title = "Switcher OS " + Flow.Version, Sub = "A controller-first Home for a gaming PC. Your controller works everywhere, and Windows stays underneath.", Rows = { new Row { Title = "Install on this PC", Sub = "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are" }, new Row { Title = "Make an install drive", Sub = "Turns a USB stick into a Windows 11 + Switcher OS installer for a fresh PC, set up with the controller" }, new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet; nothing else here does" }, new Row { Title = "Close" } } }),
-            ("2-options", new Screen { Title = "Install on this PC", Lit = 1, Back = () => { }, Sub = "Installs to C:\\SwitcherOS. Remove it any time in Settings > Apps; everything it changed is put back.", Rows = { new Row { Title = "Install", Sub = "Takes a minute or two" }, new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => true, Set = _ => { } }, new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing", Get = () => true, Set = _ => { } }, new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop from the next sign-in", Get = () => false, Set = _ => { } } } }),
+            ("2-options", new Screen { Title = "Install on this PC", Lit = 1, Back = () => { }, Sub = "Installs to C:\\SwitcherOS. Remove it any time in Settings > Apps; everything it changed is put back.", Rows = { new Row { Title = "Install", Sub = "Takes a minute or two" }, new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => true, Set = _ => { } }, new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing", Get = () => true, Set = _ => { } }, new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop, now and at every sign-in. Off: a Game mode shortcut switches", Get = () => false, Set = _ => { } } } }),
             ("6-report", new Screen { Title = "Report a problem", NoReport = true, Back = () => { }, Sub = "Sends the project what setup did on this PC: its log, the page you were on and the Windows version. Your name, your PC's name, serial numbers and your files are not included.", Rows = { new Row { Title = "Send the report", Sub = "Goes to the Switcher OS project. A copy stays on this PC" }, new Row { Title = "Back without sending" } } }),
             ("3-stick", new Screen { Title = "Erase this stick?", Lit = 3, Back = () => { }, Sub = "Kingston DataTraveler (62 GB) is erased completely and becomes the install drive, made from Win11_25H2_English_x64.iso. This takes 10 to 30 minutes.", Rows = { new Row { Title = "Hold to erase the stick and make the drive", Hold = true }, new Row { Title = "Cancel" } } }),
             ("4-working", new Screen { Title = "Working", Sub = "Leave this open until it's finished.", Steps = DriveMaker.Steps, Step = 3, Percent = 41, Lit = 3, Note = "Windows file: Win11_25H2_English_x64.iso\nStick erased: Kingston DataTraveler is now U:" }),
