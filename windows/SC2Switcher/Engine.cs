@@ -619,8 +619,8 @@ internal sealed class Engine : IDisposable
             if (_homeEaten != 0) s.Buttons &= ~_homeEaten;
             if (!home && _homeDownAt >= 0)
             {
-                // However slow the press was, when holding Home does nothing here.
-                if (!_guideHeld && !_homeOtherPressed && (now - _homeDownAt < ActiveProfile.HomeHoldMs || !Config.SendGuideButton || TopNav() != null)) homeTap = true;
+                // A slow press counts too when holding Home does nothing here, but not one of seconds: that turns some controllers off.
+                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? ActiveProfile.HomeHoldMs : SlowPressMs)) homeTap = true;
                 _homeDownAt = -1;
                 _guideHeld = false;
             }
@@ -666,6 +666,7 @@ internal sealed class Engine : IDisposable
     TritonButtons _swallow, _homeEaten, _prevRaw;
     const TritonButtons Squeezed = TritonButtons.L4 | TritonButtons.L5 | TritonButtons.R4 | TritonButtons.R5 |
                                    TritonButtons.LeftTriggerClick | TritonButtons.RightTriggerClick;
+    const int SlowPressMs = 3000;
     long _qamDownAt = -1;
     bool _qamHeldFired;
 
@@ -682,7 +683,7 @@ internal sealed class Engine : IDisposable
         }
         if (!qam && _qamDownAt >= 0)
         {
-            if (!_qamHeldFired && (now - _qamDownAt < 700 || !Config.CaptureButton))
+            if (!_qamHeldFired && now - _qamDownAt < (Config.CaptureButton ? 700 : SlowPressMs))
             {
                 _ui.Post(_ => QamTapped?.Invoke(), null);
             }

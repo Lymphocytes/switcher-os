@@ -59,6 +59,11 @@ static class MenuInputTests
         Check.Is("Home: with the Guide button on, a short press still opens the menu", HomeTaps(0, 0, 30, guide: true) == 1);
     }
 
+    public static void Holding_Home_until_the_controller_turns_off_is_not_a_press()
+    {
+        Check.Is("Home: held for seconds, as when turning the controller off, isn't a press", HomeTaps(0, 0, 3200) == 0);
+    }
+
     public static void A_slow_press_of_the_dots_opens_the_pop_up()
     {
         using var r = new Rig(new Config { CaptureButton = false }); int n = 0; r.E.QamTapped += () => n++;
