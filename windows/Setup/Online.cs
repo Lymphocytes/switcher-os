@@ -33,6 +33,7 @@ static class Online
         foreach (var rel in doc.RootElement.EnumerateArray())
         {
             if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
+            if (rel.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) continue;   // a test version is only for who went to get it
             var m = Regex.Match(rel.GetProperty("tag_name").GetString() ?? "", @"\d+(\.\d+){1,3}");
             if (!m.Success || !Version.TryParse(m.Value, out var v) || v <= mine || (best != null && v <= best.Value.Item1)) continue;
             foreach (var a in rel.GetProperty("assets").EnumerateArray())
