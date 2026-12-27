@@ -658,6 +658,7 @@ internal sealed class Engine : IDisposable
                 LastSelectWindow = TopNavType == null ? Win.GetForegroundWindow() : IntPtr.Zero;
                 LastSelectAt = now;
             }
+            _swallow &= s.Buttons;
             _prevButtons = s.Buttons;
         }
         if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
