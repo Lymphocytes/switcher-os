@@ -246,7 +246,9 @@ internal sealed class MainForm : Form
         {
             if (e.Control && e.KeyCode == Keys.V) { if (Clips.Text() is { } t) { Keys_.Paste(t.Length > 5000 ? t[..5000] : t); } e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Escape) { UsedKeys(false); Finish(Keys_.Nav(NavKey.B)); e.SuppressKeyPress = true; return; }
-            NavKey? a = e.KeyCode switch { Keys.Up => NavKey.Up, Keys.Down => NavKey.Down, Keys.Left => NavKey.Left, Keys.Right => NavKey.Right, _ => null };
+            NavKey? a = e.KeyCode switch { Keys.Up => NavKey.Up, Keys.Down => NavKey.Down, _ => null };
+            int? to = e.KeyCode switch { Keys.Left => -1, Keys.Right => 1, Keys.Home => int.MinValue, Keys.End => int.MaxValue, _ => null };
+            if (to is { } d) { UsedKeys(false); Keys_.Cursor(d); e.SuppressKeyPress = true; } else if (e.KeyCode == Keys.Delete) { UsedKeys(false); Keys_.Delete(); e.SuppressKeyPress = true; }
             if (a is { } ak) { Keys_.Nav(ak); e.SuppressKeyPress = true; }
             return; // letters come as key presses
         }

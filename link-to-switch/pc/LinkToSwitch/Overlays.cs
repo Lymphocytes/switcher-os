@@ -177,7 +177,7 @@ internal sealed class PickView : Overlay
         if (!_asked) Load();
         float w = Math.Min(1300 * u, s.Width - 192 * u), x = (s.Width - w) / 2; _r ??= new Rows(M, "pick" + GetHashCode());
         Theme.Line(g, _title, Theme.H(60 * u), Theme.L.Text, new RectangleF(x, 40 * u, w, 80 * u));
-        _box = new RectangleF(x, 134 * u, w, 84 * u); Kit.Field(g, _box, u, _q, _numbers ? "Search, or type a number" : "Search", 0, F.Typing);
+        _box = new RectangleF(x, 134 * u, w, 84 * u); Kit.Field(g, _box, u, _q, _numbers ? "Search, or type a number" : "Search", 0, F.Typing, at: F.Typing ? F.Keys_.At : -1);
         var v = new RectangleF(x, 240 * u, w - 22 * u, s.Height - (F.Typing ? OnScreenKeyboard.Units + 20 : 130) * u - 240 * u);
         if (_all == null) { Kit.Loading(g, u, v, "Getting them from the phone…", M); return; }
         _r.Clear();

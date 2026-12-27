@@ -6,7 +6,7 @@ namespace LinkToSwitch.UI;
 
 /// <summary>
 /// The controller's keyboard: staggered QWERTY with number hints on the top row, a symbols page and a wide space bar.
-/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock) or more symbols, RB ?123, ≡ Enter, B closes.
+/// D-pad/stick moves, A presses, X deletes, Y space, LB shift (twice = caps lock) or more symbols, RB ?123, LT and RT the cursor, ≡ Enter, B closes.
 /// In live mode every key goes straight to the app in front (like a real keyboard); otherwise the text is collected
 /// and returned when Enter is pressed.
 /// </summary>
@@ -27,7 +27,9 @@ internal sealed class OnScreenKeyboard
     /// <summary>What has been typed so far.</summary>
     public string Text => _text;
     string _prompt = "", _text = "";
-    int _row, _col;
+    int _row, _col, _at; // _at: where in the text the next letter goes
+    /// <summary>Where the cursor is in <see cref="Text"/>.</summary>
+    public int At => _at;
     bool _shift, _caps, _symbols, _more;
     long _shiftAt;
     List<List<Key>> _rows = new();
@@ -36,7 +38,7 @@ internal sealed class OnScreenKeyboard
 
     public void Open(string prompt, string text)
     {
-        _prompt = prompt; _text = text; IsOpen = true;
+        _prompt = prompt; _text = text; _at = text.Length; IsOpen = true;
         _symbols = _more = false; _caps = false; _shift = text.Length == 0; // capitalise the first letter like a phone, for our own boxes
         Build();
         _row = 1; _col = 0;
@@ -96,6 +98,8 @@ internal sealed class OnScreenKeyboard
             case NavKey.LB: return Press(_symbols ? "{more}" : "{shift}");
             case NavKey.RB: return Press("{sym}");
             case NavKey.Menu: return Press("{enter}");
+            case NavKey.LT: Cursor(-1); return null;
+            case NavKey.RT: Cursor(1); return null;
             case NavKey.B: IsOpen = false; break;
             case NavKey.A: return Press(_rows[_row][_col].Out);
         }
@@ -123,6 +127,18 @@ internal sealed class OnScreenKeyboard
         return x + row[c].W / 2;
     }
 
+    /// <summary>The place one whole character before or after the cursor, so an emoji is never cut in two.</summary>
+    int Next(int d)
+    {
+        var e = System.Globalization.StringInfo.ParseCombiningCharacters(_text);
+        return d < 0 ? e.LastOrDefault(x => x < _at) : e.Where(x => x > _at).DefaultIfEmpty(_text.Length).First();
+    }
+    /// <summary>Moves the cursor by one character; int.MinValue and int.MaxValue go to the start and the end.</summary>
+    public void Cursor(int d) { _at = d == int.MinValue ? 0 : d == int.MaxValue ? _text.Length : Next(d); _repaint(); }
+    /// <summary>Takes away the character after the cursor.</summary>
+    public void Delete() { if (_at < _text.Length) _text = _text.Remove(_at, Next(1) - _at); _repaint(); }
+    void Put(string s) { _text = _text.Insert(_at, s); _at += s.Length; }
+
     string? Press(string o)
     {
         switch (o)
@@ -138,14 +154,14 @@ internal sealed class OnScreenKeyboard
             case "{sym}": _symbols = !_symbols; _more = false; Build(); break;
             case "{more}": _more = !_more; Build(); break;
             case "{bksp}":
-                if (_text.Length > 0) { var e = System.Globalization.StringInfo.ParseCombiningCharacters(_text); _text = _text[..e[^1]]; }
+                if (_at > 0) { int a = Next(-1); _text = _text.Remove(a, _at - a); _at = a; }
                 break;
             case "{enter}":
                 IsOpen = false;
                 _repaint();
                 return _text;
             default:
-                _text += o;
+                Put(o);
                 if (_shift && !_caps) { _shift = false; Build(); }
                 break;
         }
@@ -159,10 +175,10 @@ internal sealed class OnScreenKeyboard
         if (c == '\r') return Press("{enter}");
         if (c == '\b') return Press("{bksp}");
         if (char.IsControl(c)) return null;
-        _text += c; if (_shift && !_caps) { _shift = false; Build(); }
+        Put(c.ToString()); if (_shift && !_caps) { _shift = false; Build(); }
         _repaint(); return null;
     }
-    public void Paste(string s) { _text += s; _repaint(); }
+    public void Paste(string s) { Put(s); _repaint(); }
 
     /// <summary>How much of a 1080-high screen the keyboard takes.</summary>
     public const float Units = 480;
@@ -188,9 +204,11 @@ internal sealed class OnScreenKeyboard
             float my = top + 38 * u, x = left;
             var pf = Theme.T(26 * u); var tf = Theme.T(32 * u, true);
             if (_text.Length == 0) { Theme.Line(g, _prompt, pf, L.Mist, x + 14 * u, my); }
-            string shown = _text;
-            while (shown.Length > 4 && Theme.Width(g, shown, tf) > 1600 * u) shown = shown[Math.Max(1, shown.Length / 12)..];
+            // the part around the cursor, when it's too long for one line
+            string shown = _text[.._at], rest = _text[_at..Math.Min(_text.Length, _at + 200)]; float room1 = (rest.Length > 0 ? 1200 : 1600) * u;
+            while (shown.Length > 4 && Theme.Width(g, shown, tf) > room1) shown = shown[Math.Max(1, shown.Length / 12)..];
             if (shown.Length > 0) { Theme.Line(g, shown, tf, L.Text, x, my); x += Theme.Width(g, shown, tf) + 3 * u; }
+            if (rest.Length > 0) { var st = g.Save(); g.SetClip(new RectangleF(x, my - 30 * u, left + 1626 * u - x, 60 * u), CombineMode.Intersect); Theme.Line(g, rest, tf, L.Text, x + 4 * u, my); g.Restore(st); }
             using (var cb = new SolidBrush(L.Go)) g.FillRectangle(cb, x, my - 20 * u, 4 * u, 40 * u);
             y0 = top + 72 * u;
         }
@@ -213,8 +231,8 @@ internal sealed class OnScreenKeyboard
         }
         if (picked != null) DrawKey(g, picked, RectangleF.Inflate(picked.R, 9 * u, 6 * u), u, true);
 
-        if (Kit.Keys) { Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("Enter", "Done"), ("Esc", "Close")); return; }
-        Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", _symbols ? "Symbols" : "Shift"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
+        if (Kit.Keys) { Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("Enter", "Done"), ("Left Right", "Move the cursor"), ("Esc", "Close")); return; }
+        Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", _symbols ? "Symbols" : "Shift"), ("RB", _symbols ? "Letters" : "Numbers"), ("LT RT", "Cursor"), ("Menu", "Enter"), ("B", "Close"));
     }
 
     void DrawKey(Graphics g, Key k, RectangleF r, float u, bool sel)
