@@ -39,7 +39,7 @@ internal sealed class Popup : Form
             if (face != null) { g.DrawImage(face, ir); if (b != null) g.DrawImage(b, ir.Right - 32 * u, ir.Bottom - 32 * u, 38 * u, 38 * u); } else if (b != null) g.DrawImage(b, ir); else { Theme.Fill(g, ir, 20 * u, Theme.L.Well); Theme.Pic(g, "\uEA8F", 44 * u, Theme.L.Mist, ir); }
             float x = ir.Right + 24 * u, w = r.Right - x - 24 * u; Theme.Line(g, app, Theme.T(23 * u), Theme.L.Mist, new RectangleF(x, 16 * u, w, 32 * u)); Theme.Line(g, title.Length > 0 ? title : app, Theme.T(29 * u, true), Theme.L.Text, new RectangleF(x, 46 * u, w, 40 * u)); Theme.Line(g, text, Theme.T(26 * u), Theme.L.Mist, new RectangleF(x, 88 * u, w, 36 * u));
         }
-        me = new Popup(142, 6000, Draw, () => { Tray.Main?.Bring(); Tray.Main?.Open<NoticePage>().Pick(n.Key); }); void Again() { if (me.IsDisposed) Hub.Changed -= Again; else me.Invalidate(); } Hub.Changed += Again; me.Disposed += (_, _) => Hub.Changed -= Again; Up(me);
+        me = new Popup(142, 6000, Draw, () => { Tray.Main?.Bring(); Tray.Main?.Open<NoticePage>().Pick(p, n.Key); }); void Again() { if (me.IsDisposed) Hub.Changed -= Again; else me.Invalidate(); } Hub.Changed += Again; me.Disposed += (_, _) => Hub.Changed -= Again; Up(me);
     }
     /// <summary>One line from the app itself.</summary>
     public static void Note(string s) => Up(new Popup(100, 4500, (g, u, r) => { Kit.Knob(g, new RectangleF(24 * u, 22 * u, 56 * u, 56 * u), "\uE8EA", Hue.Blue); Theme.Line(g, s, Theme.T(27 * u, true), Theme.L.Text, new RectangleF(100 * u, 0, r.Width - 124 * u, r.Height)); }, () => Tray.Main?.Bring()));

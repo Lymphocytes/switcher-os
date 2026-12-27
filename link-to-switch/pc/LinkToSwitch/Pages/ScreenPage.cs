@@ -9,6 +9,8 @@ namespace LinkToSwitch;
 internal sealed class ScreenPage : Page
 {
     public override string Glyph => "\uE7F4"; public override string Title => "Screen";
+    /// <summary>The phone whose screen this is. It stays that one, also when the other pages go to another phone.</summary>
+    Phone? _with;
     Rows? _r; Wire? _w; readonly Picture _pic = new(); int _run; bool _asking, _tap, _control; string _why = ""; int _vw, _vh; int _frames; long _bytes, _rateAt; string _rate = "";
     float _cx = 0.5f, _cy = 0.6f, _sx, _sy; bool _down, _mouse; long _shown, _scrollAt; readonly System.Windows.Forms.Timer _tick = new() { Interval = 15 }; long _last; int _pending;
     /// <summary>The picture is on now.</summary>
@@ -18,14 +20,15 @@ internal sealed class ScreenPage : Page
     bool Front => Whole && F.Top_ == null && !F.Typing && !F.CallTakes;
 
     public ScreenPage() { _tick.Tick += (_, _) => Sticks(); }
-    public override void News(string what) { if (what == "all" && Live && P is not { On: true }) Stop("The phone disconnected"); if (what == "all") _asking = false; }
+    public override void News(string what) { if (what == "all" && (Live || _asking) && _with is not { On: true }) Stop("The phone disconnected"); }
 
     /// <summary>Opens this page and asks for the phone's screen straight away.</summary>
     public void Go() { F.Open<ScreenPage>(); Start(); }
-    void Start()
+    void Start() => Start(P);
+    void Start(Phone? on)
     {
-        if (P is not { S: { Alive: true } s } p || _asking || Live) return;
-        _asking = true; _tap = !p.Can.Contains("control"); _why = ""; int run = ++_run; F.Invalidate();
+        if (on is not { S: { Alive: true } s } p || _asking || Live) return;
+        _with = p; _asking = true; _tap = !p.Can.Contains("control"); _why = ""; int run = ++_run; F.Invalidate();
         var (size, rate) = Settings.Now.Picture switch { 0 => (1920, 20_000_000), 1 => (1440, 10_000_000), _ => (960, 3_500_000) };
         Task.Run(async () =>
         {
@@ -35,7 +38,7 @@ internal sealed class ScreenPage : Page
     }
     void Begin(Wire w, int run)
     {
-        _w = w; _cx = 0.5f; _cy = 0.6f; _shown = Environment.TickCount64; _tick.Start(); Pads.SticksTaken = true; _control = P?.Can.Contains("control") == true;
+        _w = w; _cx = 0.5f; _cy = 0.6f; _shown = Environment.TickCount64; _tick.Start(); Pads.SticksTaken = true; _control = _with?.Can.Contains("control") == true;
         new Thread(() => Watch(w, run)) { IsBackground = true, Name = "phone screen", Priority = ThreadPriority.AboveNormal }.Start(); F.Invalidate();
     }
     unsafe void Watch(Wire w, int run)
@@ -75,16 +78,16 @@ internal sealed class ScreenPage : Page
     {
         if (Live) { DrawLive(g, u, a); return; }
         _r ??= new Rows(M, "screen"); var L = Theme.L;
-        if (P is not { On: true } p) { Blank.Ok(g, u, a, P, "", ""); return; }
+        if ((_asking ? _with : P) is not { On: true } p) { Blank.Ok(g, u, a, P, "", ""); return; }
         if (_asking)
         {
-            Kit.Loading(g, u, new RectangleF(a.X, a.Y, a.Width, a.Height - 120 * u), "Say yes on the phone", M);
+            Kit.Loading(g, u, new RectangleF(a.X, a.Y, a.Width, a.Height - 120 * u), Hub.Phones.Count(x => x.On) > 1 ? "Say yes on " + p.Name : "Say yes on the phone", M);
             Theme.Line(g, _tap ? "The phone shows a notification. Tap it, then choose to share the whole screen" : "Android asks this every time. Choose to share the whole screen", Theme.T(29 * u), L.Mist, new RectangleF(a.X, a.Y + a.Height / 2 + 30 * u, a.Width, 44 * u), 0); return;
         }
         Theme.Line(g, "The phone's screen, right here", Theme.H(64 * u), L.Text, new RectangleF(a.X, a.Y + 20 * u, a.Width, 80 * u));
         Theme.Para(g, _why.Length > 0 ? _why + "." : p.Can.Contains("control") ? "Move the pointer with the left stick and press A to tap. Hold A and move to swipe. Mouse and keyboard work too." : "You can look at it now. To tap and type from here as well, allow Control from the PC in the app on the phone.", Theme.T(31 * u), _why.Length > 0 ? Theme.Warn : L.Mist, new RectangleF(a.X, a.Y + 112 * u, 1240 * u, 130 * u));
         _r.Clear(); _r.Add(new RowLook { Glyph = "\uE7F4", Hue = Hue.Blue, Title = "Show it", Sub = "The phone asks first", Key = "go" }, Start);
-        _r.Add(new RowLook { Glyph = "\uE71D", Hue = Hue.Teal, Title = "Open an app and show it", Sub = "Starts on the phone", Key = "app" }, () => F.Put(PickView.App(pkg => F.Try(async () => { await p.Ask("launch", new JsonObject { ["pkg"] = pkg }); Start(); }))));
+        _r.Add(new RowLook { Glyph = "\uE71D", Hue = Hue.Teal, Title = "Open an app and show it", Sub = "Starts on the phone", Key = "app" }, () => F.Put(PickView.App(pkg => F.Try(async () => { await p.Ask("launch", new JsonObject { ["pkg"] = pkg }); Start(p); }))));
         _r.Add(new RowLook { Glyph = "\uE91B", Hue = Hue.Violet, Title = "Picture", Value = Settings.Now.Picture switch { 0 => "Sharpest", 1 => "Balanced", _ => "Light on the Wi-Fi" }, Key = "pic" }, () => { Settings.Now.Picture = (Settings.Now.Picture + 1) % 3; Settings.Save(); });
         _r.Draw(g, u, new RectangleF(a.X, a.Y + 270 * u, 900 * u, a.Height - 270 * u), rowH: 100);
     }
@@ -105,7 +108,7 @@ internal sealed class ScreenPage : Page
         if (side)
         {
             float y = a.Bottom - 70 * u - (items.Length - 1) * 62 * u; foreach (var (b, t) in items) { Kit.PromptsAt(g, u, 48 * u, y, 42, 26, 30, (b, t)); y += 62 * u; }
-            Theme.Line(g, P?.Name ?? "", Theme.H(40 * u), L.Text, new RectangleF(48 * u, 40 * u, left - 48 * u, 56 * u)); Theme.Line(g, _rate, Theme.T(24 * u), L.Mist, new RectangleF(48 * u, 98 * u, left - 48 * u, 36 * u));
+            Theme.Line(g, _with?.Name ?? "", Theme.H(40 * u), L.Text, new RectangleF(48 * u, 40 * u, left - 48 * u, 56 * u)); Theme.Line(g, _rate, Theme.T(24 * u), L.Mist, new RectangleF(48 * u, 98 * u, left - 48 * u, 36 * u));
             if (!_control) Theme.Para(g, "To tap and type from here, allow Control from the PC in the app on the phone.", Theme.T(26 * u), L.Mist, new RectangleF(48 * u, 160 * u, left - 70 * u, 300 * u));
         }
         else if (Environment.TickCount64 - _shown < 5000) { using var sh = new SolidBrush(Color.FromArgb(190, 0, 0, 0)); g.FillRectangle(sh, 0, a.Bottom - 96 * u, a.Width, 96 * u); Kit.PromptsAt(g, u, 48 * u, a.Bottom - 48 * u, 40, 25, 34, items.Select(i => (i.Item1, (string?)i.Item2)).ToArray()); }
@@ -113,8 +116,8 @@ internal sealed class ScreenPage : Page
 
     // ------------------------------------------------------------------ touching
 
-    void Touch(string a, float x, float y) { if (_control) P?.Send("touch", ("a", a), ("x", Math.Round(x, 4)), ("y", Math.Round(y, 4))); }
-    void Press(string k) { if (_control) P?.Send("nav", ("k", k)); else F.Toast("Allow Control from the PC on the phone first"); }
+    void Touch(string a, float x, float y) { if (_control) _with?.Send("touch", ("a", a), ("x", Math.Round(x, 4)), ("y", Math.Round(y, 4))); }
+    void Press(string k) { if (_control) _with?.Send("nav", ("k", k)); else F.Toast("Allow Control from the PC on the phone first"); }
 
     /// <summary>Sixty times a second while it's on: the left stick moves the pointer, A is the finger, the right stick scrolls.</summary>
     void Sticks()
@@ -127,7 +130,7 @@ internal sealed class ScreenPage : Page
         _cx = Math.Clamp(_cx + Curve(p.LX) * px / r.Width, 0, 1); _cy = Math.Clamp(_cy - Curve(p.LY) * px / r.Height, 0, 1);
         bool moved = ox != _cx || oy != _cy;
         if (p.A && !_down && now - _shown > 400) { _down = true; Touch("down", _cx, _cy); moved = true; } else if (!p.A && _down) { _down = false; Touch("up", _cx, _cy); moved = true; } else if (_down && moved) Touch("move", _cx, _cy);
-        if (Math.Abs(p.RY) > 0.3f && !_down && now - _scrollAt > 150) { _scrollAt = now; P?.Send("nav", ("k", "scroll"), ("x", _cx), ("y", _cy), ("by", Math.Round(p.RY * 0.22f, 3))); }
+        if (Math.Abs(p.RY) > 0.3f && !_down && now - _scrollAt > 150) { _scrollAt = now; _with?.Send("nav", ("k", "scroll"), ("x", _cx), ("y", _cy), ("by", Math.Round(p.RY * 0.22f, 3))); }
         if (moved) { Kit.Keys = false; float m = 40 * U; foreach (var (x, y) in new[] { (ox, oy), (_cx, _cy) }) F.Invalidate(Rectangle.Intersect(r, Rectangle.Round(new RectangleF(r.X + x * r.Width - m, r.Y + y * r.Height - m, m * 2, m * 2)))); }
     }
     /// <summary>Lifts the finger, so nothing stays pressed on the phone when the window loses the controller.</summary>
@@ -135,13 +138,13 @@ internal sealed class ScreenPage : Page
 
     public override void Nav(NavKey k)
     {
-        if (!Live) { if (k == NavKey.Up) _r?.Step(-1); else if (k == NavKey.Down) _r?.Step(1); else if (k == NavKey.A && P is { On: true } && !_asking) _r?.Go(); return; }
+        if (!Live) { if (k == NavKey.Up) _r?.Step(-1); else if (k == NavKey.Down) _r?.Step(1); else if (k == NavKey.A && !_asking && P is { On: true }) _r?.Go(); return; }
         switch (k)
         {
             case NavKey.B: Press("back"); break; case NavKey.Y: Press("home"); break; case NavKey.LB: Press("recents"); break; case NavKey.RB: Press("shade"); break;
-            case NavKey.X: if (_control) F.Type("Type on the phone", "", t => { if (t.Length > 0) P?.Send("type", ("text", t), ("erase", 0), ("enter", false)); }); break;
+            case NavKey.X: if (_control && _with is { } to) F.Type("Type on the phone", "", t => { if (t.Length > 0) to.Send("type", ("text", t), ("erase", 0), ("enter", false)); }); break;
             case NavKey.Menu: Stop(); break; case NavKey.View: Settings.Now.FullScreen = !F.IsFull; F.Full(!F.IsFull); Settings.Save(); break;
-            case NavKey.Up: case NavKey.Down: P?.Send("nav", ("k", "scroll"), ("x", 0.5), ("y", 0.5), ("by", k == NavKey.Up ? 0.3 : -0.3)); break;
+            case NavKey.Up: case NavKey.Down: _with?.Send("nav", ("k", "scroll"), ("x", 0.5), ("y", 0.5), ("by", k == NavKey.Up ? 0.3 : -0.3)); break;
             case NavKey.Left: case NavKey.Right: float x = k == NavKey.Left ? 0.25f : 0.75f; Touch("down", x, 0.5f); Touch("move", 1 - x, 0.5f); Touch("up", 1 - x, 0.5f); break;
         }
     }
@@ -162,7 +165,7 @@ internal sealed class ScreenPage : Page
         if (phase == 1) { if (Math.Abs(x - _sx) + Math.Abs(y - _sy) > 0.004f) { _sx = _cx = x; _sy = _cy = y; Touch("move", x, y); } } else if (e.Button == MouseButtons.Left) { _mouse = false; _cx = x; _cy = y; Touch("up", x, y); } else return false;
         return true;
     }
-    public void Scroll(MouseEventArgs e) { var r = Where(); long now = Environment.TickCount64; if (now - _scrollAt < 90 || !_control) return; _scrollAt = now; P?.Send("nav", ("k", "scroll"), ("x", Math.Clamp((e.X - r.X) / (float)r.Width, 0, 1)), ("y", Math.Clamp((e.Y - r.Y) / (float)r.Height, 0, 1)), ("by", e.Delta > 0 ? 0.25 : -0.25)); }
+    public void Scroll(MouseEventArgs e) { var r = Where(); long now = Environment.TickCount64; if (now - _scrollAt < 90 || !_control) return; _scrollAt = now; _with?.Send("nav", ("k", "scroll"), ("x", Math.Clamp((e.X - r.X) / (float)r.Width, 0, 1)), ("y", Math.Clamp((e.Y - r.Y) / (float)r.Height, 0, 1)), ("by", e.Delta > 0 ? 0.25 : -0.25)); }
     /// <summary>A key on the keyboard while the picture is on. Letters come through <see cref="Char"/>.</summary>
     public bool Key(KeyEventArgs e)
     {
@@ -170,9 +173,16 @@ internal sealed class ScreenPage : Page
         {
             case Keys.F1: case Keys.Apps: Stop(); return true; case Keys.Escape: Press("back"); return true; case Keys.Home: Press("home"); return true; case Keys.F2: case Keys.PageUp: case Keys.PageDown: return false;
             case Keys.Up: case Keys.Down: case Keys.Left: case Keys.Right: Nav(e.KeyCode switch { Keys.Up => NavKey.Up, Keys.Down => NavKey.Down, Keys.Left => NavKey.Left, _ => NavKey.Right }); return true;
-            case Keys.V when e.Control: if (Clips.Text() is { } t) P?.Send("type", ("text", t.Length > 5000 ? t[..5000] : t), ("erase", 0), ("enter", false)); e.SuppressKeyPress = true; return true;
+            case Keys.V when e.Control: if (Clips.Text() is { } t) _with?.Send("type", ("text", t.Length > 5000 ? t[..5000] : t), ("erase", 0), ("enter", false)); e.SuppressKeyPress = true; return true;
         }
         return !e.Control;
     }
-    public void Char(char c) { if (!_control || c == 27) return; if (c == '\b') P?.Send("type", ("text", ""), ("erase", 1), ("enter", false)); else if (c == '\r') P?.Send("type", ("text", ""), ("erase", 0), ("enter", true)); else if (!char.IsControl(c)) P?.Send("type", ("text", c.ToString()), ("erase", 0), ("enter", false)); }
+    char _half;
+    public void Char(char c)
+    {
+        if (!_control || c == 27) return;
+        if (char.IsHighSurrogate(c)) { _half = c; return; } // half an emoji: the other half comes next
+        if (char.IsLowSurrogate(c)) { if (_half != 0) _with?.Send("type", ("text", new string(new[] { _half, c })), ("erase", 0), ("enter", false)); _half = '\0'; return; }
+        if (c == '\b') _with?.Send("type", ("text", ""), ("erase", 1), ("enter", false)); else if (c == '\r') _with?.Send("type", ("text", ""), ("erase", 0), ("enter", true)); else if (!char.IsControl(c)) _with?.Send("type", ("text", c.ToString()), ("erase", 0), ("enter", false));
+    }
 }
