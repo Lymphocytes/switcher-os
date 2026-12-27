@@ -562,7 +562,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         {
             Glyph = "\uE93C", Title = "Music player",
             Sub = Music.Active ? (Music.Playing ? "Playing" : "Paused") + $", {n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}"
-                : n > 0 ? $"{n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}" : $"No songs in {folder} yet. Pick a folder in Settings, Personalisation",
+                : n > 0 ? $"{n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}" : Music.Looking ? $"Looking for songs in {folder}" : $"No songs in {folder} yet. Pick a folder in Settings, Personalisation",
             Run = () => { if (Music.Active) Music.PlayPause(); else Music.Start(); Later(); }, ALabel = Music.Active ? (Music.Playing ? "Pause" : "Play") : "Play my music",
             X = () => { _engine.Config.MusicShuffle = !_engine.Config.MusicShuffle; _engine.Config.Save(); Rebuild(); }, XLabel = "Shuffle",
             Y = Music.Active ? () => { Music.Stop(); Rebuild(); } : null, YLabel = "Stop",
