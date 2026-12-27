@@ -177,5 +177,12 @@ internal sealed class ScreenPage : Page
         }
         return !e.Control;
     }
-    public void Char(char c) { if (!_control || c == 27) return; if (c == '\b') _with?.Send("type", ("text", ""), ("erase", 1), ("enter", false)); else if (c == '\r') _with?.Send("type", ("text", ""), ("erase", 0), ("enter", true)); else if (!char.IsControl(c)) _with?.Send("type", ("text", c.ToString()), ("erase", 0), ("enter", false)); }
+    char _half;
+    public void Char(char c)
+    {
+        if (!_control || c == 27) return;
+        if (char.IsHighSurrogate(c)) { _half = c; return; } // half an emoji: the other half comes next
+        if (char.IsLowSurrogate(c)) { if (_half != 0) _with?.Send("type", ("text", new string(new[] { _half, c })), ("erase", 0), ("enter", false)); _half = '\0'; return; }
+        if (c == '\b') _with?.Send("type", ("text", ""), ("erase", 1), ("enter", false)); else if (c == '\r') _with?.Send("type", ("text", ""), ("erase", 0), ("enter", true)); else if (!char.IsControl(c)) _with?.Send("type", ("text", c.ToString()), ("erase", 0), ("enter", false));
+    }
 }
