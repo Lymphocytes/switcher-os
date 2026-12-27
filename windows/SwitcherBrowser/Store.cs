@@ -62,7 +62,11 @@ internal static class Store
     public static void SaveBookmarks() => Save("bookmarks.json", Bookmarks);
     public static void SavePrefs() => Save("prefs.json", Prefs);
     static long _histDirty;
-    public static void SaveHistorySoon() => _histDirty = Environment.TickCount64;
+    public static void SaveHistorySoon()
+    {
+        _histDirty = Environment.TickCount64;
+        if (History.Count == 0) ClearIcons(); // cleared: the icons would still show where you've been
+    }
     public static void Flush(bool force = false)
     {
         if (_histDirty != 0 && (force || Environment.TickCount64 - _histDirty > 3000)) { _histDirty = 0; Save("history.json", History); }
