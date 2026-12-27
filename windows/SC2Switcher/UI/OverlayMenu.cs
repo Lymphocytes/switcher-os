@@ -199,7 +199,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 Run = () => { HideMenu(); SC2Switcher.Shell.ModePopup.Instance?.ShowPopup(); } });
         if (!IsGameMode()) l.Add(new Row { Glyph = "\uE7FC", Title = "Return to game mode", Sub = "Back to Home, without the taskbar", Run = () => { HideMenu(); SetGameMode(true); } });
         l.Add(new Row { Glyph = "\uE9E9", Title = "Quick settings ›", SubF = QuickSummary, Run = () => { QuickSettings.Refresh(); Page("quick"); } });
-        l.Add(new Row { Glyph = "\uE721", Title = "Search", Sub = "Apps, settings, files and the web", Run = () => { HideMenu(); SC2Switcher.Shell.ShellMode.OpenSearch?.Invoke(); } });
+        l.Add(new Row { Glyph = "\uE721", Title = "Search", Sub = "Games, apps, settings, files and the web", Run = () => { HideMenu(); SC2Switcher.Shell.ShellMode.OpenSearch?.Invoke(); } });
         l.Add(new Row { Glyph = "\uE80F", Title = "Home", Sub = "Your games, apps and what's open", Run = () => { HideMenu(); _openLibrary(); } });
         if (!PipOpen()) l.Add(new Row { Glyph = "\uE774", Title = "Web browser", Sub = "In a corner, on top of your game", Run = () => { HideMenu(); OpenPip(); } });
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
