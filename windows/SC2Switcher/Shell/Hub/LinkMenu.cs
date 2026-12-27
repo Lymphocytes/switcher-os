@@ -154,6 +154,7 @@ internal sealed class AskKeyboard : Form, INavigable, IOverlayNav
     AskKeyboard(Engine engine)
     {
         _engine = engine; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; TopMost = true; KeyPreview = true; BackColor = UI.Theme.L.Panel; Text = "Keyboard";
+        SetStyle(ControlStyles.StandardDoubleClick, false); // the same key twice quickly is two letters
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true); _kb = new OnScreenKeyboard(Invalidate);
     }
     protected override bool ShowWithoutActivation => true;
@@ -173,7 +174,7 @@ internal sealed class AskKeyboard : Form, INavigable, IOverlayNav
     }
     public void Nav(NavKey k) { var t = _kb.Nav(k); if (t != null) Finish(t); else if (!_kb.IsOpen) Finish(null); else Invalidate(); }
     protected override void OnPaint(PaintEventArgs e) { UI.Theme.Setup(e.Graphics); _kb.Paint(e.Graphics, new Rectangle(0, 0, Width, Height), _u); }
-    protected override void OnMouseClick(MouseEventArgs e) { if (!_kb.Click(e.Location)) return; if (!_kb.IsOpen) Finish(_kb.Text); else Invalidate(); }
+    protected override void OnMouseClick(MouseEventArgs e) { if (e.Button == MouseButtons.Right) { Finish(null); return; } if (!_kb.Click(e.Location)) return; if (!_kb.IsOpen) Finish(_kb.Text); else Invalidate(); }
     protected override void OnKeyPress(KeyPressEventArgs e) { if (!char.IsControl(e.KeyChar)) { _engine.KeysUsed(); _kb.Type(e.KeyChar); } base.OnKeyPress(e); }
     protected override void OnKeyDown(KeyEventArgs e) { switch (e.KeyCode) { case Keys.Back: _kb.Erase(); Invalidate(); break; case Keys.Enter: Finish(_kb.Text); break; case Keys.Escape: Finish(null); break; } base.OnKeyDown(e); }
 }

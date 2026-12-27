@@ -743,7 +743,8 @@ internal sealed class FilesScreen : ScreenForm
     }
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
-        if (_kb.IsOpen || _menu != null) return;
+        if (_kb.IsOpen) { OnMouseClick(e); return; }
+        if (_menu != null) return;
         foreach (var (r, i) in _hits) if (i == _sel && r.Contains(e.Location)) { OpenEntry(Cur); return; }
     }
     protected override void OnMouseWheel(MouseEventArgs e) => Nav(e.Delta > 0 ? NavKey.Up : NavKey.Down);

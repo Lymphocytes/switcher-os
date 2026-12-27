@@ -199,6 +199,9 @@ internal abstract class ScreenForm : Form, INavigable
         if (e.Button == MouseButtons.Right) { _wentBack = RightClickBack; if (_wentBack) Nav(NavKey.B); }
     }
 
+    /// <summary>Clicking the same key of the on-screen keyboard twice quickly is two letters, not a double click.</summary>
+    protected override void OnMouseDoubleClick(MouseEventArgs e) { if (Typing is { IsOpen: true }) OnMouseClick(e); else base.OnMouseDoubleClick(e); }
+
     protected abstract void Draw(Graphics g, float u);
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
