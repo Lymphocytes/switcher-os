@@ -19,6 +19,8 @@ public interface IWantsSticks { }
 public interface IKnowsKeys { bool Does(NavKey key); }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
+/// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
+public interface IAppNav { bool AppInFront { get; } }
 
 /// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
 internal sealed class Engine : IDisposable
@@ -147,11 +149,12 @@ internal sealed class Engine : IDisposable
         {
             var n = _navStack[i];
             if (!n.NavOpen) continue;
+            if (n is IAppNav a) { if (a.AppInFront) return n; continue; }
             if (n is IOverlayNav) return n; // the menu, keyboard and pop-ups sit on top of whatever is in front
             // A full-screen screen of ours only gets the buttons while one of our windows is in front. If you opened
             // something from it (a file, an app) and that is in front now, the buttons go to that app instead.
             ours ??= ForegroundIsOurs();
-            return ours.Value ? n : null;
+            if (ours.Value) return n;
         }
         return null;
     }
@@ -216,6 +219,7 @@ internal sealed class Engine : IDisposable
     /// <summary>Installers and the like: known tools, names with setup/install in them, or anything run from a temp or AMD extraction folder.</summary>
     static bool IsSetupApp(string exe)
     {
+        if (SC2Switcher.Shell.BraveMode.IsBrowser(exe)) return false; // ours is installed in C:\SwitcherOS too, and has controls of its own
         if (exe == _setupExeCache) return _setupCache;
         bool r = SetupApps.Contains(exe, StringComparer.OrdinalIgnoreCase) || SetupWords.Any(w => exe.Contains(w, StringComparison.OrdinalIgnoreCase));
         if (!r)
@@ -453,6 +457,8 @@ internal sealed class Engine : IDisposable
     // ------------------------------------------------------------------ input
 
     public SynchronizationContext Ui => _ui;
+    /// <summary>This one gets the buttons now, not the controller menu, a pop-up or an app.</summary>
+    public bool HasButtons(INavigable n) { lock (_lock) return ReferenceEquals(TopNav(), n); }
     public string TopNavName { get { lock (_lock) return TopNav()?.GetType().Name ?? "(none)"; } }
     /// <summary>Simulated input from <see cref="Simulator"/>.</summary>
     public void SimState(TritonState s) => OnStateCore(_active, s);
