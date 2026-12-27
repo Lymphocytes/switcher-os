@@ -116,7 +116,13 @@ internal static class ControllerHelp
             {
                 if (_withdrawArmed != id) { _withdrawArmed = id; Say(m, "Press it again to take the report back. Anything else leaves it."); return; }
                 _withdrawArmed = null;
-                Work(m, "Taking it back\u2026", () => { Mailbox.Withdraw(id); return "Report " + id + " is taken back and deleted."; });
+                Say(m, "Taking it back\u2026");
+                Task.Run(() => Mailbox.Withdraw(id)).ContinueWith(t =>
+                {
+                    bool gone = t.IsCompletedSuccessfully && t.Result;
+                    if (!m.IsDisposed) m.BeginInvoke(() => Say(m, gone ? "Report " + id + " is taken back and deleted."
+                        : "The mailbox didn't confirm it, so report " + id + " may still be there. Check your internet connection and try again.", good: gone, warn: !gone));
+                });
             }));
         }
         var waiting = SignedFix.Waiting();
