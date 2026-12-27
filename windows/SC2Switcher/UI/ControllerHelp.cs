@@ -106,8 +106,8 @@ internal static class ControllerHelp
 
         l.Add(H("Fixes sent to you"));
         foreach (var o in Mailbox.Load())
-            l.Add(new HelpMenu.Item { Glyph = "\uE8BD", Title = "Report " + o.Id + ": " + o.State.Replace('_', ' '), Sub = o.Message.Length > 0 ? o.Message : "Sent " + o.SentUtc.ToLocalTime().ToString("g"), Hue = Pink,
-                Run = () => Say(m, o.Message.Length > 0 ? o.Message : "No answer yet. It's checked every few minutes while it's open.") });
+            l.Add(new HelpMenu.Item { Glyph = "\uE8BD", Title = "Report " + o.Id + ": " + Mailbox.StateText(o), Sub = o.Message.Length > 0 || o.Final ? Mailbox.MessageText(o) : "Sent " + o.SentUtc.ToLocalTime().ToString("g"), Hue = Pink,
+                Run = () => Say(m, Mailbox.MessageText(o)) });
         foreach (var o in Mailbox.Load())
         {
             var id = o.Id;
