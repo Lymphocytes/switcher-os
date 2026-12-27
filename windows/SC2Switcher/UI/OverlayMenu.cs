@@ -457,7 +457,11 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
         if (IsGameMode()) l.Add(new Row { Glyph = "\uE7F4", Title = "Switch to Windows desktop", Sub = "Taskbar, Start and the mouse", Run = () => { HideMenu(); SetGameMode(false); } });
         else l.Add(new Row { Glyph = "\uE7FC", Title = "Return to game mode", Sub = "Back to Home, without the taskbar", Run = () => { HideMenu(); SetGameMode(true); } });
-        l.Add(new Row { Glyph = Theme.GlyphGame, Title = "Turn off controller", SubF = () => $"Or hold Home and press {Kit.Say("Y")}", Run = () => { HideMenu(); ThreadPool.QueueUserWorkItem(_ => _engine.PowerOffController()); } });
+        l.Add(new Row { Glyph = Theme.GlyphGame, Title = "Turn off controller", SubF = () => $"Or hold Home and press {Kit.Say("Y")}", Run = () => { HideMenu(); ThreadPool.QueueUserWorkItem(_ =>
+        {
+            bool there = _engine.Connected;
+            if (!_engine.PowerOffController()) _engine.Ui.Post(_ => Osd.Show(there ? "This controller can't be turned off from here" : "No controller is connected"), null);
+        }); } });
         l.Add(new Row { Glyph = "\uE72E", Title = "Lock", Sub = "Your apps stay open", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Lock(); } });
         l.Add(Confirmed("\uE748", "Switch user", SC2Switcher.Shell.WinTools.SwitchUser));
         l.Add(Confirmed("\uE708", "Sleep", SC2Switcher.Shell.ShellMode.Sleep));
