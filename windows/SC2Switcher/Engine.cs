@@ -19,6 +19,8 @@ public interface IAppNav { bool AppInFront { get; } }
 public interface IWantsSticks { }
 /// <summary>A screen that can say beforehand whether a key does anything there: no sound for one that doesn't.</summary>
 public interface IKnowsKeys { bool Does(NavKey key); }
+/// <summary>The pop-up keyboard: what it types goes to the app in front.</summary>
+public interface ITypesInApps { }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
 /// <summary>
@@ -784,6 +786,8 @@ internal sealed class Engine : IDisposable
     {
         INavigable? nav;
         lock (_lock) nav = TopNav();
+        // The pop-up keyboard types into the app in front, and so does the real one: its Enter, arrows and Delete are for that app. Esc closes the pop-up.
+        if (nav is ITypesInApps && k != NavKey.B) { KeysUsed(); return false; }
         if (nav == null || nav is SC2Switcher.UI.IRawKeys) return false;
         lock (_lock)
         {

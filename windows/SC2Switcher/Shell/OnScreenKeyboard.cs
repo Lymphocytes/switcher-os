@@ -225,7 +225,9 @@ internal sealed class OnScreenKeyboard
         }
         if (picked != null) DrawKey(g, picked, RectangleF.Inflate(picked.R, 9 * u, 6 * u), u, true);
 
-        if (!Live && Kit.Keys && !Kit.Mouse)   // a real keyboard is in use: it types by itself, and Enter finishes
+        if (Live && Kit.Keys)                  // a real keyboard's keys go to the app, so only the mouse and Esc do something here
+            Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", Kit.Mouse ? "Type" : null), ("B", "Close"));
+        else if (!Live && Kit.Keys && !Kit.Mouse)   // a real keyboard is in use: it types by itself, and Enter finishes
             Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Done"), ("B", "Close"));
         else Kit.PromptsAt(g, u, left, area.Bottom - 38 * u, 38, 25, 32, ("A", "Type"), ("X", "Delete"), ("Y", "Space"), ("LB", !_symbols ? "Shift" : _more ? "Numbers" : "More symbols"), ("RB", _symbols ? "Letters" : "Numbers"), ("Menu", "Enter"), ("B", "Close"));
     }
@@ -247,7 +249,7 @@ internal sealed class OnScreenKeyboard
 /// The controller keyboard as its own always-on-top panel that never takes focus, so keys go to the app underneath.
 /// One instance is shared by Brave and by text boxes in any other app.
 /// </summary>
-internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
+internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOverlayNav
 {
     public static ControllerKeyboard? Instance;
     readonly Engine _engine;
