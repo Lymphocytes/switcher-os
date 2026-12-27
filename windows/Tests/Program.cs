@@ -36,6 +36,14 @@ var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg
 Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
 Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
 
+// setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
+{
+    const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
+    Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
+    Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
+    Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
+}
+
 // game notifications
 var seen = new Dictionary<string, LauncherFiles.Seen>();
 string? Say(string k, string v, bool ready, bool waiting = false, bool first = false) => LauncherFiles.News(seen, k, k, v, null, ready, waiting, first);
