@@ -146,7 +146,9 @@ internal sealed class TrayApp : ApplicationContext
         }
         Program.Trace("ctor: windows built");
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) WindowsParts.PutBack(); // a previous run that died in game mode: Windows parts back
-        ShellMode.RestoreIfLeftHidden(!cfg.ShellMode); // a previous run that died may have left the taskbar hidden
+        // A previous run that died may have left the taskbar hidden. In game mode it stays hidden, and so does the note of how you had it:
+        // the taskbar may not be running yet, and reading it again would lose your choice.
+        if (!cfg.ShellMode) ShellMode.RestoreIfLeftHidden();
         Program.Trace("engine start");
         _engine.Start();
         try { _keyNav = new SC2Switcher.Native.KeyboardNav(_engine.KeyNav, _engine.HomeTapFromKeyboard); } catch (Exception e) { Program.Trace("keyboard nav: " + e.Message); }
