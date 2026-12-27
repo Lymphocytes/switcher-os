@@ -136,6 +136,7 @@ internal sealed class WallpaperScreen : ScreenForm
 
     void Set(string key)
     {
+        if (!Wallpaper.Opens(key)) { Toast("That picture can't be opened. Try another one"); return; }
         _engine.Config.HomeWallpaper = key;
         _engine.Config.Save();
         Wallpaper.RaiseChanged();
