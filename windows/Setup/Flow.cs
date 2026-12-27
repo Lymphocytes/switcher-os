@@ -89,7 +89,7 @@ sealed class Flow
         Sub = "Installs to " + Program.Dest + ". Remove it any time in Settings > Apps; everything it changed is put back.",
         Rows =
         {
-            new Row { Title = "Install", Sub = "Takes a minute or two", Run = () => Work(InstallSteps, InstallHere, "Switcher OS is installed", "It's running now. Press Home on your controller for the menu, or use the Game mode shortcut on the desktop.") },
+            new Row { Title = "Install", Sub = "Takes a minute or two", Run = () => Work(InstallSteps, InstallHere, "", "", _inst.Result) },
             new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => _drivers, Set = v => _drivers = v },
             new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing. The one step that needs internet; skipped without it", Get = () => _apps, Set = v => _apps = v },
             new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop from the next sign-in. Off: a Game mode shortcut switches", Get = () => _gameMode, Set = v => _gameMode = v },
@@ -103,10 +103,11 @@ sealed class Flow
     void InstallHere(Screen s)
     {
         void Step(int i) { s.Step = i; s.Lit = Math.Min(4, i + 1); _p.Redraw(); }
+        _inst.NewRun();
         Step(0); _inst.StopSwitcher(); _inst.Extract();
         Step(1); if (_drivers) _inst.Drivers();
         Step(2); _inst.Runtime();
-        if (_apps && !Installer.Online()) Say("No internet connection: Steam and Brave were skipped. Everything else is installed; get them later from Home.");
+        if (_apps && !Installer.Online()) { Say("No internet connection: Steam and Brave were skipped. Everything else is installed; get them later from Home."); _inst.Skipped.Add("Steam and Brave were skipped: no internet."); }
         else if (_apps)
         {
             if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe"))) _inst.Winget("Valve.Steam", "Steam");
@@ -115,7 +116,7 @@ sealed class Flow
         if (_cursor) _inst.Cursor();
         Step(3); _inst.MergeConfig(keepShellMode: false, gameMode: _gameMode ? true : null);
         _inst.ExtrasShortcut(); _inst.ModeShortcuts(); _inst.StartAtSignIn(); _inst.RegisterUninstall();
-        Step(4); _inst.StartNow();
+        Step(4); _inst.StartNow(); _inst.CheckRunning();
         if (_sdi) Installer.OpenAsUser(Installer.SdiPage);
     }
 
@@ -173,7 +174,8 @@ sealed class Flow
 
     // ---- work in progress, then a result page
 
-    void Work(string[] steps, Action<Screen> job, string doneTitle, string doneSub)
+    /// <summary>result: for work that can finish with something missing. It is asked afterwards and replaces doneTitle and doneSub.</summary>
+    void Work(string[] steps, Action<Screen> job, string doneTitle, string doneSub, Func<(string Title, string Sub)>? result = null)
     {
         var s = new Screen { Title = "Working", Sub = "Leave this open until it's finished.", Steps = steps };
         _work = s; _p.Show(s);
@@ -183,7 +185,10 @@ sealed class Flow
             {
                 job(s);
                 _work = null;
-                _p.Show(new Screen { Title = doneTitle, Sub = doneSub, Lit = 4, Rows = { new Row { Title = "Finish", Run = () => _p.Close() }, new Row { Title = "Back to the start", Run = Home } } });
+                if (result != null) (doneTitle, doneSub) = result();
+                var end = new Screen { Title = doneTitle, Sub = doneSub, Lit = 4, Rows = { new Row { Title = "Finish", Run = () => _p.Close() }, new Row { Title = "Back to the start", Run = Home } } };
+                if (result != null && _inst.Problems.Count > 0) end.Rows.Insert(1, new Row { Title = "Report this problem", Sub = "Sends the log to the project so it can be fixed", Run = ReportPage });
+                _p.Show(end);
             }
             catch (UpToDate) { _work = null; Message("You have the newest version", "Switcher OS " + Version + " is the newest one published.", Home); }
             catch (Exception e)

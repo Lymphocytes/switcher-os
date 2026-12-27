@@ -89,7 +89,7 @@ static class Program
             Log("Done.");
         }
         catch (Exception e) { Log("Stopped: " + e.Message); }
-        try { inst.StartNow(); } catch { }
+        try { inst.StartNow(); inst.CheckRunning(); } catch { }
         return 0;
     }
 
@@ -118,6 +118,26 @@ sealed class Installer
     public Installer(Action<string> say) { _say = say; }
     public void Say(string s) { _say(s); try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
 
+
+    /// <summary>What went wrong without stopping setup, in words for the last page. Everything is in the log too.</summary>
+    public readonly List<string> Problems = new();
+    /// <summary>Things that were left out as announced, such as downloads without internet.</summary>
+    public readonly List<string> Skipped = new();
+    public bool Running, RestartNeeded;
+    void Problem(string forThePage, string? forTheLog = null) { Say(forTheLog ?? forThePage); Problems.Add(forThePage); }
+    public void NewRun() { Problems.Clear(); Skipped.Clear(); Running = RestartNeeded = false; }
+
+    /// <summary>The last page says what really happened: "running now" only when it is, and what is missing.</summary>
+    public (string Title, string Sub) Result()
+    {
+        var said = new List<string>();
+        if (Running) said.Add("It's running now. Press Home on your controller for the menu, or use the Game mode shortcut on the desktop.");
+        said.AddRange(Problems.Take(2));
+        if (Problems.Count > 2) said.Add($"{Problems.Count - 2} more in {Path.Combine(Root, "setup.log")}.");
+        said.AddRange(Skipped);
+        if (RestartNeeded) said.Add("Restart the PC once to finish the controller drivers.");
+        return (Problems.Count == 0 ? "Switcher OS is installed" : "Installed, but not everything worked", string.Join(" ", said));
+    }
 
     // ---------------------------------------------------------------- files
 
@@ -299,11 +319,17 @@ sealed class Installer
         {
             if (ServiceExists(svc)) { Say($"{svc} is already installed."); continue; }
             var exe = Directory.GetFiles(Path.Combine(Root, "payload", "drivers"), pattern).FirstOrDefault();
-            if (exe == null) { Say($"{svc}: installer missing."); continue; }
+            if (exe == null) { Problem($"The controller driver {svc} is missing from this setup.", $"{svc}: installer missing."); continue; }
             Say($"Installing {svc}...");
             int code = Run(exe, "/exenoui /qn /norestart");
-            if (code is not (0 or 3010) && quiet) Say($"{svc}: the quiet install returned {code}. Run SwitcherOS-Setup.exe by hand to install it.");
-            else if (code is not (0 or 3010)) { Say($"{svc}: the quiet install returned {code}; opening its normal installer."); Run(exe, ""); }
+            if (code == 3010) RestartNeeded = true;
+            if (code is not (0 or 3010) && quiet) Problem($"The controller driver {svc} couldn't be installed.", $"{svc}: the quiet install returned {code}. Run SwitcherOS-Setup.exe by hand to install it.");
+            else if (code is not (0 or 3010))
+            {
+                Say($"{svc}: the quiet install returned {code}; opening its normal installer."); code = Run(exe, "");
+                if (code is 3010 or 1641) RestartNeeded = true;
+                if (!ServiceExists(svc)) Problem($"The controller driver {svc} isn't installed.", $"{svc}: its normal installer returned {code} and the driver isn't there.");
+            }
             else Say($"{svc} installed{(code == 3010 ? " (a restart finishes it)" : "")}.");
         }
     }
@@ -406,10 +432,12 @@ sealed class Installer
     public void Winget(string id, string what)
     {
         var wg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\winget.exe");
-        if (!File.Exists(wg)) { Say($"{what}: winget isn't available, so it wasn't installed. Get it from its website."); return; }
+        if (!File.Exists(wg)) { Problem($"{what} wasn't installed: get it from its website.", $"{what}: winget isn't available, so it wasn't installed. Get it from its website."); return; }
         Say($"Installing {what} with winget...");
         int code = Run(wg, $"install --id {id} --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
-        Say($"{what}: winget finished ({code}).");
+        // The last two: it's there already, and there is nothing newer.
+        if (code is 0 or unchecked((int)0x8A150061) or unchecked((int)0x8A15002B)) Say($"{what}: winget finished ({code}).");
+        else Problem($"{what} couldn't be installed: get it from its website.", $"{what}: winget failed ({code}).");
     }
 
     public void Cursor()
@@ -438,7 +466,8 @@ $own = Get-ScheduledTask -TaskName 'SC2Switcher' -ErrorAction SilentlyContinue
 if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode; Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
 if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}";
         int code = Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"");
-        Say(code == 0 ? $"The switcher starts at sign-in for {user} (task '{Program.TaskName}')." : $"Couldn't set the sign-in task ({code}).");
+        if (code == 0) Say($"The switcher starts at sign-in for {user} (task '{Program.TaskName}').");
+        else Problem("Switcher OS won't start by itself at sign-in: Windows refused the sign-in task.", $"Couldn't set the sign-in task ({code}).");
     }
 
     public const string SdiPage = "https://www.glenn.delahoy.com/snappy-driver-installer-origin/";
@@ -536,6 +565,16 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
     {
         Run("schtasks.exe", $"/run /tn \"{Program.TaskName}\"");
         Say("Started the switcher.");
+    }
+
+    /// <summary>After StartNow: is the switcher really there, and still there a moment later? Windows says "started" as soon as it has the order.</summary>
+    public void CheckRunning()
+    {
+        bool There() { var all = Process.GetProcessesByName("SC2Switcher"); foreach (var p in all) p.Dispose(); return all.Length > 0; }
+        for (int i = 0; i < 80 && !There(); i++) Thread.Sleep(250);   // up to 20 seconds, for a slow disk
+        if (There()) { Thread.Sleep(2000); Running = There(); }
+        if (Running) Say("The switcher is running.");
+        else Problem("Switcher OS didn't start. Restart the PC; if it still doesn't start, choose Report this problem.", "The switcher isn't running after it was started.");
     }
 
     // ---------------------------------------------------------------- helpers
