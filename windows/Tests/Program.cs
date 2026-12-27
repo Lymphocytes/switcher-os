@@ -139,6 +139,19 @@ Is("helper: quicker than the starter's own restart of the switcher", GoneRule.Gr
     bool no = false; try { SC2Switcher.Shell.Perf.VdfEdit.Set(v[..^4], "system", ("Corner", "3")); } catch (FormatException) { no = true; } Is("steam file: half a file is refused", no);
 }
 
+// the browser: which page may send which message
+{
+    bool Ok(string? from, string? m) => SwitcherBrowser.PageMessages.Allowed(from, m);
+    const string own = "https://browser.switcher/downloads", site = "https://example.com/";
+    string[] commands = { "address", "tab:0", "closetab:0", "newtab", "unbookmark:0", "clearhistory", "openfile:0", "showfile:0", "canceldl:0", "toggleads", "search:Bing", "zoom:1.5", "music", "clearcookies" };
+    Is("browser: its own pages can send every command", commands.All(c => Ok(own, c)));
+    string?[] others = { site, "http://browser.switcher/downloads", "https://browser.switcher.example.com/", "https://browser.switcher@example.com/", "https://example.com/?https://browser.switcher/", "https://browser.switcher:8443/", "https://music.switcher/player.html", "data:text/html,x", "about:blank", "file:///C:/x.html", "", null };
+    Is("browser: no other page can", others.All(o => commands.All(c => !Ok(o, c))));
+    Is("browser: the D-pad works on every page", Ok(site, "snap:10,20") && Ok(own, "snap:10,20"));
+    Is("browser: only the music player sends music messages", Ok("https://music.switcher/player.html", "music:{}") && !Ok(site, "music:{}") && !Ok(own, "music:{}"));
+    Is("browser: an empty message is nothing", !Ok(own, null) && !Ok(own, ""));
+}
+
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
 return failed;
 
