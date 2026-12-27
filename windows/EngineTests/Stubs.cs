@@ -1,4 +1,9 @@
 // The parts of Windows, the virtual pad driver and the controllers that Engine talks to, pretended.
+namespace SC2Switcher
+{
+    /// <summary>The engine only asks it whether to stay silent after an update.</summary>
+    internal static class Updater { public static bool JustUpdated => false; }
+}
 namespace System.Windows.Forms
 {
     public enum Keys { None = 0, Back = 8, Tab = 9, Enter = 13, Escape = 27, Space = 32, Left = 37, Up = 38, Right = 39, Down = 40, A = 65, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, LWin = 0x5B, LShiftKey = 0xA0, RShiftKey, LControlKey, RControlKey, LMenu }

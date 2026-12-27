@@ -226,6 +226,16 @@ internal sealed class Updater : IDisposable
 
     public void Dispose() { _check.Dispose(); _apply.Dispose(); if (Current == this) Current = null; }
 
+    /// <summary>An update went in a moment ago and setup started this program again, maybe in the middle of the night: no animation and no sound then.</summary>
+    public static bool JustUpdated
+    {
+        get
+        {
+            try { var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(@"C:\SwitcherOS\update.done"); return Supported && age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(2); }   // a file that isn't there counts as very old
+            catch { return false; }
+        }
+    }
+
     static long SystemIdleMs()
     {
         var li = new LASTINPUTINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LASTINPUTINFO>() };
