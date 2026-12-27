@@ -216,6 +216,12 @@ Is("helper: quicker than the starter's own restart of the switcher", GoneRule.Gr
     bool no = false; try { SC2Switcher.Shell.Perf.VdfEdit.Set(v[..^4], "system", ("Corner", "3")); } catch (FormatException) { no = true; } Is("steam file: half a file is refused", no);
 }
 
+// Locked: the menu and Home don't listen
+Is("locked: a locked PC", AwayRule.Away((AwayRule.Active, AwayRule.Locked)));
+Is("locked: another user is on the screen", AwayRule.Away((AwayRule.Disconnected, AwayRule.Unlocked)));
+Is("locked: signed in and in use", !AwayRule.Away((AwayRule.Active, AwayRule.Unlocked)));
+Is("locked: Windows doesn't say, so the controller keeps working", !AwayRule.Away(null) && !AwayRule.Away((AwayRule.Active, -1)));
+
 // the browser: which page may send which message
 {
     bool Ok(string? from, string? m) => SwitcherBrowser.PageMessages.Allowed(from, m);

@@ -140,6 +140,16 @@ internal sealed class TrayApp : ApplicationContext
             Task.Run(() => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); });
         };
 
+        _fg.Tick += (_, _) => _engine.Away = SessionLock.Now;
+        // Windows says so the moment it locks; the check above follows a full second later, and is the one that notices the unlocking.
+        var here = SynchronizationContext.Current;
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is not (Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)) return;
+            _engine.Away = true;
+            here?.Post(_ => { _fg.Stop(); _fg.Start(); }, null);
+        };
+
         // First run after this fix: stop Windows from turning the controller's Guide button into ms-gamebar popups.
         if (!cfg.GameBarFixApplied)
         {
