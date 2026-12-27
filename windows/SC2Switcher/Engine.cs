@@ -631,7 +631,7 @@ internal sealed class Engine : IDisposable
 
             LastState = raw;
             var nav = TopNav();
-            if (nav == null && !BrowserOverride && !Away) CaptureButton(s, now);
+            if (nav == null && !BrowserOverride) CaptureButton(s, now);
             if (nav != null)
             {
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
@@ -671,6 +671,7 @@ internal sealed class Engine : IDisposable
     /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
     void CaptureButton(TritonState s, long now)
     {
+        if (Away) return;
         bool qam = s.Has(TritonButtons.QAM);
         if (qam && _qamDownAt < 0) { _qamDownAt = now; _qamHeldFired = false; }
         if (qam && !_qamHeldFired && Config.CaptureButton && now - _qamDownAt >= 700)
