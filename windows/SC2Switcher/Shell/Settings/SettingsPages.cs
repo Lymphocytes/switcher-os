@@ -437,6 +437,8 @@ internal sealed partial class SettingsHub
         {
             var list = new List<Item>
             {
+                new() { Title = "Lock", Glyph = "\uE72E", Sub = "Your apps stay open", Run = WinTools.Lock },
+                new() { Title = "Switch user", Glyph = "\uE748", Danger = true, Run = WinTools.SwitchUser },
                 new() { Title = "Sleep", Glyph = "\uE708", Danger = true, Run = ShellMode.Sleep },
                 new() { Title = "Restart", Glyph = "\uE777", Danger = true, Run = ShellMode.Restart },
                 new() { Title = "Shut down", Glyph = Theme.GlyphPower, Danger = true, Run = ShellMode.ShutDown },
@@ -936,7 +938,7 @@ internal sealed partial class SettingsHub
                 new() { Title = "Controller settings", Sub = "Profiles, buttons, modes", Run = _openControllerSettings },
                 Toggle("Controller cursor in the browser", () => c.BraveCursor, on => { c.BraveCursor = on; c.Save(); }, "Xbox-style cursor: left stick moves, right stick scrolls, A clicks"),
                 Toggle("Hide the mouse pointer", () => c.HidePointer, on => { c.HidePointer = on; c.Save(); _engine.UpdatePointer(); }, "Only show it in Keyboard & mouse mode"),
-                Toggle("Use as Windows shell", () => c.ShellMode, on => ShellMode.SetEnabled?.Invoke(on), "Home replaces the taskbar and Start"),
+                Toggle("Game mode", () => c.ShellMode, on => ShellMode.SetEnabled?.Invoke(on), "Home replaces the taskbar and Start"),
             };
         },
     };

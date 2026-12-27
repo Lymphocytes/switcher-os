@@ -312,7 +312,7 @@ internal sealed class ProfilesScreen : ScreenForm
                 var c = Cfg;
                 Action save = () => c.Save();
                 G("Shell");
-                Add(Toggle("Use as Windows shell", "The Home screen replaces the taskbar and Start menu. Home goes to the Home screen; tap it again there for this menu. The taskbar comes back when you turn this off or exit.",
+                Add(Toggle("Game mode", "The Home screen replaces the taskbar and Start menu. Home goes to the Home screen; tap it again there for this menu. The taskbar comes back when you turn this off or exit.",
                     () => c.ShellMode, v => SC2Switcher.Shell.ShellMode.SetEnabled?.Invoke(v), () => Invalidate()));
                 G("Steam");
                 Add(Toggle("Cut Steam off from the controller", "Hides the controller from Steam with HidHide while a mode other than Off is on.", () => c.CutOffSteam, v => _engine.SetCutOffSteam(v), () => Invalidate()));
