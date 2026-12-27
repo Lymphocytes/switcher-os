@@ -56,6 +56,7 @@ internal sealed class TrayApp : ApplicationContext
         new SC2Switcher.Shell.ExplorerGuard(_engine);
         var steam = new SC2Switcher.Shell.SteamScreen(_engine);
         ShellMode.OpenSteam = () => steam.Open();
+        ShellMode.AskFirst = new StillOpenScreen(_engine).Ask;
         ShellMode.SteamPanel = steam;
         var controls = new SC2Switcher.Shell.ControlsScreen(_engine, (p, back) => _settings.Open(p, back));
         GameLaunch.ShowControls = g => controls.Open(g);

@@ -21,6 +21,14 @@ Is("a press takes over from a resting controller", PadChoice.TakesOver(false, tr
 Is("a press takes over even while the other is held", PadChoice.TakesOver(false, true, false, 5));
 Is("two held controllers don't keep swapping", !PadChoice.TakesOver(false, false, false, 5));
 
+// Restart, Shut down and Sign out: what's still open is asked about first
+Is("leaving: nothing open, nothing to ask", !StillOpenRule.Asks(0) && StillOpenRule.Asks(1));
+Is("leaving: folder windows have nothing to save", !StillOpenRule.Counts("explorer") && StillOpenRule.Counts("notepad"));
+Is("leaving: one program", StillOpenRule.Text(new[] { "Notepad" }) == "Notepad is still open. Anything you haven't saved in it is lost.");
+Is("leaving: two windows of one program count once", StillOpenRule.Text(new[] { "Notepad", "Notepad" }) == StillOpenRule.Text(new[] { "Notepad" }));
+Is("leaving: more programs", StillOpenRule.Text(new[] { "Notepad", "Paint", "Notepad" }) == "2 programs are still open. Anything you haven't saved in them is lost.");
+Is("leaving: the press that opened the question doesn't answer it", !StillOpenRule.Answers(1000, 1100) && StillOpenRule.Answers(1000, 1400));
+
 // Battle.net's list: field numbers from its product.db
 byte[] F(int no, params byte[][] parts) { var b = parts.SelectMany(x => x).ToArray(); return new[] { (byte)(no << 3 | 2) }.Concat(V((ulong)b.Length)).Concat(b).ToArray(); }
 byte[] N(int no, ulong v) => new[] { (byte)(no << 3) }.Concat(V(v)).ToArray();
