@@ -214,8 +214,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     {
         if (e.Window == IntPtr.Zero) { Toast("That one has no window to switch to"); return; }
         CloseScreen();
-        if (IsIconic(e.Window)) ShowWindow(e.Window, 9 /*SW_RESTORE*/);
-        SetForegroundWindow(e.Window);
+        SC2Switcher.Shell.Foreground.SwitchTo(e.Window);
     }
 
     void EndTask(Entry e)
@@ -438,7 +437,6 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int idx);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder sb, int max);
@@ -446,7 +444,6 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr process, out bool critical);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
     [StructLayout(LayoutKind.Sequential)]
