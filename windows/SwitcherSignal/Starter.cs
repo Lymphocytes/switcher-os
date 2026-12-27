@@ -100,11 +100,17 @@ static class Starter
     /// <summary>The switcher noted parts it turned off: it still counts on the launch service.</summary>
     static bool SwitcherWantsUs() => File.Exists(Path.Combine(ConfigDir, "windows-parts.json")) || File.Exists(Path.Combine(ConfigDir, "windows-parts.json.bak"));
 
-    static bool SwitcherRunning()
+    static readonly int Session = MySession();
+    static int MySession() { using var me = Process.GetCurrentProcess(); return me.SessionId; }
+
+    /// <summary>The switcher at this sign-in. Another account's switcher does nothing for this one, which would otherwise stay black.</summary>
+    static bool SwitcherRunning() => CountSwitchers(mine: true) > 0;
+
+    static int CountSwitchers(bool mine)
     {
-        var ps = Process.GetProcessesByName("SC2Switcher");
-        foreach (var p in ps) p.Dispose();
-        return ps.Length > 0;
+        int n = 0;
+        foreach (var p in Process.GetProcessesByName("SC2Switcher")) using (p) try { if (p.SessionId == Session == mine) n++; } catch { } // it ended just now
+        return n;
     }
 
     static bool SwitcherHasWindow()
@@ -127,6 +133,7 @@ static class Starter
     /// Waits a moment for that desktop, so it isn't started twice.</summary>
     static void PutWindowsBack()
     {
+        if (CountSwitchers(mine: false) > 0) { Log("another account is using the switcher: its Windows parts stay as they are"); return; }
         try
         {
             using var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/run /tn \"{RestoreTask}\"") { CreateNoWindow = true, UseShellExecute = false });
