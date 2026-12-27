@@ -26,7 +26,7 @@ sealed class Flow
         Sub = "A controller-first Home for a gaming PC. Your controller works everywhere, and Windows stays underneath.",
         Rows =
         {
-            new Row { Title = "Install on this PC", Sub = "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are", Run = () => { if (Installer.OtherEditionInstalled) OtherEdition(); else Options(); } },
+            new Row { Title = "Install on this PC", Sub = "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are", Run = () => { if (Installer.OtherEditionInstalled) OtherEdition(); else BeforeInstall(); } },
             new Row { Title = "Make an install drive", Sub = "Turns a USB stick into a Windows 11 + Switcher OS installer for a fresh PC, set up with the controller", Run = PickWindows },
             new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet; nothing else here does", Run = CheckUpdates },
             new Row { Title = "Close", Run = () => _p.Close() },
@@ -39,6 +39,24 @@ sealed class Flow
         Title = "A different edition is installed", Sub = Installer.EditionMessage + " Nothing was changed.", Back = Home,
         Rows = { new Row { Title = "Back", Run = Home }, new Row { Title = "Close", Run = () => _p.Close() } },
     });
+
+    /// <summary>Things worth knowing before anything is changed. Each is said once, and none of them blocks the way.</summary>
+    void BeforeInstall()
+    {
+        var say = new Queue<(string Title, string Sub, string Go)>();
+        if (Environment.OSVersion.Version.Build < 22000)
+            say.Enqueue(("This PC doesn't have Windows 11", "Switcher OS is made for and tested on Windows 11. On this Windows, parts of it may not work.", "Install it anyway"));
+        if (Installer.NewerInstalled)
+            say.Enqueue(("A newer version is installed", $"This PC has Switcher OS {Installer.PreviousVersion}, and this setup has {Version}.", "Put the older version back"));
+        if (Installer.OtherAccount() is { } o)
+            say.Enqueue(("This would be set up for another account", $"You're signed in as {o.SignedIn}, but setup runs as {o.RunsAs}. Switcher OS would start for {o.RunsAs} and not for you. Sign in with an administrator account first, or make {o.SignedIn} one in Windows' settings.", $"Install it for {o.RunsAs}"));
+        void Next()
+        {
+            if (!say.TryDequeue(out var w)) { Options(); return; }
+            _p.Show(new Screen { Title = w.Title, Sub = w.Sub, Back = Home, Rows = { new Row { Title = "Back", Run = Home }, new Row { Title = w.Go, Run = Next } } });
+        }
+        Next();
+    }
 
     // ---- the two optional things that use the internet
 

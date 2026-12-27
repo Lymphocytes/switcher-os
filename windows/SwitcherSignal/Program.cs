@@ -18,7 +18,14 @@ static class P
         if (name == null) { MessageBoxW(IntPtr.Zero, "Use: SwitcherSignal.exe game-mode | menu | fix | report", "Switcher", 0x40); return 2; }
         if (Signal(name)) return 0;
         // Not running: start it, then wait up to 20 s for it to be ready.
-        try { using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"SC2 Switcher at logon\"") { CreateNoWindow = true, UseShellExecute = false }); p?.WaitForExit(10000); } catch { }
+        int asked = 0;
+        try { using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"SC2 Switcher at logon\"") { CreateNoWindow = true, UseShellExecute = false }); if (p != null && p.WaitForExit(10000)) asked = p.ExitCode; } catch { }
+        if (asked != 0 && !Signal(name))
+        {
+            // These shortcuts are there for every account, but the task belongs to one, and Windows doesn't let another account run it.
+            MessageBoxW(IntPtr.Zero, "Switcher OS can't be started from this Windows account.\nIt works in the account it was installed from. To use it here instead, sign in here as an administrator and run SwitcherOS-Setup.exe.", "Switcher OS", 0x40);
+            return 1;
+        }
         for (int i = 0; i < 80; i++) { Thread.Sleep(250); if (Signal(name)) return 0; }
         MessageBoxW(IntPtr.Zero, "The switcher isn't running and couldn't be started.\nStart it from the Start menu, or sign out and in again.", "Switcher", 0x40);
         return 1;
