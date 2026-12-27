@@ -155,7 +155,7 @@ internal sealed partial class SettingsHub : ScreenForm
 
     Page? Top => _stack.Count > 0 ? _stack[^1] : null;
 
-    void Push(Page p) { _stack.Add(p); _inItems = true; _list.Reset(); Load(p, keepSel: false); }
+    void Push(Page p) { _stack.Add(p); _inItems = true; _list.Reset(); Load(p, keepSel: p.Sel >= 0); }
 
     void Pop()
     {
@@ -200,10 +200,10 @@ internal sealed partial class SettingsHub : ScreenForm
         return p.Items.Count > 0 ? 0 : -1;
     }
 
-    /// <summary>A list of options to pick from, with a check on the current one.</summary>
+    /// <summary>A list of options to pick from, with a check on the current one. It opens on that one, so a second press changes nothing.</summary>
     Page Picker(string title, string[] options, int current, Action<int> choose, bool async = false, string? busy = null) => new()
     {
-        Title = title,
+        Title = title, Sel = current,
         Build = () => options.Select((o, i) => new Item
         {
             Title = o, Mark = i == current, Plain = true,
