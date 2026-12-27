@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
-using SC2Switcher.Native;
 
 namespace SC2Switcher;
 
@@ -168,7 +167,7 @@ internal sealed class Updater : IDisposable
             // Idle means no controller input AND no mouse or keyboard input (on the desktop you may be typing
             // with the controller put down).
             long idle = Math.Min(Environment.TickCount64 - _engine.LastActivityAt, SystemIdleMs());
-            if (!SwitcherOS.Updating.WaitRule.Quiet(_engine.Config.ShellMode, _engine.OnHome, _engine.TopNavType != null, Win.ForegroundIsFullscreen(), idle)) return false;
+            if (!SwitcherOS.Updating.WaitRule.Quiet(_engine.Config.ShellMode, _engine.OnHome, _engine.TopNavType != null, SC2Switcher.Native.Win.ForegroundIsFullscreen(), idle)) return false;
             // Nobody touched anything for a while, but a paused game, a download or a call may be going on behind Home.
             var says = PendingVersion.ToString(3) + " is ready: it waits until ";
             if (NowInUse().Until is { } until) { if (Status != says + until) Status = says + until; return false; }
@@ -203,7 +202,7 @@ internal sealed class Updater : IDisposable
         try { foreach (var p in Process.GetProcessesByName("SwitcherBrowser")) using (p) browser = true; } catch { }
         // Link to Switch keeps this for as long as there is a call, a file on its way, sound, or a phone used as a controller.
         try { if (Mutex.TryOpenExisting(@"Local\LinkToSwitch.InUse", out var m)) { m.Dispose(); link = true; } } catch (UnauthorizedAccessException) { link = true; } catch { }
-        return new(SC2Switcher.Shell.Perf.SteamDisplay.GameRunning || Win.AnyFullscreen(), browser, SC2Switcher.Shell.FilesScreen.Working, link);
+        return new(SC2Switcher.Shell.Perf.SteamDisplay.GameRunning || SC2Switcher.Native.Win.AnyFullscreen(), browser, SC2Switcher.Shell.FilesScreen.Working, link);
     }
 
     /// <summary>Setup closes this program to replace it. When setup is gone and this still runs, nothing was installed, and it may be tried again.</summary>
