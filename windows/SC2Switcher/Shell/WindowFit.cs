@@ -310,7 +310,7 @@ internal static class WindowFit
         Program.Trace($"window fit: {ClassName(h)}");
     }
 
-    public static bool IsFitted(IntPtr h) => _fitted.ContainsKey(h);
+    public static bool IsFitted(IntPtr h) => _fitted.ContainsKey(h) && (IsIconic(h) || CoversScreen(h)); // the corner browser is made small again by something else
 
     /// <summary>Whether a window belongs to a game (Steam game folder or a game in your library).</summary>
     public static bool IsGameWindow(IntPtr h)
@@ -335,7 +335,8 @@ internal static class WindowFit
     /// <summary>The window in front, full screen or back again (for the controller menu).</summary>
     public static void ToggleFit(IntPtr h)
     {
-        if (_fitted.ContainsKey(h)) Unfit(h);
+        if (IsFitted(h)) Unfit(h);
+        else if (_fitted.ContainsKey(h)) { _fitted.Remove(h); Fit(h); }
         else if (IsWindow(h)) { _seen.Add(h); Fit(h); }
     }
 

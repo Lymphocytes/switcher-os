@@ -160,7 +160,13 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     {
         if (!PipOpen) return;
         if (IsZoomed(_pipHwnd)) { UnMinMaxQuietly(); PlacePip(); }
-        else { ShowWindow(_pipHwnd, 3 /*MAXIMIZE*/); Win.SetWindowPos(_pipHwnd, ZOrder, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE); }
+        else
+        {
+            var fg = Win.GetForegroundWindow();
+            ShowWindow(_pipHwnd, 3 /*MAXIMIZE*/); // Windows also brings it to the front: whoever had the controller gets it back
+            if (fg != _pipHwnd && Win.GetForegroundWindow() == _pipHwnd && fg != IntPtr.Zero) Foreground.SwitchTo(fg);
+            Win.SetWindowPos(_pipHwnd, ZOrder, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
+        }
     }
 
     public void PipToggleMin()
@@ -182,23 +188,35 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     /// <summary>Controller menu opened: an unpinned browser comes up so you can see it while you manage it.</summary>
     public void OnMenuShown()
     {
+        Win.GetWindowThreadProcessId(Win.GetForegroundWindow(), out uint pid);
+        if (pid != Environment.ProcessId) _playing = PipOpen && !PipInFront;
         if (PipOpen && !_pipPinned && !IsIconic(_pipHwnd))
             Win.SetWindowPos(_pipHwnd, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE | Win.SWP_SHOWWINDOW);
     }
 
     /// <summary>Controller menu closed: an unpinned browser goes back behind the game unless you're using it.</summary>
+    bool _playing; // the menu was opened over the game, with the browser in the corner
     public void OnMenuHidden()
     {
+        // When the menu goes away Windows picks what comes to the front, and after Maximize that's the browser. Put the game there first.
+        if (_playing && PipOpen && System.Windows.Forms.Control.FromHandle(Win.GetForegroundWindow()) is SC2Switcher.UI.OverlayMenu && BackTo() is var to && to != IntPtr.Zero) Foreground.SwitchTo(to);
+        _playing = false;
         if (!PipOpen || _pipPinned) return;
         var t = new System.Windows.Forms.Timer { Interval = 300 };
         t.Tick += (_, _) =>
         {
             t.Dispose();
             if (!PipOpen || _pipPinned || PipInFront) return;
-            Win.SetWindowPos(_pipHwnd, new IntPtr(-2), 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
-            Win.SetWindowPos(_pipHwnd, new IntPtr(1) /*BOTTOM*/, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
+            DropBehind();
         };
         t.Start();
+    }
+
+    /// <summary>Not on top any more, and behind the game.</summary>
+    void DropBehind()
+    {
+        Win.SetWindowPos(_pipHwnd, new IntPtr(-2), 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
+        Win.SetWindowPos(_pipHwnd, new IntPtr(1) /*BOTTOM*/, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
     }
 
     public string DebugState => $"active={_active} pipOpen={PipOpen} pinned={_pipPinned} adjust={_pipAdjust} pipHwnd={_pipHwnd} rect={(PipOpen ? PipRect().ToString() : "-")} max={PipMaxed} min={PipMinned} game={_gameHwnd} lastApp={_lastApp}";
@@ -224,8 +242,32 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     IntPtr GameFor(IntPtr fg)
     {
         Win.GetWindowThreadProcessId(fg, out uint pid);
-        return pid == Environment.ProcessId || fg == _pipHwnd ? _lastApp : fg;
+        return pid == Environment.ProcessId || fg == _pipHwnd || BraveInFront() ? _lastApp : fg; // a browser is never the game
     }
+    /// <summary>What gets the controller back: the last other thing you used, which may not be the game the corner was opened over.</summary>
+    IntPtr BackTo() => _lastApp != IntPtr.Zero && _lastApp != _pipHwnd && IsWindow(_lastApp) ? _lastApp : _gameHwnd != _pipHwnd && IsWindow(_gameHwnd) ? _gameHwnd : IntPtr.Zero;
+
+    /// <summary>After a restart of the switcher: the window under the corner browser is what you were playing.</summary>
+    static IntPtr AppUnder(IntPtr h)
+    {
+        while ((h = GetWindow(h, 2 /*NEXT*/)) != IntPtr.Zero)
+        {
+            if (!IsWindowVisible(h) || IsIconic(h) || GetWindow(h, 4 /*OWNER*/) != IntPtr.Zero || (GetWindowLongPtr(h, -20).ToInt64() & 0x08000080 /*tool window, never active*/) != 0) continue;
+            if (DwmGetWindowAttribute(h, 14 /*CLOAKED*/, out int cloaked, 4) == 0 && cloaked != 0) continue; // on another desktop, or a sleeping Store app
+            if (!GetWindowRect(h, out var r) || r.R - r.L < 300 || r.B - r.T < 200) continue;
+            Win.GetWindowThreadProcessId(h, out uint pid);
+            if (pid == Environment.ProcessId) continue;
+            try
+            {
+                using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+                if (!IsBrowser(p.ProcessName) && p.ProcessName is not ("explorer" or "ShellExperienceHost" or "TextInputHost" or "SearchHost" or "StartMenuExperienceHost")) return h;
+            }
+            catch { }
+        }
+        return IntPtr.Zero;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, int cmd);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
 
     bool PipInFront => PipOpen && Win.GetForegroundWindow() == _pipHwnd;
 
@@ -244,7 +286,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     public void OpenPip()
     {
         var fg = Win.GetForegroundWindow();
-        if (!PipOpen) _gameHwnd = GameFor(fg);
+        if (!PipOpen) { _gameHwnd = GameFor(fg); _pipPinned = true; } // a new corner starts on top of the game
         var h = WindowForPip(fg);
         if (h == IntPtr.Zero)
         {
@@ -264,9 +306,11 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     void MakePip(IntPtr h, bool takeControl)
     {
         _pipHwnd = h;
+        _pipBefore = Placement(h);
         if (IsZoomed(h) || IsIconic(h)) ShowWindow(h, 9 /*SW_RESTORE*/);
         Foreground.SwitchTo(h);
         if (Win.ForegroundIsFullscreen() && string.Equals(Win.ForegroundProcessName(), "brave", StringComparison.OrdinalIgnoreCase)) { Input.Combo(0x7A); Thread.Sleep(250); } // leave F11 full screen (Switcher Browser just gets smaller; F11 would hide its tabs)
+        if (_pipBefore is { } b) { b.Normal = Placement(h)?.Normal ?? b.Normal; _pipBefore = b; } // its size outside full screen
         PlacePip();
         if (!takeControl) GiveBack();
     }
@@ -274,6 +318,31 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     Rectangle PipRect() { GetWindowRect(_pipHwnd, out var r); return new Rectangle(r.L, r.T, r.R - r.L, r.B - r.T); }
     [StructLayout(LayoutKind.Sequential)] struct WRECT { public int L, T, R, B; }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out WRECT r);
+
+    [StructLayout(LayoutKind.Sequential)] struct WPLACE { public int Size, Flags, Show; public Point Min, Max; public WRECT Normal; }
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr h, ref WPLACE p);
+    [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WPLACE p);
+    static WPLACE? Placement(IntPtr h) { var p = new WPLACE { Size = Marshal.SizeOf<WPLACE>() }; return GetWindowPlacement(h, ref p) ? p : null; }
+    WPLACE? _pipBefore; // how the browser window was before it went to the corner
+
+    /// <summary>Minimizes the browser, and gives it back the size it had before the corner for when it's opened again.</summary>
+    void PutAway(IntPtr h)
+    {
+        if (Placement(h) is not { } now) { ShowWindow(h, 6 /*SW_MINIMIZE*/); return; }
+        var was = _pipBefore; _pipBefore = null;
+        Win.GetWindowThreadProcessId(h, out uint pid);
+        bool ours = false; try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); ours = p.ProcessName.Equals("SwitcherBrowser", StringComparison.OrdinalIgnoreCase); } catch { }
+        if (ours)
+        {
+            // Switcher Browser always fills the screen. These places are counted from the corner of the work area.
+            var s = Screen.PrimaryScreen!; int dx = s.WorkingArea.Left - s.Bounds.Left, dy = s.WorkingArea.Top - s.Bounds.Top;
+            now.Normal = new WRECT { L = s.Bounds.Left - dx, T = s.Bounds.Top - dy, R = s.Bounds.Right - dx, B = s.Bounds.Bottom - dy };
+            now.Flags &= ~2;
+        }
+        else if (was is { } w) { now.Normal = w.Normal; if (w.Show == 3 || (w.Flags & 2) != 0) now.Flags |= 2 /*RESTORETOMAXIMIZED*/; }
+        now.Show = 7 /*SHOWMINNOACTIVE*/;
+        if (!SetWindowPlacement(h, ref now) || !IsIconic(h)) ShowWindow(h, 6);
+    }
 
     void PlacePip()
     {
@@ -289,13 +358,16 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     {
         if (_pipFree is { } fr)
         {
-            Win.SetWindowPos(_pipHwnd, Win.HWND_TOPMOST, fr.X, fr.Y, fr.Width, fr.Height, Win.SWP_SHOWWINDOW | Win.SWP_NOACTIVATE);
+            var on = Screen.PrimaryScreen!.Bounds; // it may have changed since
+            int fw = Math.Min(fr.Width, on.Width), fh = Math.Min(fr.Height, on.Height);
+            Win.SetWindowPos(_pipHwnd, Win.HWND_TOPMOST, Math.Clamp(fr.X, on.Left, on.Right - fw), Math.Clamp(fr.Y, on.Top, on.Bottom - fh), fw, fh, Win.SWP_SHOWWINDOW | Win.SWP_NOACTIVATE);
             return;
         }
         var wa = Screen.PrimaryScreen!.Bounds;
         double frac = _pipFrac;
         int w = (int)(wa.Width * frac), h = (int)(w * 9 / 16.0) + 80; // room for Brave's tab and address bar
         int m = (int)(24 * wa.Height / 1080.0);
+        h = Math.Min(h, wa.Height - 2 * m); // on an ultrawide screen it would get taller than the screen
         int x = _pipCorner is 1 or 2 ? wa.Right - w - m : wa.Left + m;
         int y = _pipCorner is 2 or 3 ? wa.Bottom - h - m : wa.Top + m;
         Win.SetWindowPos(_pipHwnd, Win.HWND_TOPMOST, x, y, w, h, Win.SWP_SHOWWINDOW | Win.SWP_NOACTIVATE);
@@ -319,11 +391,13 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     public void PipStick(bool resize)
     {
         if (!PipOpen) return;
+        _adjusting?.Stop();
         _gameHwnd = _lastApp;
         UnMinMaxQuietly();
         PlacePip();
-        new StickAdjust(this, _engine, resize).Start();
+        (_adjusting = new StickAdjust(this, _engine, resize)).Start();
     }
+    StickAdjust? _adjusting;
 
     sealed class StickAdjust : INavigable, IWantsSticks, IOverlayNav
     {
@@ -338,7 +412,8 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
         public void Start()
         {
             _start = _b.PipRect();
-            (_x, _y, _w, _h) = (_start.X, _start.Y, _start.Width, _start.Height);
+            var scr = Screen.PrimaryScreen!.Bounds;
+            (_x, _y, _w, _h) = (_start.X, _start.Y, Math.Min(_start.Width, scr.Width), Math.Min(_start.Height, scr.Height));
             _open = true;
             _engine.PushNav(this);
             Win.SetWindowPos(_b._pipHwnd, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE | Win.SWP_SHOWWINDOW);
@@ -351,8 +426,20 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
         void Hint() => PipHint.Show(new Rectangle((int)_x, (int)_y, (int)_w, (int)_h), _resize ? "Resize" : "Move",
             _resize ? "Left stick changes the size" : "Left stick moves it anywhere", ("A", "Keep it"), ("B", "Cancel"));
 
+        /// <summary>Something else took over: the size it has now stays.</summary>
+        public void Stop()
+        {
+            if (!_open) return;
+            if (_b.PipOpen) _b._pipFree = new Rectangle((int)_x, (int)_y, (int)_w, (int)_h);
+            _open = false; _t.Stop(); _t.Dispose();
+            _engine.PopNav(this);
+            PipHint.Hide();
+        }
+
         void Step()
         {
+            if (!_b.PipOpen) { Finish(); return; }              // the browser was closed
+            if (!_engine.HasButtons(this)) { Stop(); return; }  // the controller menu came up over it: the stick is for that now
             long now = Environment.TickCount64;
             double dt = Math.Clamp((now - _last) / 1000.0, 0.001, 0.05); _last = now;
             var s = _engine.LastState;
@@ -385,6 +472,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
         void Finish()
         {
+            if (!_open) return;
             _open = false; _t.Stop(); _t.Dispose();
             _engine.PopNav(this);
             PipHint.Hide();
@@ -396,9 +484,9 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     /// <summary>Hands the controller back to the game; the browser stays on top in its corner.</summary>
     public void GiveBack()
     {
-        if (_gameHwnd != IntPtr.Zero && IsWindow(_gameHwnd) && _gameHwnd != _pipHwnd) Foreground.SwitchTo(_gameHwnd);
+        if (BackTo() is var to && to != IntPtr.Zero) Foreground.SwitchTo(to);
         if (PipOpen && _pipPinned) Win.SetWindowPos(_pipHwnd, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE | Win.SWP_SHOWWINDOW);
-        else if (PipOpen) Win.SetWindowPos(_pipHwnd, new IntPtr(-2), 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
+        else if (PipOpen) DropBehind();
     }
 
     /// <summary>Gives the corner browser the controller again.</summary>
@@ -415,9 +503,10 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     {
         if (!PipOpen) { _pipHwnd = IntPtr.Zero; return; }
         Win.SetWindowPos(_pipHwnd, new IntPtr(-2) /*NOTOPMOST*/, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
-        ShowWindow(_pipHwnd, 6 /*SW_MINIMIZE*/);
+        PutAway(_pipHwnd);
+        var to = BackTo();
         _pipHwnd = IntPtr.Zero;
-        if (_gameHwnd != IntPtr.Zero && IsWindow(_gameHwnd)) Foreground.SwitchTo(_gameHwnd);
+        if (to != IntPtr.Zero) Foreground.SwitchTo(to);
     }
 
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
@@ -439,7 +528,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
         {
             _adoptAt = Environment.TickCount64 + 3000;
             var h = BraveWindow();
-            if (h != IntPtr.Zero && (GetWindowLongPtr(h, -20).ToInt64() & 0x8) != 0) _pipHwnd = h;
+            if (h != IntPtr.Zero && (GetWindowLongPtr(h, -20).ToInt64() & 0x8) != 0) { _pipHwnd = h; if (_lastApp == IntPtr.Zero) _lastApp = _gameHwnd = AppUnder(h); }
         }
         var fgw = Win.GetForegroundWindow();
         bool front = BraveInFront();
