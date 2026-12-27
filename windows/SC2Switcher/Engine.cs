@@ -175,6 +175,7 @@ internal sealed class Engine : IDisposable
     public string? ModeTarget => Config.AutoSwitchProfiles && Win.ForegroundProcessName() is { } exe && !IsOwn(exe) ? exe : null;
     /// <summary>The mode that's on for <see cref="ModeTarget"/>.</summary>
     public Mode PickedMode => ModeTarget == null ? Config.Default.Mode : Mode;
+    static bool IsOwn(string exe) => string.Equals(exe, Path.GetFileNameWithoutExtension(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Set the mode for the program in front only (remembered for it) and apply it. The name is for its new profile.</summary>
     public void SetMode(Mode m, string? name = null)
@@ -222,8 +223,6 @@ internal sealed class Engine : IDisposable
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && ReferenceEquals(p, Config.Default) && Win.ForegroundIsFullscreen();
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
-
-    static bool IsOwn(string exe) => string.Equals(exe, Path.GetFileNameWithoutExtension(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase);
 
     static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "control", "cleanmgr", "magnify" };
     static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "wizard", "amd-software", "radeonsoftware-setup" };
