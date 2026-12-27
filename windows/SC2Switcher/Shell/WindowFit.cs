@@ -64,6 +64,19 @@ internal static class WindowFit
         try { using var p = Process.GetProcessById((int)pid); return p.ProcessName; } catch { return ""; }
     }
 
+    /// <summary>No window at all has the keyboard.</summary>
+    public static bool NobodyInFront => GetForegroundWindow() == IntPtr.Zero;
+
+    /// <summary>The window you were in gets the keyboard again. False when it's gone.</summary>
+    public static bool GiveBack()
+    {
+        var h = _prevFg;
+        if (h == IntPtr.Zero || !IsWindow(h) || !IsWindowVisible(h) || ClassName(h) is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
+        Program.Trace("nothing in front after the lock screen: back to where you were");
+        Foreground.Bring(h);
+        return true;
+    }
+
     /// <summary>Remembers the program you're in. A Windows notification pop-up that grabs the keyboard gives it back
     /// to where you were, so the mouse, keyboard and controller keep working there.</summary>
     static void Track(IntPtr h)
