@@ -558,8 +558,16 @@ internal sealed class FilesScreen : ScreenForm
         AskText("Rename " + name, name, text =>
         {
             text = text.Trim();
+            bool file = !Directory.Exists(path);
+            if (file && text.Length > 0) text = FileNameRule.KeepType(name, text);
             if (text.Length == 0 || text == name) return;
-            if (text.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) { Toast("A name can't contain \\ / : * ? \" < > |"); return; }
+            if (FileNameRule.Problem(text) is { } wrong) { Toast(wrong); return; }
+            if (!file || FileNameRule.SameType(name, text)) To(text);
+            else Ask("Change the type of file?", $"{text} may not open any more", "Change it", () => To(text));
+        });
+
+        void To(string text)
+        {
             var target = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path.TrimEnd('\\'))!, text);
             try
             {
@@ -567,7 +575,7 @@ internal sealed class FilesScreen : ScreenForm
                 Reload(text);
             }
             catch (Exception e) { Toast("Couldn't rename: " + e.Message); }
-        });
+        }
     }
 
     void Delete(List<string> items)
@@ -590,10 +598,10 @@ internal sealed class FilesScreen : ScreenForm
         {
             text = text.Trim();
             if (text.Length == 0) return;
-            if (text.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) { Toast("A name can't contain \\ / : * ? \" < > |"); return; }
+            if (FileNameRule.Problem(text) is { } wrong) { Toast(wrong); return; }
             var p = System.IO.Path.Combine(dir, text);
-            if (Directory.Exists(p) || File.Exists(p)) p = Unique(dir, text);
-            try { Directory.CreateDirectory(p); Reload(System.IO.Path.GetFileName(p)); } catch (Exception e) { Toast(e.Message); }
+            if (Directory.Exists(p) || File.Exists(p)) { Toast($"There's already something called {text} here"); Reload(text); return; }
+            try { Directory.CreateDirectory(p); Reload(text); } catch (Exception e) { Toast(e.Message); }
         });
     }
 

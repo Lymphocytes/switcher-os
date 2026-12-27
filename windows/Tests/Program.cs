@@ -21,6 +21,14 @@ Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, fa
     Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
 }
 
+// names typed in Files
+{
+    Is("names: ordinary ones are fine", new[] { "notes.txt", "Game v1.2", ".hidden", "Console", "a.b.c" }.All(n => FileNameRule.Problem(n) == null));
+    Is("names: ones Windows refuses or changes are not", new[] { "..", ".", "notes.", "a/b", "what?", "CON", "nul.txt" }.All(n => FileNameRule.Problem(n) != null));
+    Is("names: a type that was left out is put back", FileNameRule.KeepType("notes.txt", "ideas") == "ideas.txt" && FileNameRule.KeepType("notes.txt", "ideas.md") == "ideas.md" && FileNameRule.KeepType("README", "INFO") == "INFO" && FileNameRule.KeepType(".gitignore", "rules") == "rules");
+    Is("names: another type is noticed", !FileNameRule.SameType("notes.txt", "v1.2") && FileNameRule.SameType("a.TXT", "b.txt"));
+}
+
 // who's in charge
 Is("a resting controller doesn't let go of a held button", !PadChoice.TakesOver(idle: true, pressed: false, activeIdle: false, activeSilentMs: 1500));
 Is("a resting controller doesn't take over from a resting one", !PadChoice.TakesOver(true, false, true, 5));
