@@ -446,11 +446,15 @@ internal sealed partial class SettingsHub
             };
             var plans = PowerApi.Plans();
             if (plans.Count > 1) list.Add(Pick("Power plan", plans.Select(p => p.Name).ToArray(), plans.FindIndex(p => p.Active), i => PowerApi.SetPlan(plans[i].Guid), async: true));
-            var names = PowerApi.Timeouts.Select(PowerApi.TimeoutName).ToArray();
-            int Near(int v) { int i = Array.IndexOf(PowerApi.Timeouts, v); return i >= 0 ? i : -1; }
-            int mon = PowerApi.Get("SUB_VIDEO", "VIDEOIDLE"), sleep = PowerApi.Get("SUB_SLEEP", "STANDBYIDLE");
-            list.Add(Pick("Turn off the screen after", names, Near(mon), i => PowerApi.Set("SUB_VIDEO", "VIDEOIDLE", PowerApi.Timeouts[i]), async: true));
-            list.Add(Pick("Sleep after", names, Near(sleep), i => PowerApi.Set("SUB_SLEEP", "STANDBYIDLE", PowerApi.Timeouts[i]), async: true));
+            Item After(string title, string sub, string setting)
+            {
+                int now = PowerApi.Get(sub, setting);
+                // a time set somewhere else is on the list as well, in its place
+                var times = PowerApi.Timeouts.Append(now).Where(t => t >= 0).Distinct().OrderBy(t => t == 0 ? int.MaxValue : t).ToArray();
+                return Pick(title, times.Select(PowerApi.TimeoutName).ToArray(), Array.IndexOf(times, now), i => PowerApi.Set(sub, setting, times[i]), async: true);
+            }
+            list.Add(After("Turn off the screen after", "SUB_VIDEO", "VIDEOIDLE"));
+            list.Add(After("Sleep after", "SUB_SLEEP", "STANDBYIDLE"));
             string[] btn = { "Do nothing", "Sleep", "Hibernate", "Shut down", "Turn off the screen" };
             list.Add(Pick("Power button", btn, PowerApi.Get("SUB_BUTTONS", "PBUTTONACTION"), i => PowerApi.Set("SUB_BUTTONS", "PBUTTONACTION", i), "What the PC's power button does", async: true));
             list.Add(Toggle("Hibernate", () => PowerApi.HibernateOn, on => Sys.Run("powercfg.exe", "/hibernate " + (on ? "on" : "off")), "Saves everything to disk and powers off", async: true));
@@ -798,8 +802,7 @@ internal sealed partial class SettingsHub
                 list.Add(new Item { Title = "Quick scan", Sub = "Takes a few minutes", Run = () => Work("Scanning… you can keep using the PC", () => Sys.Worked(mp, "-Scan -ScanType 1", 30 * 60000) ? "The scan is done. Nothing needs your attention" : "The scan found something or didn't finish. Open Windows Security to see") });
                 list.Add(new Item { Title = "Update virus definitions", Run = () => Work("Updating definitions…", () => Sys.Worked(mp, "-SignatureUpdate", 10 * 60000) ? "Virus definitions are up to date" : "Couldn't update the definitions. See if the internet works, then try again.") });
             }
-            var fw = Sys.Run("netsh.exe", "advfirewall show allprofiles state");
-            int fwOn = System.Text.RegularExpressions.Regex.Matches(fw, @"State\s+ON", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+            int fwOn = FirewallApi.On();
             list.Add(Info("Firewall", fwOn >= 3 ? "On" : fwOn > 0 ? "Partly on" : "Off"));
             list.Add(Ext("Open Windows Security", "windowsdefender:", "Full controls (keyboard & mouse)"));
             list.Add(Header("What apps can use"));

@@ -18,7 +18,7 @@ internal static class PowerApi
     static readonly Guid[] ModeGuids = { new("961cc777-2547-4f9d-8174-7d86181b8a7a"), Guid.Empty, new("ded574b5-45a0-4f42-8737-46345c09c238") };
 
     public static int Mode() { try { if (PowerGetEffectiveOverlayScheme(out var g) == 0) return Math.Max(0, Array.IndexOf(ModeGuids, g)); } catch { } return 1; }
-    public static void SetMode(int i) { try { PowerSetActiveOverlayScheme(ModeGuids[i]); } catch { } }
+    public static void SetMode(int i) { if (PowerSetActiveOverlayScheme(ModeGuids[i]) != 0) throw new Exception("Windows refused that power mode"); }
 
     public sealed record Plan(string Guid, string Name, bool Active);
     public static List<Plan> Plans()
@@ -34,8 +34,9 @@ internal static class PowerApi
     public static int Get(string sub, string setting)
     {
         var o = Sys.Run("powercfg.exe", $"/q SCHEME_CURRENT {sub} {setting}");
-        var m = Regex.Match(o, @"Current AC Power Setting Index:\s*0x([0-9a-f]+)", RegexOptions.IgnoreCase);
-        return m.Success ? Convert.ToInt32(m.Groups[1].Value, 16) : -1;
+        // Its words are in Windows' language, so go by place: the last two numbers are the value on mains power and on battery.
+        var m = Regex.Matches(o, @":\s*0x([0-9a-f]{8})\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+        return m.Count >= 2 ? unchecked((int)Convert.ToUInt32(m[^2].Groups[1].Value, 16)) : -1;
     }
     public static void Set(string sub, string setting, int value)
     {
@@ -45,7 +46,12 @@ internal static class PowerApi
     }
 
     public static readonly int[] Timeouts = { 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 18000, 0 };
-    public static string TimeoutName(int sec) => sec <= 0 ? "Never" : sec < 3600 ? $"{sec / 60} minute{(sec / 60 == 1 ? "" : "s")}" : $"{sec / 3600} hour{(sec / 3600 == 1 ? "" : "s")}";
+    public static string TimeoutName(int sec)
+    {
+        if (sec <= 0) return "Never";
+        static string N(int n, string what) => n == 0 ? "" : $"{n} {what}{(n == 1 ? "" : "s")} ";
+        return (N(sec / 3600, "hour") + N(sec / 60 % 60, "minute") + N(sec % 60, "second")).TrimEnd();
+    }
 
     public static bool HibernateOn => Sys.RegBool(@"HKLM\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", false);
     public static bool FastStartup => Sys.RegBool(@"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", false);
@@ -573,6 +579,15 @@ internal static class AboutApi
         public int StateFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? dev, uint i, ref DISPLAY_DEVICE d, uint flags);
+}
+
+// ====================================================================== firewall
+
+internal static class FirewallApi
+{
+    /// <summary>For how many of Windows' three kinds of network it's on. Read from its settings: what netsh prints is in Windows' language.</summary>
+    public static int On() => new[] { "DomainProfile", "StandardProfile", "PublicProfile" }.Count(p =>
+        Sys.RegInt(@"HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\" + p, "EnableFirewall", Sys.RegInt(@"HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\" + p, "EnableFirewall", 1)) != 0);
 }
 
 // ====================================================================== storage
