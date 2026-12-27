@@ -10,6 +10,9 @@ namespace SwitcherBrowser;
 
 internal sealed class Tab
 {
+    static int _ids;
+    public readonly int Id = ++_ids; // for the pages: places in the list change, this doesn't
+    public Tab? Opener;              // B goes back to this one when there is nothing else to go back to
     public CoreWebView2Controller C = null!;
     public CoreWebView2 W => C.CoreWebView2;
     public string Title = "New tab", Url = "";
@@ -55,8 +58,8 @@ internal sealed class BrowserForm : Form
     Tab? _overviewFrom;
 
     /// <summary>The open tabs, for the tab switcher page.</summary>
-    public List<(string Title, string Url, bool Music, bool Current)> OpenTabs =>
-        Real.Select(t => (t.Title, t.Url, t.Music, t == (_overviewFrom ?? Cur))).ToList();
+    public List<(int Id, string Title, string Url, bool Music, bool Current)> OpenTabs =>
+        Real.Select(t => (t.Id, t.Title, t.Url, t.Music, t == (_overviewFrom ?? Cur))).ToList();
 
     public BrowserForm(string? startUrl, string? shot)
     {
@@ -120,12 +123,18 @@ internal sealed class BrowserForm : Form
             _env = await CoreWebView2Environment.CreateAsync(null, Store.ProfileDir, opts);
         }
         catch (Exception ex) { Store.Log(ex); MessageBox.Show("The web engine (WebView2) couldn't start: " + ex.Message, "Switcher Browser"); Close(); return; }
+        if (IsDisposed) return; // closed again already
         Relayout();
-        var urls = _startUrl != null ? new List<string> { Store.ToUrl(_startUrl) } : Store.Prefs.Session.Where(u => u.StartsWith("http")).ToList();
+        // Your tabs from last time, then the link it was opened with. The list is copied: opening the first tab already saves it again.
+        var urls = _shot != null ? new List<string>() : Store.Prefs.Session.Where(u => u.StartsWith("http")).ToList();
+        int show = Store.Prefs.SessionActive;
+        if (!string.IsNullOrEmpty(_startUrl)) { urls.Add(Store.ToUrl(_startUrl)); show = urls.Count - 1; }
         if (urls.Count == 0) urls.Add(Pages.Start);
-        if (_shot != null && _startUrl == null) urls = new List<string> { Pages.Start };
-        foreach (var u in urls) await NewTab(u, false);
-        Select(Math.Clamp(_startUrl != null || _shot != null ? 0 : Store.Prefs.SessionActive, 0, _tabs.Count - 1));
+        foreach (var u in urls) await NewTab(u, false, _tabs.Count);
+        Select(Math.Clamp(show, 0, _tabs.Count - 1));
+        _started = true;
+        foreach (var u in _waiting) await NewTab(u);
+        _waiting.Clear();
         _tick.Start();
         if (_shot != null) _ = TakeShot();
     }
@@ -247,8 +256,10 @@ internal sealed class BrowserForm : Form
         w.NewWindowRequested += async (_, e) =>
         {
             // Pop-ups and "open in new tab" become tabs. Handing over the new page keeps sign-in pop-ups working.
+            // One that no press asked for is an ad: it doesn't open.
+            if (!e.IsUserInitiated) { e.Handled = true; Toast("Pop-up blocked"); return; }
             var d = e.GetDeferral();
-            try { var nt = await NewTab(null, e.IsUserInitiated, _tabs.IndexOf(t) + 1); e.NewWindow = nt.W; e.Handled = true; }
+            try { var nt = await NewTab(null, true, _tabs.IndexOf(t) + 1); e.NewWindow = nt.W; e.Handled = true; }
             catch (Exception ex) { Store.Log(ex); }
             finally { d.Complete(); }
         };
@@ -333,6 +344,7 @@ internal sealed class BrowserForm : Form
         _sessionDirty = true;
         UpdateTitle();
         Invalidate();
+        if (old != null && old != t && old.Overview) { _overviewFrom = null; CloseTab(old); } // the tab switcher is only there while you look at it
     }
 
     void CloseTab(Tab t)
@@ -342,6 +354,7 @@ internal sealed class BrowserForm : Form
         if (!t.Music && !t.Overview && t.Url.StartsWith("http") && !t.Url.Contains(Pages.Host)) _closed.Push(t.Url);
         bool wasCur = i == _cur;
         _tabs.RemoveAt(i);
+        foreach (var o in _tabs) if (o.Opener == t) o.Opener = null;
         try { t.C.Close(); } catch { }
         if (!_tabs.Any(x => !x.Overview)) { foreach (var o in _tabs.ToList()) { try { o.C.Close(); } catch { } } _tabs.Clear(); _cur = -1; _ = NewTab(Pages.Start); return; }
         if (i < _cur || (wasCur && _cur >= _tabs.Count)) _cur--;
@@ -373,11 +386,37 @@ internal sealed class BrowserForm : Form
         if (ov != null) CloseTab(ov);
     }
 
+    bool _started;
+    readonly List<string> _waiting = new(); // links that came in while the browser was still starting
+
+    /// <summary>One of the browser's own pages: the tab that shows it already, or a new one that B closes again.</summary>
+    async void OpenOwn(string page)
+    {
+        var url = "https://" + Pages.Host + "/" + page;
+        var have = Real.FirstOrDefault(t => t.Url == url);
+        if (have != null) { if (have != Cur) { have.Opener = Cur?.Overview == true ? _overviewFrom : Cur; Select(_tabs.IndexOf(have)); } have.W.Reload(); return; }
+        var from = Cur?.Overview == true ? _overviewFrom : Cur;
+        var nt = await NewTab(url);
+        nt.Opener = from != null && _tabs.Contains(from) ? from : null;
+    }
+
+    /// <summary>B: back a page, or out of a tab the browser opened for one of its own pages.</summary>
+    void GoBack(Tab? t)
+    {
+        if (t == null) return;
+        if (t.W.CanGoBack) { t.W.GoBack(); return; }
+        if (t.Opener is not { } to || !_tabs.Contains(to)) return;
+        t.Opener = null;
+        Select(_tabs.IndexOf(to));
+        if (t.Url.Contains(Pages.Host)) CloseTab(t);
+    }
+
     public void OpenFromOutside(string url)
     {
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
-        if (!string.IsNullOrEmpty(url)) _ = NewTab(Store.ToUrl(url));
+        if (string.IsNullOrEmpty(url)) return;
+        if (_started) _ = NewTab(Store.ToUrl(url)); else _waiting.Add(Store.ToUrl(url));
     }
 
     // ------------------------------------------------------------------ keys
@@ -405,9 +444,9 @@ internal sealed class BrowserForm : Form
                 case 0x4C: BeginEdit(); return true;                                                     // Ctrl+L
                 case 0x52: t?.W.Reload(); return true;                                                   // Ctrl+R
                 case 0x44: ToggleBookmark(); return true;                                                // Ctrl+D
-                case 0x48: _ = NewTab("https://browser.switcher/history"); return true;                 // Ctrl+H
-                case 0x4A: _ = NewTab("https://browser.switcher/downloads"); return true;               // Ctrl+J
-                case 0x4F when shift: _ = NewTab("https://browser.switcher/bookmarks"); return true;    // Ctrl+Shift+O
+                case 0x48: OpenOwn("history"); return true;                 // Ctrl+H
+                case 0x4A: OpenOwn("downloads"); return true;               // Ctrl+J
+                case 0x4F when shift: OpenOwn("bookmarks"); return true;    // Ctrl+Shift+O
                 case 0x30: case 0x60: if (t != null) { t.Zoom = Store.Prefs.Zoom; t.C.ZoomFactor = t.Zoom; Toast($"Zoom {t.Zoom * 100:0}%"); } return true;
                 case 0xBB: case 0x6B: Zoom(+1); return true;                                             // Ctrl +
                 case 0xBD: case 0x6D: Zoom(-1); return true;                                             // Ctrl -
@@ -418,7 +457,7 @@ internal sealed class BrowserForm : Form
         if (t?.Overview == true && ((alt && vk == 0x25) || vk is 0xA6 or 0x1B)) { CloseOverview(null); return true; } // B leaves the tab switcher
         if (alt && !ctrl)
         {
-            if (vk == 0x25) { if (t?.W.CanGoBack == true) t.W.GoBack(); return true; }
+            if (vk == 0x25) { GoBack(t); return true; }
             if (vk == 0x27) { if (t?.W.CanGoForward == true) t.W.GoForward(); return true; }
             if (vk == 0x44) { BeginEdit(); return true; }
             if (vk == 0x24) { t?.W.Navigate(Pages.Start); return true; }
@@ -426,7 +465,7 @@ internal sealed class BrowserForm : Form
         }
         switch (vk)
         {
-            case 0xA6: if (t?.W.CanGoBack == true) t.W.GoBack(); return true;    // browser back key
+            case 0xA6: GoBack(t); return true;    // browser back key
             case 0xA7: if (t?.W.CanGoForward == true) t.W.GoForward(); return true;
             case 0xA8: case 0x74: t?.W.Reload(); return true;                      // F5
             case 0xAC: t?.W.Navigate(Pages.Start); return true;                    // browser home key
@@ -531,10 +570,10 @@ internal sealed class BrowserForm : Form
         switch (m.Split(':')[0])
         {
             case "address": BeginEdit(); break;
-            case "tab": if (int.TryParse(m[4..], out var ti)) { var list = Real.ToList(); CloseOverview(ti < list.Count ? list[ti] : null); } break;
-            case "closetab": if (int.TryParse(m[9..], out var xi)) { var list = Real.ToList(); if (xi < list.Count) { if (list[xi] == _overviewFrom) _overviewFrom = null; CloseTab(list[xi]); } if (_tabs.Contains(t)) Refresh(); } break;
+            case "tab": if (int.TryParse(m[4..], out var ti)) { var to = Real.FirstOrDefault(x => x.Id == ti); if (to != null) CloseOverview(to); else Refresh(); } break;
+            case "closetab": if (int.TryParse(m[9..], out var xi)) { if (Real.FirstOrDefault(x => x.Id == xi) is { } gone) { if (gone == _overviewFrom) _overviewFrom = null; CloseTab(gone); } if (_tabs.Contains(t)) Refresh(); } break;
             case "newtab": CloseOverview(null); _ = NewTab(Pages.Start); break;
-            case "unbookmark": if (int.TryParse(m[11..], out var bi) && bi < Store.Bookmarks.Count) { Store.Bookmarks.RemoveAt(bi); Store.SaveBookmarks(); Refresh(); } break;
+            case "unbookmark": if (Store.Bookmarks.FindIndex(b => b.Url == m[11..]) is >= 0 and var bi) { Store.Bookmarks.RemoveAt(bi); Store.SaveBookmarks(); } Refresh(); break;
             case "clearhistory": Store.History.Clear(); Store.SaveHistorySoon(); Toast("History cleared"); Refresh(); break;
             case "openfile": if (int.TryParse(m[9..], out var oi) && oi < Downloads.Count) Shell(Downloads[oi].Path); break;
             case "showfile": if (int.TryParse(m[9..], out var si) && si < Downloads.Count) { try { Process.Start("explorer.exe", "/select,\"" + Downloads[si].Path + "\""); } catch { } } break;
@@ -588,6 +627,7 @@ internal sealed class BrowserForm : Form
 
     async Task RunMusic(string json, string action)
     {
+        if (action == "play" && Cur?.Overview == true) CloseOverview(null); // it closes anyway: then the place to go back to stays right
         var tab = _tabs.FirstOrDefault(t => t.Music);
         if (action != "play") { if (tab != null) PostMusic(tab, json); return; }
         if (tab == null)
@@ -678,7 +718,7 @@ internal sealed class BrowserForm : Form
 
     void SaveSession()
     {
-        if (_shot != null) return;
+        if (_shot != null || !_started) return; // closed while starting: the list from last time stays
         _sessionDirty = false;
         var keep = _tabs.Where(t => !t.Music && !t.Overview && t.Url.StartsWith("http")).ToList();
         Store.Prefs.Session = keep.Select(t => t.Url).ToList();

@@ -41,7 +41,7 @@ internal static class Program
         try
         {
             using var p = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            p.Connect(1500);
+            p.Connect(5000);
             using var w = new StreamWriter(p);
             w.WriteLine(url);
         }
@@ -61,6 +61,7 @@ internal static class Program
                     p.WaitForConnection();
                     using var r = new StreamReader(p);
                     var line = r.ReadLine() ?? "";
+                    for (int i = 0; i < 200 && !form.IsHandleCreated; i++) Thread.Sleep(50); // still starting
                     form.BeginInvoke(() => form.OpenFromOutside(line.Trim()));
                 }
                 catch { Thread.Sleep(500); }
