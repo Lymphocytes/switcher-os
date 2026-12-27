@@ -109,12 +109,26 @@ internal static class WindowFit
             foreach (var d in due) _opening.Remove(d);
             if (_opening.Count == 0) _openTick.Stop();
         }
+        if (_engine?.InGameMode != true) return; // on the normal desktop, Windows decides what comes to the front
         foreach (var h in due)
         {
-            if (!IsWindow(h) || !IsWindowVisible(h) || GetForegroundWindow() == h) continue;
+            if (!IsWindow(h) || !IsWindowVisible(h) || GetForegroundWindow() == h) { _looks.Remove(h); continue; }
             var cls = ClassName(h);
             var kind = Kind(h, cls);
-            if (kind == WinKind.None) continue;
+            if (kind == WinKind.None)
+            {
+                // No title bar: only an app you just opened that fills the screen, while Home is still in front of it.
+                if (!CouldFillScreen(h, cls)) { _looks.Remove(h); continue; }
+                if (CoversScreen(h)) { _looks.Remove(h); BringOpened(h, cls); continue; }
+                // it may only become full screen a moment after it appears
+                int n = _looks.GetValueOrDefault(h) + 1;
+                if (n > 6) { _looks.Remove(h); continue; }
+                _looks[h] = n;
+                lock (_opening) _opening[h] = now + 500;
+                _openTick.Start();
+                continue;
+            }
+            _looks.Remove(h);
             var name = ProcName(h, out uint pid);
             if (pid == Environment.ProcessId || name.Length == 0 || Skip.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
             string path = ""; try { using var p = Process.GetProcessById((int)pid); path = p.MainModule?.FileName ?? ""; } catch { }
@@ -125,6 +139,31 @@ internal static class WindowFit
             Program.Trace($"opened: {name} [{cls}] {kind}, brought to the front");
             Foreground.Bring(h);
         }
+    }
+
+    /// <summary>How many times a window with no title bar has been looked at while it might still turn full screen.</summary>
+    static readonly Dictionary<IntPtr, int> _looks = new();
+
+    /// <summary>A window with no title bar that may be the app you just opened: not a pop-up, tool window or click-through overlay,
+    /// and one of our own screens is still in front, so nothing you're using is covered.</summary>
+    static bool CouldFillScreen(IntPtr h, string cls)
+    {
+        if (Environment.TickCount64 - ShellMode.LastLaunch > 60_000) return false;
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint front);
+        if (front != Environment.ProcessId) return false;
+        if (IsIconic(h) || GetWindow(h, 4 /*GW_OWNER*/) != IntPtr.Zero) return false;
+        if (cls is "Shell_TrayWnd" or "Progman" or "WorkerW" or "ConsoleWindowClass" or "Windows.UI.Core.CoreWindow" or "#32768" /*menus*/) return false;
+        long st = GetWindowLongPtr(h, -16).ToInt64(), ex = GetWindowLongPtr(h, -20).ToInt64();
+        return (st & 0x08000000 /*DISABLED*/) == 0 && (ex & (0x80 /*TOOLWINDOW*/ | 0x8000000 /*NOACTIVATE*/ | 0x20 /*TRANSPARENT*/)) == 0;
+    }
+
+    static void BringOpened(IntPtr h, string cls)
+    {
+        var name = ProcName(h, out uint pid);
+        if (pid == Environment.ProcessId || name.Length == 0 || Skip.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
+        _focused.Add(h); if (_focused.Count > 400) _focused.Clear();
+        Program.Trace($"opened: {name} [{cls}] full screen, brought to the front");
+        Foreground.Bring(h);
     }
 
     static void Consider(IntPtr h)
@@ -146,7 +185,7 @@ internal static class WindowFit
             return;
         }
         var cfg = _engine.Config;
-        if (!cfg.AppsFullScreen) return;
+        if (!cfg.AppsFullScreen || !_engine.InGameMode) return;
         if (_seen.Contains(h)) return; // only the first time: if you resize it yourself afterwards, it stays as you left it
         GetWindowThreadProcessId(h, out uint pid);
         if (pid == Environment.ProcessId) return;

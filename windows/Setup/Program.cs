@@ -89,7 +89,7 @@ static class Program
             Log("Done.");
         }
         catch (Exception e) { Log("Stopped: " + e.Message); }
-        try { inst.StartNow(); } catch { }
+        try { inst.StartNow(); inst.CheckRunning(); } catch { }
         return 0;
     }
 
@@ -119,6 +119,26 @@ sealed class Installer
     public void Say(string s) { _say(s); try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
 
 
+    /// <summary>What went wrong without stopping setup, in words for the last page. Everything is in the log too.</summary>
+    public readonly List<string> Problems = new();
+    /// <summary>Things that were left out as announced, such as downloads without internet.</summary>
+    public readonly List<string> Skipped = new();
+    public bool Running, RestartNeeded;
+    void Problem(string forThePage, string? forTheLog = null) { Say(forTheLog ?? forThePage); Problems.Add(forThePage); }
+    public void NewRun() { Problems.Clear(); Skipped.Clear(); Running = RestartNeeded = false; }
+
+    /// <summary>The last page says what really happened: "running now" only when it is, and what is missing.</summary>
+    public (string Title, string Sub) Result()
+    {
+        var said = new List<string>();
+        if (Running) said.Add("It's running now. Press Home on your controller for the menu, or use the Game mode shortcut on the desktop.");
+        said.AddRange(Problems.Take(2));
+        if (Problems.Count > 2) said.Add($"{Problems.Count - 2} more in {Path.Combine(Root, "setup.log")}.");
+        said.AddRange(Skipped);
+        if (RestartNeeded) said.Add("Restart the PC once to finish the controller drivers.");
+        return (Problems.Count == 0 ? "Switcher OS is installed" : "Installed, but not everything worked", string.Join(" ", said));
+    }
+
     // ---------------------------------------------------------------- files
 
     public void StopSwitcher()
@@ -128,6 +148,7 @@ sealed class Installer
         // The starter (SwitcherSignal.exe shell) goes first: it would otherwise start the switcher again, or bring the desktop back, halfway through.
         foreach (var name in new[] { "SwitcherSignal", "SC2Switcher", "SwitcherBrowser", "LinkToSwitch" })
             foreach (var p in Process.GetProcessesByName(name)) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
+        StopShake();
         // Windows parts that game mode turned off come back before the files are replaced (the installed program does it itself; older versions only unhide the controller here).
         try
         {
@@ -141,6 +162,23 @@ sealed class Installer
         catch (Exception e) { Say("Windows parts couldn't be put back first: " + e.Message); }
         foreach (var p in Process.GetProcessesByName("SC2Switcher")) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
         Say("Stopped the switcher (if it was running).");
+    }
+
+    const string ShakeTask = "Shake cursor to find it";   // the name shake-startup.ps1 gives it
+    bool _shakeWasRunning;
+    /// <summary>The shake-to-find helper runs from the program folder, and a running program can't be replaced. StartNow starts it again.</summary>
+    void StopShake()
+    {
+        var ours = Path.GetFullPath(Root).TrimEnd('\\') + "\\";
+        foreach (var p in Process.GetProcessesByName("ShakeCursor"))
+            using (p)
+                try
+                {
+                    if (!(p.MainModule?.FileName ?? "").StartsWith(ours, StringComparison.OrdinalIgnoreCase)) continue;   // a copy from somewhere else isn't in the way
+                    p.Kill(); p.WaitForExit(5000); _shakeWasRunning = true;
+                }
+                catch { }
+        if (_shakeWasRunning) SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);   // the pointer back to its normal size, in case it was stopped while it was large
     }
 
     /// <summary>Unpacks the program files. The old program folder is kept as SC2Switcher.previous for undo.</summary>
@@ -299,11 +337,17 @@ sealed class Installer
         {
             if (ServiceExists(svc)) { Say($"{svc} is already installed."); continue; }
             var exe = Directory.GetFiles(Path.Combine(Root, "payload", "drivers"), pattern).FirstOrDefault();
-            if (exe == null) { Say($"{svc}: installer missing."); continue; }
+            if (exe == null) { Problem($"The controller driver {svc} is missing from this setup.", $"{svc}: installer missing."); continue; }
             Say($"Installing {svc}...");
             int code = Run(exe, "/exenoui /qn /norestart");
-            if (code is not (0 or 3010) && quiet) Say($"{svc}: the quiet install returned {code}. Run SwitcherOS-Setup.exe by hand to install it.");
-            else if (code is not (0 or 3010)) { Say($"{svc}: the quiet install returned {code}; opening its normal installer."); Run(exe, ""); }
+            if (code == 3010) RestartNeeded = true;
+            if (code is not (0 or 3010) && quiet) Problem($"The controller driver {svc} couldn't be installed.", $"{svc}: the quiet install returned {code}. Run SwitcherOS-Setup.exe by hand to install it.");
+            else if (code is not (0 or 3010))
+            {
+                Say($"{svc}: the quiet install returned {code}; opening its normal installer."); code = Run(exe, "");
+                if (code is 3010 or 1641) RestartNeeded = true;
+                if (!ServiceExists(svc)) Problem($"The controller driver {svc} isn't installed.", $"{svc}: its normal installer returned {code} and the driver isn't there.");
+            }
             else Say($"{svc} installed{(code == 3010 ? " (a restart finishes it)" : "")}.");
         }
     }
@@ -312,6 +356,8 @@ sealed class Installer
     static extern IntPtr FindWindow(string cls, string? title);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
     static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    static extern bool SystemParametersInfo(uint action, uint a, IntPtr b, uint flags);
 
     /// <summary>Asks Explorer to leave and waits until it has. It is never killed: Windows takes that for a crash and starts it again.
     /// False, and nothing ended, if there is no taskbar or it doesn't go.</summary>
@@ -406,10 +452,12 @@ sealed class Installer
     public void Winget(string id, string what)
     {
         var wg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\winget.exe");
-        if (!File.Exists(wg)) { Say($"{what}: winget isn't available, so it wasn't installed. Get it from its website."); return; }
+        if (!File.Exists(wg)) { Problem($"{what} wasn't installed: get it from its website.", $"{what}: winget isn't available, so it wasn't installed. Get it from its website."); return; }
         Say($"Installing {what} with winget...");
         int code = Run(wg, $"install --id {id} --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity");
-        Say($"{what}: winget finished ({code}).");
+        // The last two: it's there already, and there is nothing newer.
+        if (code is 0 or unchecked((int)0x8A150061) or unchecked((int)0x8A15002B)) Say($"{what}: winget finished ({code}).");
+        else Problem($"{what} couldn't be installed: get it from its website.", $"{what}: winget failed ({code}).");
     }
 
     public void Cursor()
@@ -418,7 +466,7 @@ sealed class Installer
         if (!File.Exists(Path.Combine(bc, "install-breeze.ps1"))) return;
         Say("Installing the Breeze cursor with shake-to-find (undo: payload\\breeze-cursor\\restore-original-cursors.ps1)...");
         RunPs(Path.Combine(bc, "install-breeze.ps1"));
-        RunPs(Path.Combine(bc, "shake-startup.ps1"));
+        RunPs(Path.Combine(bc, "shake-startup.ps1"), "-Enable");
     }
 
     public void StartAtSignIn()
@@ -438,7 +486,8 @@ $own = Get-ScheduledTask -TaskName 'SC2Switcher' -ErrorAction SilentlyContinue
 if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode; Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
 if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}";
         int code = Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"");
-        Say(code == 0 ? $"The switcher starts at sign-in for {user} (task '{Program.TaskName}')." : $"Couldn't set the sign-in task ({code}).");
+        if (code == 0) Say($"The switcher starts at sign-in for {user} (task '{Program.TaskName}').");
+        else Problem("Switcher OS won't start by itself at sign-in: Windows refused the sign-in task.", $"Couldn't set the sign-in task ({code}).");
     }
 
     public const string SdiPage = "https://www.glenn.delahoy.com/snappy-driver-installer-origin/";
@@ -536,6 +585,18 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
     {
         Run("schtasks.exe", $"/run /tn \"{Program.TaskName}\"");
         Say("Started the switcher.");
+        // Its own sign-in task starts it without administrator rights, as at every sign-in.
+        if (_shakeWasRunning) Say(Run("schtasks.exe", $"/run /tn \"{ShakeTask}\"") == 0 ? "Started the shake-to-find helper again." : "The shake-to-find helper starts again at the next sign-in.");
+    }
+
+    /// <summary>After StartNow: is the switcher really there, and still there a moment later? Windows says "started" as soon as it has the order.</summary>
+    public void CheckRunning()
+    {
+        bool There() { var all = Process.GetProcessesByName("SC2Switcher"); foreach (var p in all) p.Dispose(); return all.Length > 0; }
+        for (int i = 0; i < 80 && !There(); i++) Thread.Sleep(250);   // up to 20 seconds, for a slow disk
+        if (There()) { Thread.Sleep(2000); Running = There(); }
+        if (Running) Say("The switcher is running.");
+        else Problem("Switcher OS didn't start. Restart the PC; if it still doesn't start, choose Report this problem.", "The switcher isn't running after it was started.");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -551,7 +612,7 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         catch (Exception ex) { Say($"Couldn't run {Path.GetFileName(exe)}: {ex.Message}"); return -1; }
     }
 
-    void RunPs(string file) => Run("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{file}\"");
+    void RunPs(string file, string args = "") => Run("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{file}\" {args}".TrimEnd());
 }
 
 /// <summary>Pictures of the pages, for checking the look without installing anything.</summary>

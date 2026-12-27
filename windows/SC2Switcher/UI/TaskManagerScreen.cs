@@ -12,7 +12,8 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
 {
     sealed class Entry
     {
-        public int Pid;
+        public int Pid, Z;
+        public bool Hosted; // shown by a Windows program that also shows other apps' windows
         public string Name = "", Title = "", Path = "";
         public IntPtr Window;
         public long Memory;
@@ -28,7 +29,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     long _prevSample;
     ulong _prevIdle, _prevKernel, _prevUser;
     double _totalCpu, _memUsedPct; ulong _memUsed, _memTotal;
-    int _forceArmedPid = -1; long _forceArmedUntil;
+    int _forceArmedPid = -1; IntPtr _forceArmedWindow; long _forceArmedUntil;
     bool _sampling, _sampled;
     int _beat;
     readonly List<(RectangleF r, Action a)> _hits = new();
@@ -114,8 +115,15 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
                     }
                     catch { }
                     seen.Add(p.Id);
-                    if (windows.TryGetValue(p.Id, out var w))
+                    if (windows.TryGetValue(p.Id, out var ws) && Hosts.Contains(p.ProcessName))
                     {
+                        // one program showing several apps' windows: each app is listed by itself, under its window's name
+                        foreach (var hw in ws)
+                            apps.Add(new Entry { Pid = p.Id, Hosted = true, Window = hw.hwnd, Name = hw.title, Title = hw.title, Memory = e.Memory, CpuTime = e.CpuTime, Cpu = e.Cpu, Z = hw.z });
+                    }
+                    else if (ws != null)
+                    {
+                        var w = ws[0]; e.Z = w.z;
                         e.Window = w.hwnd; e.Title = w.title;
                         try { e.Path = p.MainModule?.FileName ?? ""; } catch { }
                         try { if (e.Path != "") { var d = FileVersionInfo.GetVersionInfo(e.Path).FileDescription; if (!string.IsNullOrWhiteSpace(d)) e.Name = d!; } } catch { }
@@ -152,7 +160,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
             var ms = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
             if (GlobalMemoryStatusEx(ref ms)) { _memTotal = ms.ullTotalPhys; _memUsed = ms.ullTotalPhys - ms.ullAvailPhys; _memUsedPct = ms.dwMemoryLoad; }
 
-            apps = apps.OrderBy(a => windows.TryGetValue(a.Pid, out var w) ? w.z : int.MaxValue).ToList(); // most recently used first
+            apps = apps.OrderBy(a => a.Z).ToList(); // most recently used first
             bg = bg.OrderByDescending(b => b.Memory).Take(300).ToList();
             return (apps, bg);
         }
@@ -162,18 +170,22 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     void Apply(List<Entry> apps, List<Entry> bg)
     {
         // keep the selection on the same process across refreshes
-        int pid = List.Count > _sel && _sel >= 0 ? List[_sel].Pid : -1;
+        var (pid, win) = List.Count > _sel && _sel >= 0 ? (List[_sel].Pid, List[_sel].Hosted ? List[_sel].Window : IntPtr.Zero) : (-1, IntPtr.Zero);
         _apps = apps; _bg = bg;
         // previews of windows that went away
         foreach (var h in _thumbs.Keys.Where(h => !_apps.Any(a => a.Window == h)).ToList()) { DwmUnregisterThumbnail(_thumbs[h]); _thumbs.Remove(h); }
-        int idx = List.FindIndex(e => e.Pid == pid);
+        int idx = List.FindIndex(e => e.Pid == pid && (win == IntPtr.Zero || e.Window == win));
         _sel = idx >= 0 ? idx : Math.Clamp(_sel, 0, Math.Max(0, List.Count - 1));
         Invalidate();
     }
 
-    static Dictionary<int, (IntPtr hwnd, string title, int z)> TopLevelWindows()
+    /// <summary>Windows' programs that show other apps' windows: Store apps and Android apps.</summary>
+    static readonly HashSet<string> Hosts = new(StringComparer.OrdinalIgnoreCase) { "ApplicationFrameHost", "WsaClient" };
+
+    /// <summary>Each program's windows, the one used last first.</summary>
+    static Dictionary<int, List<(IntPtr hwnd, string title, int z)>> TopLevelWindows()
     {
-        var result = new Dictionary<int, (IntPtr, string, int)>();
+        var result = new Dictionary<int, List<(IntPtr, string, int)>>();
         int z = 0;
         EnumWindows((h, _) =>
         {
@@ -187,7 +199,8 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
             GetWindowText(h, sb, sb.Capacity);
             GetWindowThreadProcessId(h, out uint pid);
             if (pid == Environment.ProcessId) return true;
-            if (!result.ContainsKey((int)pid)) result[(int)pid] = (h, sb.ToString(), z++);
+            if (!result.TryGetValue((int)pid, out var l)) result[(int)pid] = l = new();
+            l.Add((h, sb.ToString(), z++));
             return true;
         }, IntPtr.Zero);
         return result;
@@ -224,16 +237,53 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     void ForceQuit(Entry e)
     {
         long now = Environment.TickCount64;
-        if (_forceArmedPid != e.Pid || now > _forceArmedUntil)
+        if (PartOfWindows(e.Pid)) { Toast($"{e.Name} is part of Windows. Ending it could sign you out or stop the PC"); return; }
+        if (_forceArmedPid != e.Pid || _forceArmedWindow != e.Window || now > _forceArmedUntil)
         {
-            _forceArmedPid = e.Pid; _forceArmedUntil = now + 3000;
+            _forceArmedPid = e.Pid; _forceArmedWindow = e.Window; _forceArmedUntil = now + 3000;
             Toast($"Press {Kit.Say("Y")} again to force quit {e.Name}");
             return;
         }
         _forceArmedPid = -1;
-        try { using var p = Process.GetProcessById(e.Pid); p.Kill(); Toast($"Force quit {e.Name}"); }
+        int pid = e.Pid;
+        if (e.Hosted)
+        {
+            // Ending the program that shows the window would close every Store or Android app: only this app is ended.
+            pid = AppBehind(e.Window, e.Pid);
+            if (pid == 0) { SC2Switcher.Shell.Foreground.Close(e.Window); Toast($"Asked {e.Name} to close"); SampleAsync(); return; }
+        }
+        try { using var p = Process.GetProcessById(pid); p.Kill(); Toast($"Force quit {e.Name}"); }
         catch (Exception ex) { Toast("Couldn't force quit: " + ex.Message); }
         SampleAsync();
+    }
+
+    /// <summary>The app whose content a Store app's window shows, or 0 when that can't be told.</summary>
+    static int AppBehind(IntPtr window, int host)
+    {
+        int found = 0;
+        EnumChildWindows(window, (h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == 0 || pid == host) return true;
+            found = (int)pid; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// <summary>The programs Windows can't do without: ending one signs you out, restarts the PC or leaves it unusable.</summary>
+    static readonly HashSet<string> Needed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "csrss", "wininit", "winlogon", "services", "lsass", "LsaIso", "smss", "svchost", "dwm", "fontdrvhost", "sihost", "LogonUI", "Registry", "Memory Compression", "Secure System",
+    };
+
+    static bool PartOfWindows(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return Needed.Contains(p.ProcessName) || (IsProcessCritical(p.Handle, out bool critical) && critical);
+        }
+        catch { return false; } // gone, or Windows won't let it be opened: ending it then fails with Windows' own message
     }
 
     // ------------------------------------------------------------------ navigation
@@ -408,6 +458,8 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
+    [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr process, out bool critical);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);

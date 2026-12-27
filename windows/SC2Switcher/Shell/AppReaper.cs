@@ -39,7 +39,7 @@ internal sealed class AppReaper
 
     void Tick()
     {
-        if (!_engine.Config.CloseAppsFully) { _apps.Clear(); return; }
+        if (!_engine.Config.CloseAppsFully || !_engine.InGameMode) { _apps.Clear(); return; }
         long now = Environment.TickCount64;
         int self = Environment.ProcessId;
 
@@ -136,17 +136,34 @@ internal sealed class AppReaper
         return false;
     }
 
-    static bool HasVisibleWindow(uint pid)
+    /// <summary>Whether a program still has a window you could be using: the one in front, one with a title, or one with no title
+    /// that's a real size (some games have none). The tiny or hidden untitled helper windows programs leave behind don't count.</summary>
+    internal static bool HasVisibleWindow(uint pid)
     {
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint front);
+        if (front == pid) return true;
         bool found = false;
         EnumWindows((h, _) =>
         {
             GetWindowThreadProcessId(h, out uint wp);
-            if (wp == pid && IsWindowVisible(h) && GetWindowTextLength(h) > 0) { found = true; return false; }
+            if (wp == pid && IsWindowVisible(h) && (GetWindowTextLength(h) > 0 || RealSize(h))) { found = true; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
     }
+
+    static bool RealSize(IntPtr h)
+    {
+        if ((GetWindowLongPtr(h, -20).ToInt64() & (0x80 /*TOOLWINDOW*/ | 0x20 /*TRANSPARENT*/)) != 0) return false;
+        if (DwmGetWindowAttribute(h, 14 /*CLOAKED*/, out int cloaked, 4) == 0 && cloaked != 0) return false;
+        if (IsIconic(h)) return true; // minimized: its size says nothing
+        return GetWindowRect(h, out var r) && r.Right - r.Left >= 200 && r.Bottom - r.Top >= 150;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
 
     /// <summary>How many running processes were started by this one.</summary>
     static int ChildCount(uint pid)
