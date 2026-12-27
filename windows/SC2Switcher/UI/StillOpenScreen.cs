@@ -25,12 +25,12 @@ internal sealed class StillOpenScreen : ScreenForm, IOverlayNav
     /// <summary>True when something is open and the question is on screen; go then runs only if that's the answer.</summary>
     public bool Ask(string what, Action go)
     {
-        var open = AppCatalog.OpenWindows().Where(w => StillOpen.Counts(w.Exe)).ToList();
-        if (!StillOpen.Asks(open.Count)) return false;
+        var open = AppCatalog.OpenWindows().Where(w => StillOpenRule.Counts(w.Exe)).ToList();
+        if (!StillOpenRule.Asks(open.Count)) return false;
         Forget();
         _open = open;
         Text = what;
-        _status = StillOpen.Text(open.Select(Name).ToList());
+        _status = StillOpenRule.Text(open.Select(Name).ToList());
         _choices = new()
         {
             new(new RowLook { Title = "Go back", Sub = "Nothing is closed", Glyph = "\uE72B", Hue = Hue.Blue, Key = "back" }, CloseScreen),
@@ -70,7 +70,7 @@ internal sealed class StillOpenScreen : ScreenForm, IOverlayNav
 
     void Pick()
     {
-        if (_sel >= _choices.Count || !StillOpen.Answers(_askedAt, Environment.TickCount64)) return;
+        if (_sel >= _choices.Count || !StillOpenRule.Answers(_askedAt, Environment.TickCount64)) return;
         _engine.Haptic(); _choices[_sel].Run?.Invoke();
     }
 

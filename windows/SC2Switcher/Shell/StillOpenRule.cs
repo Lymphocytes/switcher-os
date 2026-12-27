@@ -4,7 +4,7 @@ namespace SC2Switcher.Shell;
 /// The question before Restart, Shut down and Sign out while programs are open. Windows only shows its own warning while its desktop
 /// is running: without it, a program that refuses to close is closed anyway. Apart from Windows, so it can be checked by the tests.
 /// </summary>
-public static class StillOpen
+public static class StillOpenRule
 {
     /// <summary>The press that opened the question can arrive twice: it must not answer it.</summary>
     const int GuardMs = 350;
