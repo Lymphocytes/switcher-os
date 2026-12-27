@@ -92,9 +92,16 @@ internal static class Store
     {
         text = text.Trim();
         if (text.Length == 0) return "";
-        if (text.StartsWith("http://") || text.StartsWith("https://") || text.StartsWith("file:") || text.StartsWith("about:")) return text;
-        if (!text.Contains(' ') && (text.Contains('.') || text.StartsWith("localhost")) && Uri.TryCreate("https://" + text, UriKind.Absolute, out var u) && u.Host.Contains('.') | u.Host == "localhost") return "https://" + text;
-        return SearchUrl(text);
+        if (new[] { "http://", "https://", "file:", "about:" }.Any(s => text.StartsWith(s, StringComparison.OrdinalIgnoreCase))) return text;
+        if (text.Any(char.IsWhiteSpace) || !Uri.TryCreate("https://" + text, UriKind.Absolute, out var u)) return SearchUrl(text);
+        // the name as it was typed: "3.5" is a number to search for, although Windows reads it as the address 3.0.0.5
+        var name = text.Split('/', '?', '#')[0]; name = name[(name.LastIndexOf('@') + 1)..].ToLowerInvariant();
+        bool ip6 = name.StartsWith('['); if (!ip6) name = name.Split(':')[0];
+        bool ip4 = name.Split('.') is { Length: 4 } p && p.All(x => byte.TryParse(x, out _));
+        // routers, consoles and servers at home: hardly any of them do https
+        if (ip4 || ip6 || name == "localhost" || name.EndsWith(".localhost") || name.EndsWith(".local") || name.EndsWith(".lan") || name.EndsWith(".home.arpa")) return "http://" + text;
+        if (!name.Contains('.') || name.StartsWith('.') || name.EndsWith('.') && !name[..^1].Contains('.') || name.All(c => char.IsDigit(c) || c == '.')) return SearchUrl(text);
+        return "https://" + text;
     }
 
     public static void Log(Exception? e)

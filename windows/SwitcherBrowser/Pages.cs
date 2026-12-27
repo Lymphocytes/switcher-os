@@ -147,7 +147,7 @@ internal static class Pages
             new() { Title = "Reddit", Url = "https://www.reddit.com/" }, new() { Title = "Spotify", Url = "https://open.spotify.com/" },
             new() { Title = "Gmail", Url = "https://mail.google.com/" }, new() { Title = "Google", Url = "https://www.google.com/" },
         };
-        var fav = Store.Bookmarks.Concat(quick).DistinctBy(e => Domain(e.Url)).Take(14).ToList();
+        var fav = Store.Bookmarks.DistinctBy(e => e.Url).Concat(quick.Where(q => !Store.Bookmarks.Any(b => Domain(b.Url) == Domain(q.Url)))).Take(14).ToList(); // two bookmarks on one site are two tiles
         sb.Append("<h2>Favourites</h2><div class='row2'>");
         foreach (var e in fav) sb.Append(Tile(Site(e.Url), e.Title, Domain(e.Url), HueOf(e.Url), e.Url));
         sb.Append("</div>");
@@ -265,7 +265,7 @@ internal static class Pages
         sb.Append($"<div class='set'><span>Block ads and trackers<small>{ads}</small></span><span>{Btn(p.AdBlock ? "On" : "Off", "toggleads", p.AdBlock)}</span></div>");
         sb.Append("<div class='set'><span>Search with</span><span>" + string.Join("", new[] { "Google", "Bing", "DuckDuckGo", "Brave Search" }.Select(s => Btn(s, "search:" + s, p.Search == s))) + "</span></div>");
         sb.Append($"<div class='set'><span>Page zoom<small>How big pages are drawn</small></span><span>{string.Join("", new[] { 1.0, 1.25, 1.5, 1.75 }.Select(z => Btn($"{z * 100:0}%", FormattableString.Invariant($"zoom:{z}"), Math.Abs(p.Zoom - z) < 0.01)))}</span></div>");
-        sb.Append($"<div class='set'><span>Music from chat<small>{H(p.MusicFolder)}</small></span><span>{Btn("Open player", "music")}</span></div>");
+        if (BrowserForm.HasPlayer) sb.Append($"<div class='set'><span>Music from chat<small>{H(p.MusicFolder)}</small></span><span>{Btn("Open player", "music")}</span></div>");
         sb.Append($"<div class='set'><span>Sign-ins and site data<small>Clearing signs you out of every site</small></span><span>{Btn("Clear cookies and cache", "clearcookies")}</span></div>");
         sb.Append($"<div class='set'><span>History</span><span>{Btn("Clear all history", "clearhistory")}</span></div>");
         return Page("Settings", sb.Append(Guide(("A", "Change"), ("B", "Back"), ("LB RB", "Switch tab"), ("Menu", "Menu"))).ToString());
