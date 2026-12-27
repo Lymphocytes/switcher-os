@@ -31,12 +31,18 @@ sealed class DriveMaker
     /// <summary>USB drives only, never the disk Windows runs from. Asked from Windows itself.</summary>
     public static List<UsbDrive> UsbDrives()
     {
+        return ReadDrives(Ps("@(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem -and $_.Size -ge 7GB } | Select-Object Number, FriendlyName, Size) | ConvertTo-Json -Compress"));
+    }
+
+    /// <summary>Reads PowerShell's answer: a list for two drives or more, but the drive itself, without a list around it, for one.</summary>
+    public static List<UsbDrive> ReadDrives(string json)
+    {
         var list = new List<UsbDrive>();
-        var json = Ps("@(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem -and $_.Size -ge 7GB } | Select-Object Number, FriendlyName, Size) | ConvertTo-Json -Compress");
+        if (string.IsNullOrWhiteSpace(json)) return list;
         try
         {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
-            foreach (var d in doc.RootElement.EnumerateArray())
+            using var doc = JsonDocument.Parse(json);
+            foreach (var d in doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToArray() : new[] { doc.RootElement })
                 list.Add(new UsbDrive(d.GetProperty("Number").GetInt32(), (d.GetProperty("FriendlyName").GetString() ?? "USB drive").Trim(), d.GetProperty("Size").GetInt64()));
         }
         catch { }

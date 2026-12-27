@@ -13,6 +13,14 @@ Is("plugging in a wired controller leaves the puck alone", PadChoice.ToHide(puck
 Is("nothing new, nothing restarted", PadChoice.ToHide(pads, pads.Select(x => x.ToLower()), true).Count == 0);
 Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, false).Count == 2);
 
+// setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
+{
+    const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
+    Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
+    Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
+    Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
+}
+
 // who's in charge
 Is("a resting controller doesn't let go of a held button", !PadChoice.TakesOver(idle: true, pressed: false, activeIdle: false, activeSilentMs: 1500));
 Is("a resting controller doesn't take over from a resting one", !PadChoice.TakesOver(true, false, true, 5));
