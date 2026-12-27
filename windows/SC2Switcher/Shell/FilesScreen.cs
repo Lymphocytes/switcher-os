@@ -273,6 +273,7 @@ internal sealed class FilesScreen : ScreenForm
 
     public override void Nav(NavKey k)
     {
+        if (AskNav(k)) return;
         if (_kb.IsOpen) { var r = _kb.Nav(k); if (r != null) { var d = _kbDone; _kbDone = null; d?.Invoke(r); } Invalidate(); return; }
         if (_menu != null) { MenuNav(k); Invalidate(); return; }
         if (_inSide) { SideNav(k); Invalidate(); return; }
@@ -389,7 +390,11 @@ internal sealed class FilesScreen : ScreenForm
         }
         if (_path != null && (_clip.Count > 0 || ClipboardFiles().Count > 0)) items.Add(new MenuItem { Title = $"Paste here", Glyph = "\uE77F", Hue = Hue.Pink, Run = Paste });
         if (one != null) items.Add(new MenuItem { Title = "Rename", Glyph = "\uE8AC", Hue = Hue.Teal, Run = () => Rename(one) });
-        if (t.Count > 0) items.Add(new MenuItem { Title = "Delete", Sub = "To the Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Run = () => Delete(t), Danger = true });
+        if (t.Count > 0)
+        {
+            bool bin = t.All(Recycler.HasBin); // without one, Delete asks a question of its own
+            items.Add(new MenuItem { Title = bin ? "Delete" : "Delete forever", Sub = bin ? "To the Recycle Bin" : "This drive has no Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Run = () => Delete(t), Danger = bin });
+        }
         if (_path != null) items.Add(new MenuItem { Title = "New folder", Glyph = "\uE8F4", Hue = Hue.Amber, Run = NewFolder });
         if (t.Count > 0 && _path != null) items.Add(new MenuItem { Title = "Compress to zip", Glyph = "\uF020", Hue = Hue.Violet, Run = () => Zip(t) });
         if (oneFile && one!.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) items.Add(new MenuItem { Title = "Extract all", Glyph = "\uF020", Hue = Hue.Violet, Run = () => Unzip(one) });
@@ -527,15 +532,14 @@ internal sealed class FilesScreen : ScreenForm
 
     void Delete(List<string> items)
     {
-        Busy("Moving to the Recycle Bin…", () =>
-        {
-            foreach (var p in items)
-            {
-                if (Directory.Exists(p)) FileSystem.DeleteDirectory(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-                else if (File.Exists(p)) FileSystem.DeleteFile(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            }
-            return items.Count == 1 ? "Moved to the Recycle Bin" : $"Moved {items.Count} items to the Recycle Bin";
-        });
+        if (items.All(Recycler.HasBin)) { Delete(items, forGood: false); return; }
+        Ask(items.Count == 1 ? "Delete it forever?" : $"Delete {items.Count} items forever?", "This drive has no Recycle Bin, so this can't be undone", "Delete forever", () => Delete(items, forGood: true));
+    }
+
+    void Delete(List<string> items, bool forGood)
+    {
+        var owner = Handle;
+        Busy(forGood ? "Deleting…" : "Moving to the Recycle Bin…", () => Recycler.Delete(items, forGood, owner));
         _picked.Clear();
     }
 
@@ -660,7 +664,7 @@ internal sealed class FilesScreen : ScreenForm
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (_kb.IsOpen) { base.OnKeyDown(e); return; }   // typing a name: the shared rules (letters, Space, Backspace) apply, not Files' own keys
+        if (_kb.IsOpen || Asking) { base.OnKeyDown(e); return; }   // typing a name or answering a question: the shared rules (letters, Space, Backspace) apply, not Files' own keys
         if (e.Control && e.KeyCode == Keys.C && !_kb.IsOpen) { SetClip(Targets(), false); return; }
         if (e.Control && e.KeyCode == Keys.X && !_kb.IsOpen) { SetClip(Targets(), true); return; }
         if (e.Control && e.KeyCode == Keys.V && !_kb.IsOpen && _path != null) { Paste(); return; }
