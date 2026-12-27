@@ -540,20 +540,24 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
     /// <summary>
     /// After a click: ask Windows UI Automation what has keyboard focus in Brave now. If it's a text box
-    /// (or the address bar), bring up the controller keyboard. The pointer shape is only a fallback.
+    /// (or the address bar), bring up the controller keyboard. The pointer shape only counts when Windows can't say:
+    /// a page shows the text pointer over ordinary text too.
     /// </summary>
     void CheckForTextBox(bool overText)
     {
+        // Turned off in Settings, or for this app in the controller menu: it doesn't pop up by itself here either (Y and the menus still open it).
+        if (!_engine.Config.AutoKeyboard || Config.Has(_engine.Config.AppsNoKeyboard, Win.ForegroundProcessName() ?? "")) return;
         var ui = SynchronizationContext.Current;
         var t = new Thread(() =>
         {
-            bool edit = false;
+            bool? edit = null;
             foreach (var wait in new[] { 220, 450 })
             {
                 Thread.Sleep(wait);
-                if (Uia.FocusIsTextBox()) { edit = true; break; }
+                edit = Uia.FocusIsTextBox();
+                if (edit == true) break;
             }
-            if (edit || overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
+            if (edit ?? overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
@@ -757,17 +761,19 @@ internal static class Uia
         catch { return (false, 0, ""); }
     }
 
-    public static bool FocusIsTextBox()
+    /// <summary>Whether you can type in what has the focus. Null when Windows only knows the window, not what's in it.</summary>
+    public static bool? FocusIsTextBox()
     {
         try
         {
             _uia ??= (IUIAutomation)new CUIAutomation();
-            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return false;
+            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return null;
             try
             {
                 el.GetCurrentPropertyValue(30003, out var ct);                 // ControlType
                 int type = ct is int i ? i : 0;
                 if (type is 50004 /*Edit*/ or 50003 /*ComboBox*/) return true;
+                if (type is 0 or 50032 /*Window*/ or 50033 /*Pane*/) return null;
                 el.GetCurrentPropertyValue(30043, out var hasValue);           // IsValuePatternAvailable
                 el.GetCurrentPropertyValue(30046, out var readOnly);           // ValueIsReadOnly
                 el.GetCurrentPropertyValue(30009, out var focusable);          // IsKeyboardFocusable
@@ -775,6 +781,6 @@ internal static class Uia
             }
             finally { Marshal.ReleaseComObject(el); }
         }
-        catch { return false; }
+        catch { return null; }
     }
 }
