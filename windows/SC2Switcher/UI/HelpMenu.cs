@@ -55,8 +55,10 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
         _sel = First(); Invalidate();
     }
 
+    public bool TestingNow { get { lock (_testLock) return _testing != Testing.No || _settling; } }
+
     /// <summary>Every controller state while this screen is open (reader thread).</summary>
-    public bool Test(ref TritonState s)
+    public void Test(ref TritonState s)
     {
         lock (_testLock)
         {
@@ -65,7 +67,7 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
             if ((buttons & ~_before) != 0) _pressedAt = now;
             _before = buttons;
             if (_testing == Testing.No && _settling && now - _pressedAt >= QuietMs) _settling = false;
-            if (_testing == Testing.No && !_settling) return false;
+            if (_testing == Testing.No && !_settling) return;
             if (_testing == Testing.Holding)
             {
                 bool a = s.Has(TritonButtons.A);
@@ -74,7 +76,6 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
                 s.Buttons &= Dpad;
             }
             else { s.Buttons = 0; s.LeftX = s.LeftY = 0; }
-            return true;
         }
     }
 
