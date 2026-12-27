@@ -67,6 +67,7 @@ public sealed class XboxOutput : IOutput
     public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
     {
         proc.PadClicksAsMouse = true;
+        proc.RightPadMouse = p.TrackpadMouseInXbox;
         var f = proc.BuildGamepad(s, p, dt, guideHeld, out int mdx, out int mdy, out int scroll);
         Pointer.Send(mdx, mdy, scroll);
         Submit(f);
@@ -157,6 +158,7 @@ public sealed class PlayStationOutput : IOutput
     public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
     {
         proc.PadClicksAsMouse = true;
+        proc.RightPadMouse = true;
         var f = proc.BuildGamepad(s, p, dt, guideHeld, out int mdx, out int mdy, out int scroll);
         Pointer.Send(mdx, mdy, scroll);
         Submit(f);
@@ -246,6 +248,7 @@ public sealed class KeyboardMouseOutput : IOutput
         // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
         // Trackpad clicks come from the key map here, so don't also send them as mouse clicks.
         proc.PadClicksAsMouse = false;
+        proc.RightPadMouse = true;
         proc.BuildGamepad(s, p, dt, false, out int mdx, out int mdy, out int scroll);
 
         // Right stick moves the mouse like a joystick (speed ~1500 px/s at full tilt, 100 %).

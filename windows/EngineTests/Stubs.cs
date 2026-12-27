@@ -95,7 +95,7 @@ namespace SC2Switcher.Native
         static void Set(string k, bool down) { lock (Held) { if (down) Held.Add(k); else Held.Remove(k); Log.Add(k + (down ? " down" : " up")); } }
         public static void Key(ushort vk, bool down) => Set(((System.Windows.Forms.Keys)vk).ToString(), down);
         public static void MouseButton(int b, bool down) => Set("mouse" + b, down);
-        public static void MouseMove(int x, int y) { }
+        public static int Moves; public static void MouseMove(int x, int y) { if (x != 0 || y != 0) Moves++; }
         public static void Wheel(int a, bool horizontal = false) { }
     }
     static class Win
