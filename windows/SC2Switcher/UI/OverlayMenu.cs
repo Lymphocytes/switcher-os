@@ -467,7 +467,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             var act = n.Actions.FirstOrDefault();
             l.Add(new Row
             {
-                Glyph = AppGlyph(n.AppId), Title = n.Title, Sub = n.App + ": " + n.Body, Chip = Hub.Ago(n.At), Long = true,
+                Id = "notification " + n.Id, Glyph = AppGlyph(n.AppId), Title = n.Title, Sub = n.App + ": " + n.Body, Chip = Hub.Ago(n.At), Long = true,
                 Run = () => { HideMenu(); Notifs.Dismiss(nn); Notifs.Open(nn); }, ALabel = "Open",
                 X = () => { Notifs.Dismiss(nn); Rebuild(); }, XLabel = "Dismiss",
                 Y = act.Uri == null ? null : () => { HideMenu(); Notifs.Dismiss(nn); Notifs.Press(nn, act.Uri); }, YLabel = act.Label,
@@ -560,7 +560,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 var pid = a.Pid;
                 l.Add(new Row
                 {
-                    Glyph = a.Muted ? "\uE74F" : "\uE767", Title = a.Name, SubF = () => $"{Math.Round(AudioApi.AppGet(pid) * 100)}%",
+                    Id = "app volume " + pid, Glyph = a.Muted ? "\uE74F" : "\uE767", Title = a.Name, SubF = () => $"{Math.Round(AudioApi.AppGet(pid) * 100)}%",
                     Level = () => AudioApi.AppGet(pid), Adjust = d => AudioApi.AppSet(pid, AudioApi.AppGet(pid) + d * 0.05f),
                     Run = () => { AudioApi.AppMute(pid, !a.Muted); Rebuild(); }, ALabel = a.Muted ? "Unmute" : "Mute",
                 });
@@ -669,12 +669,12 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         if (Phone.Alerts.Count > 0)
         {
             l.Add(H("From your phone"));
-            foreach (var n in Phone.Alerts.Take(15)) { var nn = n; l.Add(new Row { Glyph = "\uE8EA", Title = n.Title, Sub = n.Body, Chip = Hub.Ago(n.At), Run = () => { Notifs.Dismiss(nn); Rebuild(); }, ALabel = "Dismiss" }); }
+            foreach (var n in Phone.Alerts.Take(15)) { var nn = n; l.Add(new Row { Id = "alert " + n.Id, Glyph = "\uE8EA", Title = n.Title, Sub = n.Body, Chip = Hub.Ago(n.At), Run = () => { Notifs.Dismiss(nn); Rebuild(); }, ALabel = "Dismiss" }); }
         }
         if (Phone.Messages.Count > 0)
         {
             l.Add(H("Recent messages"));
-            foreach (var m in Phone.Messages.Take(15)) l.Add(new Row { Glyph = "\uE8BD", Title = m.From, Sub = m.Text, Chip = Hub.Ago(m.At), Run = () => { HideMenu(); Phone.Open(); }, ALabel = "Reply in Phone Link" });
+            foreach (var m in Phone.Messages.Take(15)) l.Add(new Row { Id = $"message {m.From} {m.At.Ticks} {m.Text}", Glyph = "\uE8BD", Title = m.From, Sub = m.Text, Chip = Hub.Ago(m.At), Run = () => { HideMenu(); Phone.Open(); }, ALabel = "Reply in Phone Link" });
         }
         if (Phone.Alerts.Count == 0 && Phone.Messages.Count == 0) l.Add(I("\uE73E", "Nothing new from your phone", "Texts and phone notifications show up here"));
         if (LinkMenu.Installed) l.Add(new Row { Glyph = "\uE8EA", Title = "Use Link to Switch instead", Sub = "Everything here in this menu, straight over your own network, with no account. Needs its Android app", Long = true, Run = () => { _tryLink = true; SetTab(4); }, ALabel = "Open" });
@@ -895,7 +895,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         foreach (var it in _rows)
         {
             if (it.Header) { l.Add(new RowLook { Header = it.Title, Title = "" }); continue; }
-            bool armed = ReferenceEquals(it, _armed) && Environment.TickCount64 < _armedUntil;
+            bool armed = it.Key == _armed?.Key && Environment.TickCount64 < _armedUntil;
             bool more = it.Title.EndsWith(" ›");
             var r = new RowLook
             {
