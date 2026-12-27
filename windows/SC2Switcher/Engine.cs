@@ -107,6 +107,7 @@ internal sealed class Engine : IDisposable
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
     public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.Mode;
+    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
     public void CycleMode(int dir = 1)
