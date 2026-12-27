@@ -20,7 +20,8 @@ internal sealed class FilesPage : Page
             var it = f; var (gl, h) = FileView.Kind(f.Name); var way = f.ToPhone ? "To the phone" : "From the phone"; var size = f.Size >= 0 ? FileView.Size(f.Size) : "";
             _r.Add(new RowLook { Glyph = f.State == 2 ? "\uE7BA" : gl, Hue = f.State == 2 ? Hue.Red : h, Key = "f" + f.At.Ticks + f.Name, Title = f.Name, Sub = f.State switch { 0 => $"{way}, {FileView.Size(f.Done)}{(size.Length > 0 ? " of " + size : "")}", 1 => $"{way}, {size}", _ => $"{way}, not finished. {f.Why}" }, Level = f.State == 0 && f.Size > 0 ? f.Part : null, Value = f.State == 0 ? f.Size > 0 ? $"{f.Part * 100:0}%" : "" : MainForm.Ago(f.At) }, () =>
             {
-                if (it.State == 0) F.Ask("Stop sending " + it.Name + "?", "What already arrived is thrown away.", "Stop", () => it.Stop = true, "Go on");
+                if (it.State == 0) F.Ask((it.ToPhone ? "Stop sending " : "Stop receiving ") + it.Name + "?", "What already arrived is thrown away.", "Stop", () => it.Stop = true, "Go on");
+                else if (it.State == 2 && it.ToPhone && it.Path.Length > 0) F.Choose(it.Name, it.Why, ("\uE72C", "Send it again", Hue.Blue, () => { if (P is { } q) Hub.Give(q, new[] { it.Path }); }));
                 else if (it.State == 1 && it.Path.Length > 0) F.Choose(it.Name, way, ("\uE8A5", "Show it in its folder", Hue.Blue, () => Show(it.Path)), ("\uE74A", "Send it to the phone", Hue.Teal, () => { if (P is { } q) Hub.Give(q, new[] { it.Path }); }));
             });
         }

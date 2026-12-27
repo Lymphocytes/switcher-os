@@ -45,16 +45,18 @@ internal abstract class Overlay
 /// <summary>A list with one lit row, made of the same parts everywhere.</summary>
 internal sealed class Rows
 {
-    public List<RowLook> L = new(); public List<Action?> Do = new(); public int Sel;
+    public List<RowLook> L = new(); public List<Action?> Do = new(); int _sel; string? _was;
+    public int Sel { get => _sel; set { _sel = value; _was = null; } }
     readonly ListMotion _m; readonly Motion _mo; readonly List<(RectangleF R, int I)> _hits = new();
     public Rows(Motion m, string key) { _mo = m; _m = new ListMotion(m, key); }
-    public void Clear() { L.Clear(); Do.Clear(); }
+    /// <summary>Empties the list to fill it again. The picked row stays picked when it comes back in another place.</summary>
+    public void Clear() { if (L.Count > 0) _was = KeyNow; L.Clear(); Do.Clear(); }
     public void Add(RowLook r, Action? go = null) { L.Add(r); Do.Add(go); }
     public void Head(string t) => Add(new RowLook { Header = t });
     bool Ok(int i) => i >= 0 && i < L.Count && L[i].Header == null;
     public bool Any => L.Any(r => r.Header == null);
     /// <summary>Keeps the picked row valid after the list changed.</summary>
-    public void Fix() { if (L.Count == 0) { Sel = 0; return; } Sel = Math.Clamp(Sel, 0, L.Count - 1); if (!Ok(Sel)) { int n = Enumerable.Range(Sel, L.Count - Sel).Concat(Enumerable.Range(0, Sel).Reverse()).FirstOrDefault(Ok, Sel); Sel = n; } }
+    public void Fix() { if (L.Count == 0) { Sel = 0; return; } if (_was is { Length: > 0 } was && KeyNow != was && L.FindIndex(r => r.Header == null && (r.Key ?? r.Title) == was) is >= 0 and var at) Sel = at; Sel = Math.Clamp(Sel, 0, L.Count - 1); if (!Ok(Sel)) { int n = Enumerable.Range(Sel, L.Count - Sel).Concat(Enumerable.Range(0, Sel).Reverse()).FirstOrDefault(Ok, Sel); Sel = n; } }
     public void Step(int d) { Fix(); if (Any) Sel = ListStep.Step(Sel, d, L.Count, Ok); }
     public void Go() { Fix(); if (Any && !L[Sel].Dim) Do[Sel]?.Invoke(); }
     public string KeyNow => Ok(Sel) ? L[Sel].Key ?? L[Sel].Title : "";
@@ -71,7 +73,7 @@ internal sealed class MainForm : Form
     public readonly Page[] Pages; int _at; RectangleF[] _tabHits = Array.Empty<RectangleF>();
     readonly List<Overlay> _over = new();
     public readonly OnScreenKeyboard Keys_; Action<string>? _typed; Action? _live; string _typing = "";
-    string? _toast; long _toastUntil; readonly System.Windows.Forms.Timer _slow = new() { Interval = 1000 }; int _minute;
+    string? _toast; bool _bad; long _toastUntil; readonly System.Windows.Forms.Timer _slow = new() { Interval = 1000 }; int _minute;
     bool _dirty; bool _max; FormWindowState _was;
     public ScreenPage Screen_ = null!;
 
@@ -99,7 +101,7 @@ internal sealed class MainForm : Form
         Backdrop.Ready += () => Program.Ui(Invalidate);
         Hub.Changed += () => { if (Visible) Invalidate(); };
         Hub.Say += s => { if (Visible && Pads.Active) Toast(s); else Popup.Note(s); };
-        Hub.Linked += (p, on) => { Follow(); if (on && _over.LastOrDefault() is not PairView) Hub.Tell(p.Name + " is linked"); };
+        Hub.Linked += (p, on) => { Follow(); if (on && _over.LastOrDefault() is not PairView && (Settings.Now.Popups || Visible && Pads.Active)) Hub.Tell(p.Name + " is linked"); };
         Hub.Paired += d => { foreach (var o in _over.OfType<PairView>().ToList()) o.Done(d); };
         Hub.CallChanged += p => { _callAt = Environment.TickCount64; if (p.Call is { State: "ringing" } && !(Visible && Pads.Active)) Popup.Ring(p); else Popup.CallOver(); Invalidate(); };
         Hub.NewNotice += (p, n) => { if (Settings.Now.Popups && n.Pkg.Length > 0 && !(Visible && Pads.Active && _at is 1)) Popup.Show(p, n); };
@@ -141,7 +143,7 @@ internal sealed class MainForm : Form
         if (Hub.Phones.Count == 0 && _over.Count == 0) Pair();
     }
     /// <summary>Back to what was behind. The link stays up.</summary>
-    public void Away() { Pages[_at].Hidden(); foreach (var o in _over.ToList()) Close(o); StopTyping(); Pads.Active = false; Hide(); if (!Settings.Now.MetPhone && Hub.Phones.Count > 0) { Settings.Now.MetPhone = true; Settings.Save(); Popup.Note("Link to Switch keeps running next to the clock"); } }
+    public void Away() { Pages[_at].Hidden(); foreach (var o in _over.ToList()) Close(o); StopTyping(); Pads.Active = false; Hide(); if (!Settings.Now.MetPhone && Hub.Phones.Count > 0) { Settings.Now.MetPhone = true; Settings.Save(); Popup.Note("Link to Switch keeps running, so your phone stays linked"); } }
 
     protected override void OnActivated(EventArgs e) { base.OnActivated(e); Pads.Active = true; Clips.Changed(); Invalidate(); }
     protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Pads.Active = false; Screen_.LetGo(); }
@@ -162,12 +164,12 @@ internal sealed class MainForm : Form
     public void Ask(string title, string sub, string yes, Action run, string no = "Cancel") => Put(new AskView(title, sub, yes, no, run));
     public void Choose(string title, string sub, params (string Glyph, string Label, Hue Hue, Action Run)[] items) => Put(new MenuView(title, sub, items));
 
-    public void Toast(string s) { _toast = s; _toastUntil = Environment.TickCount64 + 2800; Invalidate(); }
+    public void Toast(string s, bool bad = false) { _toast = s; _bad = bad; _toastUntil = Environment.TickCount64 + 2800; Invalidate(); }
 
     /// <summary>Runs a request to the phone and shows what went wrong, if anything did.</summary>
     public async void Try(Func<Task> what, string? done = null)
     {
-        try { await what(); if (done != null) Toast(done); } catch (Exception e) { Toast(e.Message); }
+        try { await what(); if (done != null) Toast(done); } catch (Exception e) { Toast(e.Message, true); }
         Invalidate();
     }
 
@@ -317,7 +319,7 @@ internal sealed class MainForm : Form
         }
         if (Typing) Keys_.Paint(g, new Rectangle(0, 0, s.Width, s.Height), u);
         if (CallShown) DrawCall(g, u, s);
-        if (_toast != null) UI.Kit.Toast(g, u, s, _toast);
+        if (_toast != null) UI.Kit.Toast(g, u, s, _toast, _bad);
         M.End();
     }
 

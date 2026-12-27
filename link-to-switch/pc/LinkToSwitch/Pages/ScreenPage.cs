@@ -101,7 +101,7 @@ internal sealed class ScreenPage : Page
         // the guide sits beside the picture, or fades away when there's no room
         float left = r.X - 60 * u; bool side = left > 330 * u;
         var items = _control ? new (string, string)[] { ("A", "Tap, hold to swipe"), ("B", "Back"), ("Y", "Phone's home"), ("X", "Type"), ("LB", "Open apps"), ("RB", "Notifications"), ("Menu", "Close") } : new[] { ("Menu", "Close") };
-        if (Kit.Keys) items = _control ? new[] { ("A", "Tap and drag"), ("B", "Back"), ("Menu", "Close") } : new[] { ("Menu", "Close") };
+        if (Kit.Keys) items = _control ? new[] { ("B", "Back"), ("Menu", "Close") } : new[] { ("Menu", "Close") };
         if (side)
         {
             float y = a.Bottom - 70 * u - (items.Length - 1) * 62 * u; foreach (var (b, t) in items) { Kit.PromptsAt(g, u, 48 * u, y, 42, 26, 30, (b, t)); y += 62 * u; }
