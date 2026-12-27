@@ -13,6 +13,7 @@ rm -rf "$K"; mkdir -p "$K/SC2Switcher" "$C"
 mail=(); [ -z "${REPORT_MAILBOX:-}" ] || mail=("-p:ReportMailbox=$REPORT_MAILBOX")
 
 dotnet run --project Tests
+dotnet run --project UpdateTests
 for p in SC2Switcher SwitcherBrowser SwitcherSignal; do
   dotnet publish $p -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false ${mail[@]+"${mail[@]}"} -o "$K/SC2Switcher"
 done
