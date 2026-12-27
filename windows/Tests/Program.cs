@@ -168,6 +168,20 @@ Is("helper: quicker than the starter's own restart of the switcher", GoneRule.Gr
     Is("browser: an empty message is nothing", !Ok(own, null) && !Ok(own, ""));
 }
 
+// "Start with Windows": only the sign-in trigger of setup's task changes
+{
+    const string ns = "xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"";
+    string Made(string triggers, string settings = "<Settings><Priority>7</Priority></Settings>") => $"<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.3\" {ns}><RegistrationInfo /><Triggers>{triggers}</Triggers><Principals><Principal id=\"Author\"><UserId>PC\\Zo\u00eb</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>{settings}<Actions><Exec><Command>C:\\SwitcherOS\\SC2Switcher\\SC2Switcher.exe</Command><Arguments>--tray</Arguments></Exec></Actions></Task>";
+    var on = Made("<LogonTrigger><Enabled>true</Enabled><UserId>PC\\Zo\u00eb</UserId></LogonTrigger>");
+    var off = SignInTask.With(on, false);
+    Is("sign-in task: on and off are read", SignInTask.IsOn(on) && !SignInTask.IsOn(off) && SignInTask.IsOn(Made("<LogonTrigger />")));
+    Is("sign-in task: a disabled task or one without a sign-in trigger is off", !SignInTask.IsOn(Made("<LogonTrigger />", "<Settings><Enabled>false</Enabled></Settings>")) && !SignInTask.IsOn(Made("")));
+    Is("sign-in task: off keeps the task, its program and its account", off.Contains("SC2Switcher.exe") && off.Contains("Zo\u00eb") && off.Contains("HighestAvailable") && !off.Contains("<Settings><Enabled>false"));
+    Is("sign-in task: off and on again is the same task", System.Xml.Linq.XNode.DeepEquals(System.Xml.Linq.XDocument.Parse(SignInTask.With(off, true)).Root, System.Xml.Linq.XDocument.Parse(on).Root));
+    Is("sign-in task: a missing trigger is made for the task's account", SignInTask.IsOn(SignInTask.With(Made(""), true)) && SignInTask.With(Made(""), true).IndexOf("Zo\u00eb") < SignInTask.With(Made(""), true).IndexOf("<Principals>"));
+    Is("sign-in task: another program's task isn't ours", SignInTask.Runs(on, @"c:\switcheros\sc2switcher\sc2switcher.exe") && !SignInTask.Runs(on, @"D:\SC2Switcher.exe"));
+}
+
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
 return failed;
 
