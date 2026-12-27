@@ -31,7 +31,17 @@ internal static class Pages
         return (Hue)(h % 7);
     }
     static string Lit(Hue h) => $"--p:{Hex(Theme.Plate(h))};--k:{Hex(Kit.OnTile(h))}";
-    static string Icon(string url) => "https://www.google.com/s2/favicons?sz=128&domain=" + Uri.EscapeDataString(Domain(url));
+    static string Icon(string url) => $"https://{Host}/icon/" + Uri.EscapeDataString(Domain(url));
+
+    /// <summary>A site's own icon, kept from your last visit, or its first letter. Nobody is asked for it, so nobody learns which sites you use.</summary>
+    public static (byte[] Data, string Type) SiteIcon(string path)
+    {
+        var d = Uri.UnescapeDataString(path["/icon/".Length..]);
+        if (Store.IconFile(d) is { } f) try { if (File.Exists(f)) return (File.ReadAllBytes(f), "image/png"); } catch { }
+        var letter = d.FirstOrDefault(char.IsLetterOrDigit) is var c && c != 0 ? char.ToUpperInvariant(c).ToString() : "?";
+        return (Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='{Hex(Kit.OnTile(HueOf("https://" + d)))}'/>" +
+            $"<text x='32' y='46' text-anchor='middle' font-family='Segoe UI,sans-serif' font-weight='700' font-size='40' fill='{Hex(Theme.L.Ink)}'>{H(letter)}</text></svg>"), "image/svg+xml");
+    }
     static string Site(string url) => $"<img class='pic' src='{Icon(url)}'>";
     static string Pic(string glyph) => $"<i class='pic'>{glyph}</i>";
 

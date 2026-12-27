@@ -62,7 +62,11 @@ internal static class Store
     public static void SaveBookmarks() => Save("bookmarks.json", Bookmarks);
     public static void SavePrefs() => Save("prefs.json", Prefs);
     static long _histDirty;
-    public static void SaveHistorySoon() => _histDirty = Environment.TickCount64;
+    public static void SaveHistorySoon()
+    {
+        _histDirty = Environment.TickCount64;
+        if (History.Count == 0) ClearIcons(); // cleared: the icons would still show where you've been
+    }
     public static void Flush(bool force = false)
     {
         if (_histDirty != 0 && (force || Environment.TickCount64 - _histDirty > 3000)) { _histDirty = 0; Save("history.json", History); }
@@ -76,6 +80,16 @@ internal static class Store
         if (History.Count > 5000) History.RemoveRange(5000, History.Count - 5000);
         SaveHistorySoon();
     }
+
+    static string IconDir => Path.Combine(Dir, "icons");
+    /// <summary>Where a site's icon is kept; null for a name that can't be a file.</summary>
+    public static string? IconFile(string domain) => domain.Length is > 0 and < 200 && domain.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-') && !domain.StartsWith('.') ? Path.Combine(IconDir, domain.ToLowerInvariant() + ".png") : null;
+    public static void SaveIcon(string domain, byte[] png)
+    {
+        if (IconFile(domain) is not { } f || png.Length is 0 or > 300_000) return;
+        try { Directory.CreateDirectory(IconDir); if (!File.Exists(f) || new FileInfo(f).Length != png.Length) File.WriteAllBytes(f, png); } catch { }
+    }
+    public static void ClearIcons() { try { if (Directory.Exists(IconDir)) Directory.Delete(IconDir, true); } catch { } }
 
     public static bool IsBookmarked(string url) => Bookmarks.Any(b => b.Url == url);
 
