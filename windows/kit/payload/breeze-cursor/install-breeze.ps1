@@ -26,7 +26,7 @@ Set-ItemProperty $key -Name 'Scheme Source' -Value 1 -Type DWord
 # Save it as a named scheme too, so it shows in Mouse Properties > Pointers
 $order = 'Arrow','Help','AppStarting','Wait','Crosshair','IBeam','NWPen','No','SizeNS','SizeWE','SizeNWSE','SizeNESW','SizeAll','UpArrow','Hand','Pin','Person'
 $val = ($order | ForEach-Object { Join-Path $dst $map[$_] }) -join ','
-New-Item -Force "$key\Schemes" -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path "$key\Schemes")) { New-Item "$key\Schemes" | Out-Null }   # never -Force: that empties a key that is there, with your own saved schemes
 Set-ItemProperty "$key\Schemes" -Name 'KDE Breeze' -Value $val
 
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, System.IntPtr c, uint d);'
