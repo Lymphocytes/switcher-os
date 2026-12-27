@@ -89,26 +89,35 @@ sealed class Flow
 
     void Message(string title, string sub, Action back) => _p.Show(new Screen { Title = title, Sub = sub, Back = back, Rows = { new Row { Title = "OK", Run = back } } });
 
-    /// <summary>Report a problem, from any page. Nothing leaves the PC until "Send" is chosen; the page says what would be sent.</summary>
+    /// <summary>The page to go back to from Report a problem. Null when that isn't open. Only used on the window's thread.</summary>
+    Screen? _before;
+
+    /// <summary>Report a problem, from any page. Nothing leaves the PC until "Send" is chosen, and everything in it can be read first.</summary>
     void ReportPage()
     {
-        var before = _p.Now; if (before.NoReport) return;
-        Action back = () => _p.Show(before);
-        string report; lock (_log) report = Online.Compose(before.Title, _log);
-        _p.Show(new Screen
+        if (_p.Now.NoReport) return;
+        _before = _p.Now;
+        // Work that ends while this is open shows its result page when you go back, instead of taking this page away.
+        _p.Instead = s => { if (_before == null || s.NoReport) return false; _before = s; return true; };
+        void Back() { var b = _before!; _before = null; _p.Show(b); }
+        string report; lock (_log) report = Online.Compose(_before.Title, _log);
+        void Send(string text, string? saved)
         {
-            Title = "Report a problem", NoReport = true, Back = back,
-            Sub = "Sends the project what setup did on this PC: its log, the page you were on and the Windows version. Your name, your PC's name, serial numbers and your files are not included.",
-            Rows =
-            {
-                new Row { Title = "Send the report", Sub = Installer.Online() ? "Goes to the Switcher OS project. A copy stays on this PC" : "No internet right now: the report is saved on this PC to send later", Run = () =>
-                {
-                    _p.Show(new Screen { Title = "Sending", Sub = "One moment.", NoReport = true });
-                    Task.Run(() => { var said = Online.Send(report); _p.Show(new Screen { Title = "Report a problem", Sub = said, NoReport = true, Back = back, Rows = { new Row { Title = "Back", Run = back } } }); });
-                } },
-                new Row { Title = "Back without sending", Run = back },
-            },
-        });
+            _p.Show(new Screen { Title = "Sending", Sub = "One moment.", NoReport = true });
+            Task.Run(() => { var said = Online.Send(text, saved); _p.Show(new Screen { Title = "Report a problem", Sub = said, NoReport = true, Back = Back, Rows = { new Row { Title = "Back", Run = Back } } }); });
+        }
+        bool online = Installer.Online();
+        var page = new Screen
+        {
+            Title = "Report a problem", NoReport = true, Back = Back,
+            Sub = "Sends the project what setup did on this PC: its log, the page you were on and the Windows version. Names, serial numbers and addresses are taken out. It's read with help from an AI and deleted from the project's mailbox within 90 days.",
+        };
+        page.Rows.Add(new Row { Title = online ? "Send the report" : "Save the report", Sub = online ? "Goes to the Switcher OS project. A copy stays on this PC" : "There's no internet right now. You can send it from this page later", Run = () => Send(report, null) });
+        page.Rows.Add(new Row { Title = "Read it first", Sub = "Everything that's sent, apart from a random number that limits reports to three a day", Run = () => _p.Show(new Screen { Title = "Everything in the report", NoReport = true, Read = report, Back = () => _p.Show(page) }) });
+        if (online && Online.Unsent() is { } old)
+            page.Rows.Add(new Row { Title = "Send the report you saved", Sub = "From " + old.When.ToString("g") + ", when it couldn't be sent", Run = () => Send(old.Text, old.File) });
+        page.Rows.Add(new Row { Title = "Back without sending", Run = Back });
+        _p.Show(page);
     }
 
     void Options() => _p.Show(new Screen
