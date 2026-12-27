@@ -31,8 +31,13 @@ internal sealed class LibraryForm : ScreenForm
 
     int Count => _games.Count + 1; // the last one is "Add a game"
 
+    public void Say(string text) => Toast(text);
+
+    Game? Mine => _sel < _games.Count && _games[_sel].Source == "Custom" ? _games[_sel] : null;
+
     public override void Nav(NavKey k)
     {
+        if (AskNav(k)) return;
         int old = _sel;
         switch (k)
         {
@@ -45,6 +50,11 @@ internal sealed class LibraryForm : ScreenForm
             case NavKey.A: Pick(_sel); return;
             case NavKey.B: CloseScreen(); return;
             case NavKey.Y: _addGame(); return;
+            case NavKey.X:
+                if (Mine is not { } g) return;
+                _engine.Haptic();
+                Ask($"Remove {g.Name} from Games?", "The game itself stays on this PC", "Remove", () => { GameLibrary.Remove(_engine.Config, g); Toast($"Removed {g.Name} from Games"); Reload(); });
+                return;
         }
         if (old != _sel) { _engine.Haptic(); Invalidate(); }
     }
@@ -81,7 +91,7 @@ internal sealed class LibraryForm : ScreenForm
                 Theme.Line(g, "Add a game", Theme.T(28 * u, true), Theme.L.Text, new RectangleF(r.X, r.Bottom - 76 * u, r.Width, 40 * u), 0);
             }
         }, _hits);
-        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", s != null ? "Play" : "Add a game"), ("Y", s != null ? "Add a game" : null), ("LB RB", "Page"), ("B", "Back"));
+        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", s != null ? "Play" : "Add a game"), ("X", Mine != null ? "Remove" : null), ("Y", s != null ? "Add a game" : null), ("LB RB", "Page"), ("B", "Back"));
     }
 
     public void Render(string file) { _games = SC2Switcher.Shell.SteamScreen.WithPlay(GameLibrary.Load(_engine.Config)); _loaded = true; _sel = 2; Shot(file); }
