@@ -7,7 +7,7 @@ namespace SC2Switcher.UI;
 /// that lights up with whatever you press, so you can see at once if a fix helped. Works with a controller, the keyboard
 /// (arrows, Enter, Esc) and the mouse, because it has to be usable when the controller isn't.
 /// </summary>
-internal sealed class HelpMenu : ScreenForm, IOverlayNav
+internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
 {
     public sealed class Item
     {
@@ -28,6 +28,66 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav
     // what the controller is doing, for the drawing
     readonly System.Windows.Forms.Timer _live = new() { Interval = 33 };
     TritonState _state; string? _worked; long _workedAt;
+
+    /// <summary>What the controller may do here. Pressing: it's asked for button presses, so none of them work the menu.
+    /// Holding: a fix is being tried, so presses are for testing and only holding A chooses.</summary>
+    public enum Testing { No, Pressing, Holding }
+    volatile Testing _testing;
+    /// <summary>Something is running: nothing else can be chosen until it's done.</summary>
+    public bool Busy;
+    const int HoldMs = 900, QuietMs = 700;
+    readonly object _testLock = new();
+    TritonButtons _before; bool _settling, _letGo; long _pressedAt, _holdFrom = -1;
+    const TritonButtons Dpad = TritonButtons.DpadUp | TritonButtons.DpadDown | TritonButtons.DpadLeft | TritonButtons.DpadRight;
+    const TritonButtons Touch = TritonButtons.LeftStickTouch | TritonButtons.RightStickTouch | TritonButtons.LeftGripTouch |
+                                TritonButtons.RightGripTouch | TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch;
+
+    /// <summary>Starts or ends a test. When one ends the highlight goes to the first choice, and presses still under way are ignored
+    /// until there has been a short pause.</summary>
+    public void SetTesting(Testing t)
+    {
+        lock (_testLock)
+        {
+            if (t == Testing.No && _testing != Testing.No) { _settling = true; _pressedAt = Environment.TickCount64; }
+            _testing = t; _holdFrom = -1; _letGo = false;
+        }
+        Rebuild();
+        _sel = First(); Invalidate();
+    }
+
+    /// <summary>Every controller state while this screen is open (reader thread).</summary>
+    public bool Test(ref TritonState s)
+    {
+        lock (_testLock)
+        {
+            long now = Environment.TickCount64;
+            var buttons = s.Buttons & ~Touch;
+            if ((buttons & ~_before) != 0) _pressedAt = now;
+            _before = buttons;
+            if (_testing == Testing.No && _settling && now - _pressedAt >= QuietMs) _settling = false;
+            if (_testing == Testing.No && !_settling) return false;
+            if (_testing == Testing.Holding)
+            {
+                bool a = s.Has(TritonButtons.A);
+                if (!a) { _letGo = true; _holdFrom = -1; }
+                else if (_letGo && _holdFrom < 0) _holdFrom = now;   // not the press that started the trial
+                s.Buttons &= Dpad;
+            }
+            else { s.Buttons = 0; s.LeftX = s.LeftY = 0; }
+            return true;
+        }
+    }
+
+    /// <summary>A held long enough? Checked on a timer, because some controllers only report changes.</summary>
+    void CheckHold()
+    {
+        lock (_testLock)
+        {
+            if (_testing != Testing.Holding || _holdFrom < 0 || Environment.TickCount64 - _holdFrom < HoldMs) return;
+            _holdFrom = -1; _letGo = false;
+        }
+        Nav(NavKey.A);
+    }
 
     public HelpMenu(Engine engine, string title, Func<HelpMenu, List<Item>> build) : base(engine, title)
     {
@@ -51,6 +111,7 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav
 
     void Look()
     {
+        CheckHold();
         var s = _engine.LastState;
         bool changed = false;
         foreach (var k in PadArt.Parts.Keys)
@@ -82,7 +143,7 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav
         {
             case NavKey.Up: Move(-1); break;
             case NavKey.Down: Move(1); break;
-            case NavKey.A: if (_sel < _items.Count) { _engine.Haptic(); _items[_sel].Run?.Invoke(); } break;
+            case NavKey.A: if (!Busy && _sel < _items.Count) { _engine.Haptic(); _items[_sel].Run?.Invoke(); } break;
             case NavKey.B: CloseScreen(); break;
         }
     }
@@ -96,6 +157,7 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
+        if (Busy) return;
         foreach (var (r, i) in _hits) if (r.Contains(e.Location) && !_items[i].Header) { _sel = i; Invalidate(); _items[i].Run?.Invoke(); return; }
     }
     protected override void OnMouseWheel(MouseEventArgs e) => Move(e.Delta > 0 ? -1 : 1);
@@ -115,7 +177,8 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav
         string sub = _worked != null || there ? "Every button you press lights up here" : "Plug it in or turn it on, or use the arrow keys and Enter";
         Theme.Line(g, head, Theme.H(50 * u), _worked != null ? Theme.L.Go : Theme.L.Text, new RectangleF(px, ty, pw, 64 * u), 0);
         Theme.Line(g, sub, Theme.T(27 * u), Theme.L.Mist, new RectangleF(px - 40 * u, ty + 68 * u, pw + 80 * u, 40 * u), 0);
-        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Select"), ("B", "Close"));
+        if (Kit.Keys || _testing == Testing.No) Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Select"), ("B", "Close"));
+        else if (_testing == Testing.Holding) Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Hold to choose"));
     }
 
     /// <summary>For pictures: the menu as it would look, drawn to a file.</summary>

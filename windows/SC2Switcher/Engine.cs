@@ -19,6 +19,11 @@ public interface IWantsSticks { }
 public interface IKnowsKeys { bool Does(NavKey key); }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
+/// <summary>
+/// A screen that asks you to press buttons to see if they work. It gets every controller state first and leaves in it only what may
+/// still work the screen. True while it's testing: Home then doesn't open the menu either.
+/// </summary>
+internal interface ITestsButtons { bool Test(ref TritonState s); }
 
 /// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
 internal sealed class Engine : IDisposable
@@ -628,7 +633,9 @@ internal sealed class Engine : IDisposable
             if (nav != null)
             {
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
-                HandleNav(nav, s, now);
+                var press = s;
+                if (nav is ITestsButtons t && t.Test(ref press)) homeTap = false;
+                HandleNav(nav, press, now);
                 _swallow = s.Buttons; // buttons a menu used stay ours until they're let go
             }
             else if (_output != null)

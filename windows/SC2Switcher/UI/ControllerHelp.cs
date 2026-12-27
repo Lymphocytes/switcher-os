@@ -34,11 +34,13 @@ internal static class ControllerHelp
     }
 
     /// <summary>Runs slow work off the screen's thread, then updates the menu.</summary>
-    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true)
+    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true, Action? done = null)
     {
+        if (m.Busy) return;
+        m.Busy = true;
         Say(m, busy);
         Task.Run(() => { try { return work(); } catch (Exception e) { return "That didn't work: " + e.Message; } })
-            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => Say(m, t.Result, good: good)); });
+            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result, good: good); done?.Invoke(); }); });
     }
 
     // ------------------------------------------------------------------ Fix controller
@@ -61,7 +63,7 @@ internal static class ControllerHelp
         var l = new List<HelpMenu.Item>();
         if (_trying != null)
         {
-            l.Add(H("Does it work now?"));
+            l.Add(H("Does it work now? With the controller, hold A to answer"));
             l.Add(I("\uE73E", "It works, keep it", "Keeps " + _trying.Name, Green, () => EndTrial(engine, m, keep: true)));
             l.Add(I("\uE7A7", "No, put it back", "Goes back to how it was", Red, () => EndTrial(engine, m, keep: false)));
             return l;
@@ -156,6 +158,7 @@ internal static class ControllerHelp
         };
         _trial.Start();
         Say(m, $"Trying it. Press some buttons. If you don't pick \"It works\" in {_trialLeft} s, it goes back by itself.");
+        m.SetTesting(HelpMenu.Testing.Holding);   // presses are for testing the fix: only holding A picks an answer
     }
 
     static void EndTrial(Engine engine, HelpMenu m, bool keep, bool timedOut = false)
@@ -164,6 +167,7 @@ internal static class ControllerHelp
         var keptFile = _trying?.File;
         var report = _trying?.Report;
         _trying = null;
+        if (!m.IsDisposed) m.SetTesting(HelpMenu.Testing.No);
         if (keep)
         {
             // Kept: the answer is used up (moved to fixes\used), and Undo stays until it's undone.
@@ -308,6 +312,7 @@ internal static class ControllerHelp
         var file = Path.Combine(dir, "report-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
         var c = engine.Config;
         var tried = Tried.TakeLast(12).Select(t => Ascii(t).Length > 120 ? Ascii(t)[..120] : Ascii(t)).ToList();
+        if (!m.Busy) m.SetTesting(HelpMenu.Testing.Pressing);   // it asks for presses, so they mustn't pick anything here
         Work(m, "Making the report. Press a few buttons on the controller now\u2026", () =>
         {
             Directory.CreateDirectory(dir);
@@ -357,7 +362,7 @@ internal static class ControllerHelp
             _reportFile = file;
             Program.Trace("report a problem: saved a report (" + problem.Code + ")");
             return "The report is ready. Look at everything in it, then send it or delete it.";
-        });
+        }, done: () => m.SetTesting(HelpMenu.Testing.No));
     }
 
     /// <summary>For pictures of both menus.</summary>
