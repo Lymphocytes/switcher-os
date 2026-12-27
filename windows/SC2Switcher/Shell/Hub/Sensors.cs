@@ -17,7 +17,6 @@ internal static class Sensors
     public static double? GpuLoad { get; private set; }
     public static double? VideoMemory { get; private set; }
     public static string GpuName { get; private set; } = "GPU";
-    public const int CpuTdp = 65; // i5-8500
 
     static readonly object _lock = new();
     static Thread? _thread;

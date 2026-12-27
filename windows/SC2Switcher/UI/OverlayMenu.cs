@@ -782,14 +782,16 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     /// <summary>Opens the menu on a section: 0 Menu, 1 Notifications, 2 Media, 3 Devices, 4 Phone.</summary>
     public void ShowSection(int tab) { ShowMenu(); SetTab(tab); }
 
+    /// <summary>The screen the app in front is on: the menu opens there, next to what you're looking at.</summary>
+    Screen? _on;
     public void ShowMenu()
     {
         MenuShown();
         bool was = Visible;
-        if (!was) { _tab = 0; _page = "main"; _target = FrontApp() ?? LastAppTarget(); M.Clear(); _list.Reset(); }
+        if (!was) { _tab = 0; _page = "main"; var front = FrontApp(); _target = front ?? LastAppTarget(); _on = front is { } f ? Screen.FromHandle(f.Item1) : Screen.PrimaryScreen!; M.Clear(); _list.Reset(); }
         _rows = Build(); _lastBuild = Environment.TickCount64;
         _sel = FirstSel(0);
-        var sb = Screen.PrimaryScreen!.Bounds;
+        var sb = (_on ?? Screen.PrimaryScreen!).Bounds;
         U = Kit.Unit(sb.Size);
         _targetX = sb.Left;
         Bounds = new Rectangle(was ? _targetX : _targetX - Slide, sb.Top, (int)(704 * U), sb.Height);

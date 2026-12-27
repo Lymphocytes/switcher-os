@@ -310,17 +310,23 @@ internal sealed class TrayApp : ApplicationContext
         var cfg = _engine.Config;
         if (cfg.PinsInitialized) return;
         string[] wanted = { "Steam", "File Explorer", "Brave", "Firefox", "Microsoft Edge", "Settings" };
+        var ui = SynchronizationContext.Current;
         var t = new Thread(() =>
         {
             var apps = AppCatalog.LoadApps();
-            foreach (var w in wanted)
+            // Home may be drawing the pins right now, so they're added on its own thread.
+            void Pin(object? _)
             {
-                var a = apps.FirstOrDefault(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase));
-                if (a != null && !cfg.PinnedApps.Any(p => p.Id == a.Id)) cfg.PinnedApps.Add(new PinnedApp { Name = a.Name, Id = a.Id });
+                foreach (var w in wanted)
+                {
+                    var a = apps.FirstOrDefault(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase));
+                    if (a != null && !cfg.PinnedApps.Any(p => p.Id == a.Id)) cfg.PinnedApps.Add(new PinnedApp { Name = a.Name, Id = a.Id });
+                }
+                cfg.PinsInitialized = true;
+                cfg.Save();
+                try { Home.PinsChanged(); } catch { }
             }
-            cfg.PinsInitialized = true;
-            cfg.Save();
-            try { _home.BeginInvoke(() => Home.PinsChanged()); } catch { }
+            if (ui != null) ui.Post(Pin, null); else Pin(null);
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.STA);
         t.Start();

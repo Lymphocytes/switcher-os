@@ -337,6 +337,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
 
     static string Mem(long b) => b >= 1L << 30 ? $"{b / (double)(1L << 30):0.0} GB" : $"{b / (double)(1L << 20):0} MB";
 
+    double _topWatts = 65;
     float Meter(Graphics g, float u, float x, string name, string value, double part, bool hot = false)
     {
         var nf = Theme.T(26 * u, true); float w = Math.Max(300 * u, Theme.Width(g, name, nf) + Theme.Width(g, value, nf) + 40 * u);
@@ -355,7 +356,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
         x = Meter(g, u, x, "Processor", $"{_totalCpu:0}%", _totalCpu / 100, _totalCpu > 90);
         x = Meter(g, u, x, "Memory", _memTotal > 0 ? $"{_memUsed / (double)(1L << 30):0.0} of {Mem((long)_memTotal)}" : "", _memUsedPct / 100, _memUsedPct > 90);
         if (SC2Switcher.Shell.Hub.Sensors.GpuTemp is double gt) x = Meter(g, u, x, "Graphics", $"{gt:0}\u00b0C{(SC2Switcher.Shell.Hub.Sensors.GpuWatts is double gw ? $", {gw:0} watts" : "")}", gt / 100, gt >= 85);
-        if (SC2Switcher.Shell.Hub.Sensors.CpuWatts is double cw) Meter(g, u, x, "Power", $"{cw:0} of {SC2Switcher.Shell.Hub.Sensors.CpuTdp} watts", cw / SC2Switcher.Shell.Hub.Sensors.CpuTdp);
+        if (SC2Switcher.Shell.Hub.Sensors.CpuWatts is double cw) Meter(g, u, x, "Power", $"{cw:0} watts", cw / (_topWatts = Math.Max(_topWatts, cw))); // against the most it has used: every processor's limit is different
 
         if (_tab == 0) Cards(g, u);
         else if (_bg.Count == 0) Kit.Loading(g, u, new RectangleF(0, 300 * u, Width, 500 * u), "Looking", M);
