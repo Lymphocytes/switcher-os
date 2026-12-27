@@ -178,7 +178,7 @@ internal sealed class OnScreenKeyboard
     /// <summary>How much of a 1080-high screen the keyboard takes.</summary>
     public const float Units = 480;
 
-    /// <summary>A mouse click on a key presses it.</summary>
+    /// <summary>A mouse click on a key presses it. When that was Enter the keyboard is closed and <see cref="Text"/> is what was typed.</summary>
     public bool Click(PointF p)
     {
         for (int r = 0; r < _rows.Count; r++) for (int c = 0; c < _rows[r].Count; c++) if (_rows[r][c].R.Contains(p)) { _row = r; _col = c; Press(_rows[r][c].Out); return true; }
