@@ -20,6 +20,7 @@ sealed class Screen
     public List<Row> Rows = new();
     public string[]? Steps; public int Step; public int Percent = -1;
     public string Note = "";
+    public string? Read; public int Top;                // a long text to read instead of rows, and the line at the top of the page
     public Action? Back;
     public bool NoReport;                               // the report pages themselves
     public int Lit;                                     // how many of the four switches are flipped
@@ -58,7 +59,8 @@ sealed class Pager : Form
         else
         {
             var wa = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-            int h = Math.Min(wa.Height - 80, 900), w = Math.Min(wa.Width - 80, h * 16 / 9);
+            // Bigger on a big screen: a 4K TV is read from the couch.
+            int h = Math.Min(wa.Height - 80, Math.Max(900, wa.Height * 4 / 5)), w = Math.Min(wa.Width - 80, h * 16 / 9);
             ClientSize = new Size(w, w * 9 / 16); StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(960, 540);
         }
         foreach (var name in new[] { "main-r.ttf", "main-b.ttf" })
@@ -78,12 +80,24 @@ sealed class Pager : Form
     /// <summary>Shows a page. Safe from any thread.</summary>
     public void Show(Screen s)
     {
+        if (!InvokeRequired && Instead?.Invoke(s) == true) return;
         if (InvokeRequired) { BeginInvoke(() => Show(s)); return; }
-        _s = s; _sel = 0; _hold = 0; _armed = false; Invalidate();
+        _s = s; _sel = 0; _first = 0; _hold = 0; _armed = false; Invalidate();
     }
     /// <summary>"Report a problem": there on every page (X on a controller, F1 on a keyboard, or a click on its hint).</summary>
     public Action? Report;
     public Screen Now => _s;
+    /// <summary>True while setup is changing things: closing the window then asks first.</summary>
+    public Func<bool>? Busy;
+    bool _leaving;
+    /// <summary>Closes the window without asking.</summary>
+    public void Leave() { _leaving = true; Close(); }
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_leaving && e.CloseReason == CloseReason.UserClosing && Busy?.Invoke() == true)
+            e.Cancel = MessageBox.Show(this, "Setup is still working. If you close it now, things are left half done.\n\nClose it anyway?", "Switcher OS Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes;
+        base.OnFormClosing(e);
+    }
     RectangleF _reportHint;
     public void Redraw() { if (IsHandleCreated) BeginInvoke(Invalidate); }
 
@@ -119,13 +133,14 @@ sealed class Pager : Form
         if ((fresh & 1) != 0) { Move(-1); _repeatAt = now + 400; }
         else if ((fresh & 2) != 0) { Move(1); _repeatAt = now + 400; }
         else if ((bits & 3) != 0 && now > _repeatAt) { Move((bits & 1) != 0 ? -1 : 1); _repeatAt = now + 130; }
+        if (_s.Read != null && (bits & 3) != 0 && ((fresh & 3) != 0 || now >= _scrollAt)) { Scroll((bits & 1) != 0 ? -1 : 1); _scrollAt = now + ((fresh & 3) != 0 ? 400 : 60); }
         if ((fresh & 8) != 0) _s.Back?.Invoke();
         if ((fresh & 16) != 0) Report?.Invoke();
         var row = Current;
         bool held = (bits & 4) != 0 || _okDown;
         if (row is { Hold: true })
         {
-            if (!held) _armed = true;
+            if (!held && (ContainsFocus || _full)) _armed = true;
             if (held && _armed) { _hold += 1.7; Invalidate(); if (_hold >= 100) { _hold = 0; _okDown = false; row.Run?.Invoke(); } }
             else if (_hold > 0) { _hold = 0; Invalidate(); }
         }
@@ -134,7 +149,8 @@ sealed class Pager : Form
     }
 
     Row? Current => _sel >= 0 && _sel < _s.Rows.Count ? _s.Rows[_sel] : null;
-    void Move(int by) { if (_s.Rows.Count == 0) return; _sel = Math.Clamp(_sel + by, 0, _s.Rows.Count - 1); _hold = 0; Invalidate(); }
+    void Move(int by) { if (_s.Rows.Count == 0) return; _sel = Math.Clamp(_sel + by, 0, _s.Rows.Count - 1); _hold = 0;
+        _first = Math.Clamp(_first, Math.Max(0, _sel - Rooms + 1), _sel); Invalidate(); }
     void Choose()
     {
         var r = Current; if (r == null || r.Hold) return;
@@ -147,8 +163,8 @@ sealed class Pager : Form
         if (_pad) { _pad = false; Invalidate(); }
         switch (e.KeyCode)
         {
-            case Keys.Up: Move(-1); break;
-            case Keys.Down: Move(1); break;
+            case Keys.Up: Move(-1); Scroll(-1); break;
+            case Keys.Down: Move(1); Scroll(1); break;
             case Keys.Enter: case Keys.Space: if (Current is { Hold: true }) _okDown = true; else if (!_okDown) { _okDown = true; Choose(); } break;
             case Keys.Escape: case Keys.Back: _s.Back?.Invoke(); break;
             case Keys.F1: Report?.Invoke(); break;
@@ -159,17 +175,22 @@ sealed class Pager : Form
     protected override bool IsInputKey(Keys k) => true;
 
     protected override void OnMouseMove(MouseEventArgs e) { int i = RowAt(e.Location); if (i >= 0 && i != _sel) { _sel = i; _hold = 0; Invalidate(); } }
-    protected override void OnMouseDown(MouseEventArgs e) { if (_reportHint.Contains(e.Location)) { Report?.Invoke(); return; } int i = RowAt(e.Location); if (i < 0) return; _sel = i; if (_s.Rows[i].Hold) _okDown = true; else Choose(); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (_reportHint.Contains(e.Location)) { Report?.Invoke(); return; } if (_backHint.Contains(e.Location)) { _s.Back?.Invoke(); return; } int i = RowAt(e.Location); if (i < 0) return; _sel = i; if (_s.Rows[i].Hold) _okDown = true; else Choose(); }
     protected override void OnMouseUp(MouseEventArgs e) => _okDown = false;
+    protected override void OnMouseWheel(MouseEventArgs e) { if (e.Delta != 0) Move(e.Delta > 0 ? -1 : 1); }
+    /// <summary>Another window came in front: it gets the key or button going up, so a hold ends here and has to begin again.</summary>
+    protected override void OnDeactivate(EventArgs e) { _okDown = false; _armed = false; _hold = 0; Invalidate(); base.OnDeactivate(e); }
 
     // ------------------------------------------------------------------ drawing
 
     float S => Math.Min(ClientSize.Width / 1920f, ClientSize.Height / 1080f);
     float P(float v) => v * S;
-    int First => _sel > 4 ? _sel - 4 : 0;
+    const int Rooms = 6;                                // rows that fit on a page
+    int _first;                                         // the topmost row on screen. Only choosing with the buttons or the wheel scrolls: a list that scrolls under the mouse can't be clicked
+    int First => _first;
     bool Tight => _s.Rows.Count > 5;                    // six rows end above the key hints only when they sit closer together
     RectangleF RowRect(int i) => new(P(140), P(320) + (i - First) * P(Tight ? 106 : 116), ClientSize.Width - P(280), P(Tight ? 98 : 104));
-    int RowAt(Point p) { for (int i = First; i < _s.Rows.Count && i < First + 6; i++) if (RowRect(i).Contains(p)) return i; return -1; }
+    int RowAt(Point p) { for (int i = First; i < _s.Rows.Count && i < First + Rooms; i++) if (RowRect(i).Contains(p)) return i; return -1; }
 
     static GraphicsPath Round(RectangleF r, float rad)
     {
@@ -186,6 +207,54 @@ sealed class Pager : Form
         using var sf = new StringFormat { Alignment = h, LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
         if (!wrap) sf.FormatFlags |= StringFormatFlags.NoWrap;
         g.DrawString(s, f, b, r, sf); f.Dispose();
+    }
+
+    RectangleF _backHint; long _scrollAt;
+    /// <summary>Asked before a page is shown: true when it's kept for later instead.</summary>
+    public Func<Screen, bool>? Instead;
+
+    /// <summary>Moves through a text to read. Nothing to do on other pages.</summary>
+    void Scroll(int by) { if (_s.Read == null) return; _s.Top = Math.Max(0, _s.Top + by * 2); Invalidate(); }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x020A && _s.Read != null) { Scroll(-Math.Sign((short)(m.WParam.ToInt64() >> 16))); return; }   // the wheel
+        base.WndProc(ref m);
+    }
+
+    List<string> _lines = new(); (string?, float) _linesFor;
+
+    /// <summary>A text to read, from the line at the top of the page on, with a bar that shows where you are.</summary>
+    void PaintText(Graphics g, Screen s, RectangleF r)
+    {
+        using var f = F(24); float high = P(34);
+        if (_linesFor != (s.Read, r.Width)) { _lines = Wrap(g, s.Read!, f, r.Width - P(40)); _linesFor = (s.Read, r.Width); }
+        int fit = Math.Max(1, (int)(r.Height / high)), last = Math.Max(0, _lines.Count - fit);
+        s.Top = Math.Min(s.Top, last);
+        for (int i = 0; i < fit && s.Top + i < _lines.Count; i++) Txt(g, _lines[s.Top + i], F(24), TextC, new RectangleF(r.X, r.Y + i * high, r.Width - P(20), high));
+        if (last == 0) return;
+        float bar = Math.Max(P(40), r.Height * fit / _lines.Count);
+        Fill(g, new RectangleF(r.Right - P(8), r.Y + (r.Height - bar) * s.Top / last, P(8), bar), P(4), Mist);
+    }
+
+    /// <summary>The text in lines that fit, broken at spaces where it can be.</summary>
+    static List<string> Wrap(Graphics g, string text, Font f, float width)
+    {
+        var l = new List<string>();
+        foreach (var raw in text.Replace("\r\n", "\n").Replace('\t', ' ').Split('\n'))
+        {
+            var rest = raw.TrimEnd();
+            while (rest.Length > 0 && g.MeasureString(rest, f).Width > width)
+            {
+                int lo = 1, hi = rest.Length;
+                while (lo < hi) { int mid = (lo + hi + 1) / 2; if (g.MeasureString(rest[..mid], f).Width <= width) lo = mid; else hi = mid - 1; }
+                int cut = rest.LastIndexOf(' ', lo - 1);
+                if (cut < lo / 2) cut = lo;
+                l.Add(rest[..cut]); rest = "    " + rest[cut..].TrimStart();
+            }
+            l.Add(rest);
+        }
+        return l;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -205,6 +274,13 @@ sealed class Pager : Form
         Txt(g, _s.Title, F(64, true), TextC, new RectangleF(x, P(90), w - P(560), P(96)));
         Txt(g, _s.Sub, F(27), Mist, new RectangleF(x, P(196), w - P(620), P(110)), wrap: true);
 
+        if (_s.Read != null) PaintText(g, _s, new RectangleF(x, P(210), w - P(280), ClientSize.Height - P(350)));
+        else if (_s.Steps == null && _s.Note.Length > 0 && _s.Rows.Count <= 4)
+        {
+            float ny = P(320) + _s.Rows.Count * P(116) + P(20);
+            Txt(g, _s.Note, F(23), Mist, new RectangleF(x, ny, w - P(280), ClientSize.Height - P(130) - ny), wrap: true);
+        }
+
         if (_s.Steps != null)
         {
             for (int i = 0; i < _s.Steps.Length; i++)
@@ -216,7 +292,7 @@ sealed class Pager : Form
             }
             Txt(g, _s.Note, F(23), Dim, new RectangleF(x, P(320) + _s.Steps.Length * P(84) + P(20), w - P(280), P(200)), wrap: true);
         }
-        for (int i = First; i < _s.Rows.Count && i < First + 6; i++)
+        for (int i = First; i < _s.Rows.Count && i < First + Rooms; i++)
         {
             var r = _s.Rows[i]; var rc = RowRect(i); bool on = i == _sel;
             Fill(g, rc, P(11), r.Hold ? C(0x47201c) : on ? Blue : Tile);
@@ -247,7 +323,8 @@ sealed class Pager : Form
             hx += d + P(12) + lw + P(40);
         }
         if (_s.Rows.Count > 0) Hint(_pad ? "A" : "Enter", Current is { Hold: true } ? "Hold" : Current?.Get != null ? "Switch" : "Choose");
-        if (_s.Back != null) Hint(_pad ? "B" : "Esc", "Back");
+        if (_s.Read != null) Hint(_pad ? "+" : "\u2191\u2193", "Scroll");
+        if (_s.Back != null) { float from = hx; Hint(_pad ? "B" : "Esc", "Back"); _backHint = new RectangleF(from, hy, hx - from, P(44)); } else _backHint = RectangleF.Empty;
         if (Report != null && !_s.NoReport) { float from = hx; Hint(_pad ? "X" : "F1", "Report a problem"); _reportHint = new RectangleF(from, hy, hx - from, P(44)); } else _reportHint = RectangleF.Empty;
     }
 }

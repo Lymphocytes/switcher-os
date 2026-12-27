@@ -25,6 +25,7 @@ internal sealed class TrayApp : ApplicationContext
     readonly FilesScreen _files;
     readonly BraveMode _brave;
     readonly System.Windows.Forms.Timer _fg = new() { Interval = 1000 };
+    readonly System.Windows.Forms.Timer _front = new() { Interval = 250 }; // which app is in front, so it gets its controller mode soon after it opens
 
     public TrayApp(bool startInTray)
     {
@@ -38,7 +39,7 @@ internal sealed class TrayApp : ApplicationContext
         new ThemePicker(_engine);
 
         _menu = new OverlayMenu(_engine, ShowHome, OpenSettings, ExitApp, () => _tasks!.Open());
-        _library = new LibraryForm(_engine, AddGame);
+        _library = new LibraryForm(_engine, AddGameFromFile);
         _settings = new ProfilesScreen(_engine);
         _tasks = new TaskManagerScreen(_engine);
         SC2Switcher.Shell.ControllerKeyboard.Instance = new SC2Switcher.Shell.ControllerKeyboard(_engine);
@@ -93,6 +94,7 @@ internal sealed class TrayApp : ApplicationContext
         ShellMode.OpenWallpaper = () => wallpaper.Open();
         ShellMode.PickFile = _files.OpenPicker;
         var search = new SC2Switcher.Shell.SearchScreen(_engine, sec => _hub.OpenSection(sec), q => { if (_brave.BrowserPath() != null) _brave.Launch(q); else OpenBrowser(); });
+        ShellMode.OpenWeb = url => { if (_brave.BrowserPath() == null) return false; _brave.Launch(url); return true; };
         ShellMode.OpenSearch = () => search.Open(); ShellMode.SearchFor = q => search.OpenWith(q);
         ShellMode.OpenFiles = folder => { if (Home.Visible || ShellOn) _files.Open(folder); else ShellMode.OpenFilesFallback(folder); };
         _home = new HomeScreen(_engine, OpenLibrary, () => _tasks.Open(), OpenSettings, () => _menu.ShowMenu(), () => _apps.Open(), ShowDesktop,
@@ -125,16 +127,29 @@ internal sealed class TrayApp : ApplicationContext
         // closed the last app and only the bare desktop is left: back to Home
         SC2Switcher.Shell.WindowFit.DesktopInFront += () =>
         {
-            if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
+            if (!ShellOn || Home.IsInFront || MenuOpen) return;
+            // A screen of ours may still be showing while the hidden desktop gets the keys: Windows gives them to it when a game closes or Explorer starts.
+            if (!ScreenForm.BringFront()) ShowHome();
         };
-        _fg.Tick += (_, _) => { _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
+        _front.Tick += (_, _) => _engine.CheckForeground();
+        _fg.Tick += (_, _) => { Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
         SC2Switcher.Shell.Perf.PerfOverlay.Start(cfg);
         SC2Switcher.Shell.Perf.SteamDisplay.Start(cfg);
-        _fg.Start();
+        _fg.Start(); _front.Start();
         Quiet.Slim += () =>
         {
             Covers.Slim(40); if (!_files.Visible) IconCache.ForgetFiles();
             Task.Run(() => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); });
+        };
+
+        _fg.Tick += (_, _) => _engine.Away = SessionLock.Now;
+        // Windows says so the moment it locks; the check above follows a full second later, and is the one that notices the unlocking.
+        var here = SynchronizationContext.Current;
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is not (Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)) return;
+            _engine.Away = true;
+            here?.Post(_ => { _fg.Stop(); _fg.Start(); }, null);
         };
 
         // First run after this fix: stop Windows from turning the controller's Guide button into ms-gamebar popups.
@@ -146,9 +161,12 @@ internal sealed class TrayApp : ApplicationContext
         }
         Program.Trace("ctor: windows built");
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) WindowsParts.PutBack(); // a previous run that died in game mode: Windows parts back
-        ShellMode.RestoreIfLeftHidden(!cfg.ShellMode); // a previous run that died may have left the taskbar hidden
+        // A previous run that died may have left the taskbar hidden. In game mode it stays hidden, and so does the note of how you had it:
+        // the taskbar may not be running yet, and reading it again would lose your choice.
+        if (!cfg.ShellMode) ShellMode.RestoreIfLeftHidden();
         Program.Trace("engine start");
         _engine.Start();
+        try { SC2Switcher.Controller.ControllerFix.EndLeftTrial(_engine); } catch { }
         try { _keyNav = new SC2Switcher.Native.KeyboardNav(_engine.KeyNav, _engine.HomeTapFromKeyboard); } catch (Exception e) { Program.Trace("keyboard nav: " + e.Message); }
         ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.WindowFit.StopBundledMagpie());   // the scaler bundled up to 1.2
         _updater = new Updater(_engine);
@@ -162,10 +180,12 @@ internal sealed class TrayApp : ApplicationContext
             () => ui?.Post(_ => { Program.Trace("shortcut: fix controller"); SC2Switcher.UI.ControllerHelp.OpenFix(_engine); }, null),
             () => ui?.Post(_ => { Program.Trace("shortcut: report a problem"); SC2Switcher.UI.ControllerHelp.OpenReport(_engine); }, null));
         Program.Trace("engine started");
+        Task.Run(() => WindowsParts.StartSkippedDesktop(cfg));
         if (cfg.HomeReopensApp) Watcher.Ensure();
         Program.Trace("shell mode = " + cfg.ShellMode + ", profiles = " + cfg.Profiles.Count + ", pins = " + cfg.PinnedApps.Count);
         if (cfg.ShellMode) EnterShell();
         else if (cfg.ShowMenuOnStart && !startInTray) Guide.ShowMenu();
+        SC2Switcher.Shell.Hub.LinkMenu.StartQuietly();
     }
 
     LayoutParts _parts = new();
@@ -215,6 +235,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void LeaveShell()
     {
+        ScreenForm.CloseAll(); // Settings, Files and the rest would stay over the desktop
         Home.CloseHome();
         WindowsParts.PutBack();
         ShellMode.RestoreTaskbar();
@@ -225,6 +246,7 @@ internal sealed class TrayApp : ApplicationContext
     void ShowDesktop()
     {
         _engine.DesktopBreak = true;
+        ScreenForm.CloseAll();
         Home.CloseHome();
         WindowsParts.DesktopBack();
         ShellMode.RestoreTaskbar();
@@ -257,11 +279,14 @@ internal sealed class TrayApp : ApplicationContext
     void AddCustomGame(string name, string path, string? image)
     {
         var list = _engine.Config.CustomGames;
-        if (!list.Any(g => string.Equals(g.Path, path, StringComparison.OrdinalIgnoreCase)))
-            list.Add(new CustomGame { Name = name, Path = path, Image = image });
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var had = list.FirstOrDefault(g => string.Equals(g.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (had != null) had.Added = now; // back among the newest on Home
+        else list.Add(new CustomGame { Name = name, Path = path, Image = image, Added = now });
         _engine.Config.Save();
         Home.GamesChanged();
-        Home.ShowToast($"Added {name} to Games");
+        var said = had != null ? $"{had.Name} is already in Games" : $"Added {name} to Games";
+        if (_library.Visible) { _library.Reload(); _library.Say(said); } else Home.ShowToast(said);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder sb, int max);
@@ -302,17 +327,23 @@ internal sealed class TrayApp : ApplicationContext
         var cfg = _engine.Config;
         if (cfg.PinsInitialized) return;
         string[] wanted = { "Steam", "File Explorer", "Brave", "Firefox", "Microsoft Edge", "Settings" };
+        var ui = SynchronizationContext.Current;
         var t = new Thread(() =>
         {
             var apps = AppCatalog.LoadApps();
-            foreach (var w in wanted)
+            // Home may be drawing the pins right now, so they're added on its own thread.
+            void Pin(object? _)
             {
-                var a = apps.FirstOrDefault(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase));
-                if (a != null && !cfg.PinnedApps.Any(p => p.Id == a.Id)) cfg.PinnedApps.Add(new PinnedApp { Name = a.Name, Id = a.Id });
+                foreach (var w in wanted)
+                {
+                    var a = apps.FirstOrDefault(x => string.Equals(x.Name, w, StringComparison.OrdinalIgnoreCase));
+                    if (a != null && !cfg.PinnedApps.Any(p => p.Id == a.Id)) cfg.PinnedApps.Add(new PinnedApp { Name = a.Name, Id = a.Id });
+                }
+                cfg.PinsInitialized = true;
+                cfg.Save();
+                try { Home.PinsChanged(); } catch { }
             }
-            cfg.PinsInitialized = true;
-            cfg.Save();
-            try { _home.BeginInvoke(() => Home.PinsChanged()); } catch { }
+            if (ui != null) ui.Post(Pin, null); else Pin(null);
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
@@ -366,19 +397,9 @@ internal sealed class TrayApp : ApplicationContext
 
     void OpenSettings() => _settings.Open();
 
-    void AddGame()
-    {
-        _files.OpenPicker("Add a game", new[] { ".exe", ".lnk", ".url" }, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), f =>
-        {
-            _engine.Config.CustomGames.Add(new CustomGame { Name = Path.GetFileNameWithoutExtension(f), Path = f });
-            _engine.Config.Save();
-            if (_library.Visible) _library.Reload();
-        });
-    }
-
     void ExitApp()
     {
-        _fg.Stop();
+        _fg.Stop(); _front.Stop();
         SC2Switcher.Shell.Perf.FrameTrace.StopNow();
         _tray.Visible = false;
         _ending = true;

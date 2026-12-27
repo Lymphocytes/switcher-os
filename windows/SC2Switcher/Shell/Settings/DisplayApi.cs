@@ -45,10 +45,24 @@ internal static class DisplayApi
 
     /// <summary>Resolutions the screen supports, biggest first, in the screen's normal (landscape) orientation.</summary>
     public static List<(int W, int H)> Resolutions(string dev) =>
-        Modes(dev).Select(m => (m.dmPelsWidth, m.dmPelsHeight)).Distinct().OrderByDescending(r => r.dmPelsWidth * r.dmPelsHeight).ThenByDescending(r => r.dmPelsWidth).ToList();
+        Upright(dev).Select(m => (m.dmPelsWidth, m.dmPelsHeight)).Distinct().OrderByDescending(r => r.dmPelsWidth * r.dmPelsHeight).ThenByDescending(r => r.dmPelsWidth).ToList();
+
+    /// <summary>The modes as if the screen weren't turned: Windows lists them turned along with it.</summary>
+    static IEnumerable<DEVMODE> Upright(string dev)
+    {
+        bool turned = Current(dev).dmDisplayOrientation % 2 == 1;
+        return Modes(dev).Select(m => { if (turned) (m.dmPelsWidth, m.dmPelsHeight) = (m.dmPelsHeight, m.dmPelsWidth); return m; });
+    }
+
+    /// <summary>The screen's own resolution, which it says itself. The biggest one isn't always it: many 4K TVs also take a wider one.</summary>
+    public static (int W, int H)? Native(Monitor m)
+    {
+        var p = new PREFERRED_MODE { h = new HEADER { type = 3, size = Marshal.SizeOf<PREFERRED_MODE>(), adapterId = m.TgtAdapter, id = m.TgtId } };
+        try { return DisplayConfigGetDeviceInfo(ref p) == 0 && p.width > 0 ? ((int)p.width, (int)p.height) : null; } catch { return null; }
+    }
 
     public static List<int> RefreshRates(string dev, int w, int h) =>
-        Modes(dev).Where(m => m.dmPelsWidth == w && m.dmPelsHeight == h).Select(m => m.dmDisplayFrequency).Distinct().OrderByDescending(f => f).ToList();
+        Upright(dev).Where(m => m.dmPelsWidth == w && m.dmPelsHeight == h).Select(m => m.dmDisplayFrequency).Distinct().OrderByDescending(f => f).ToList();
 
     /// <summary>Applies a mode; returns "" on success or the reason it failed.</summary>
     public static string Apply(string dev, int w, int h, int hz, int orientation)
@@ -95,6 +109,7 @@ internal static class DisplayApi
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string friendlyName;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string devicePath;
     }
+    [StructLayout(LayoutKind.Sequential, Size = 80)] struct PREFERRED_MODE { public HEADER h; public uint width, height; } // the signal's timing follows
     [StructLayout(LayoutKind.Sequential)] struct DPI_GET { public HEADER h; public int min, cur, max; }
     [StructLayout(LayoutKind.Sequential)] struct DPI_SET { public HEADER h; public int scaleRel; }
     [StructLayout(LayoutKind.Sequential)] struct COLOR_INFO { public HEADER h; public uint value; public int colorEncoding; public uint bitsPerColorChannel; }
@@ -106,6 +121,7 @@ internal static class DisplayApi
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref SOURCE_NAME p);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref TARGET_NAME p);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref DPI_GET p);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref PREFERRED_MODE p);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref COLOR_INFO p);
     [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(ref DPI_SET p);
     [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(ref COLOR_SET p);
@@ -210,10 +226,15 @@ internal static class DisplayApi
     [DllImport("dxva2.dll")] static extern bool GetMonitorBrightness(IntPtr h, out uint min, out uint cur, out uint max);
     [DllImport("dxva2.dll")] static extern bool SetMonitorBrightness(IntPtr h, uint v);
 
-    static void EachPhysical(Func<IntPtr, bool> f)
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MONITORINFOEX { public int cbSize, l, t, r, b, wl, wt, wr, wb, flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string device; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFOEX mi);
+
+    static void EachPhysical(string? dev, Func<IntPtr, bool> f)
     {
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hm, _, _, _) =>
         {
+            if (dev != null) { var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>(), device = "" }; if (!GetMonitorInfo(hm, ref mi) || mi.device != dev) return true; }
             if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hm, out uint n) || n == 0) return true;
             var a = new PHYSICAL_MONITOR[n];
             if (!GetPhysicalMonitorsFromHMONITOR(hm, n, a)) return true;
@@ -223,16 +244,17 @@ internal static class DisplayApi
         }, IntPtr.Zero);
     }
 
-    /// <summary>0..1, or null if no screen allows it.</summary>
-    public static float? Brightness()
+    /// <summary>0..1, or null if it isn't allowed. One screen (like \\.\DISPLAY1), or without a name the first that allows it.</summary>
+    public static float? Brightness(string? dev = null)
     {
         float? r = null;
-        try { EachPhysical(h => { if (GetMonitorBrightness(h, out uint mn, out uint cur, out uint mx) && mx > mn) { r = (cur - mn) / (float)(mx - mn); return false; } return true; }); } catch { }
+        try { EachPhysical(dev, h => { if (GetMonitorBrightness(h, out uint mn, out uint cur, out uint mx) && mx > mn) { r = (cur - mn) / (float)(mx - mn); return false; } return true; }); } catch { }
         return r;
     }
 
-    public static void SetBrightness(float v)
+    /// <summary>One screen, or without a name all of them.</summary>
+    public static void SetBrightness(float v, string? dev = null)
     {
-        try { EachPhysical(h => { if (GetMonitorBrightness(h, out uint mn, out _, out uint mx) && mx > mn) SetMonitorBrightness(h, (uint)(mn + Math.Clamp(v, 0, 1) * (mx - mn))); return true; }); } catch { }
+        try { EachPhysical(dev, h => { if (GetMonitorBrightness(h, out uint mn, out _, out uint mx) && mx > mn) SetMonitorBrightness(h, (uint)(mn + Math.Clamp(v, 0, 1) * (mx - mn))); return true; }); } catch { }
     }
 }

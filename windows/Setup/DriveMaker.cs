@@ -3,8 +3,10 @@ using System.Text.Json;
 
 namespace SwitcherOSSetup;
 
-sealed record UsbDrive(int Number, string Name, long Bytes)
+/// <summary>On: the drives on it with their names ("E: Photos, F:"). HardDrive: Windows calls it an external hard drive, not a stick.</summary>
+sealed record UsbDrive(int Number, string Name, long Bytes, string On = "", bool HardDrive = false)
 {
+    public bool Holds(string path) => path.Length > 1 && path[1] == ':' && On.Split(", ").Any(d => d.StartsWith(path[..2], StringComparison.OrdinalIgnoreCase));
     public string Size => Bytes >= 1_000_000_000_000 ? $"{Bytes / 1e12:0.0} TB" : $"{Bytes / 1e9:0} GB";
 }
 sealed record WindowsFile(string Path, long Bytes)
@@ -31,7 +33,9 @@ sealed class DriveMaker
     /// <summary>USB drives only, never the disk Windows runs from. Asked from Windows itself.</summary>
     public static List<UsbDrive> UsbDrives()
     {
-        return ReadDrives(Ps("@(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem -and $_.Size -ge 7GB } | Select-Object Number, FriendlyName, Size) | ConvertTo-Json -Compress"));
+        return ReadDrives(Ps("@(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem -and $_.Size -ge 7GB } | Select-Object Number, FriendlyName, Size, " +
+            "@{n='On';e={ @(Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | Where-Object { [string]$_.DriveLetter -match '[A-Z]' } | ForEach-Object { ([string]$_.DriveLetter + ': ' + (Get-Volume -DriveLetter $_.DriveLetter -ErrorAction SilentlyContinue).FileSystemLabel).Trim() }) -join ', ' }}, " +
+            "@{n='Media';e={ [string](Get-CimInstance Win32_DiskDrive -Filter ('Index=' + $_.Number) -ErrorAction SilentlyContinue).MediaType }}) | ConvertTo-Json -Compress"));
     }
 
     /// <summary>Reads PowerShell's answer: a list for two drives or more, but the drive itself, without a list around it, for one.</summary>
@@ -43,7 +47,8 @@ sealed class DriveMaker
         {
             using var doc = JsonDocument.Parse(json);
             foreach (var d in doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToArray() : new[] { doc.RootElement })
-                list.Add(new UsbDrive(d.GetProperty("Number").GetInt32(), (d.GetProperty("FriendlyName").GetString() ?? "USB drive").Trim(), d.GetProperty("Size").GetInt64()));
+                list.Add(new UsbDrive(d.GetProperty("Number").GetInt32(), (d.GetProperty("FriendlyName").GetString() ?? "USB drive").Trim(), d.GetProperty("Size").GetInt64(),
+                    d.TryGetProperty("On", out var on) ? on.GetString() ?? "" : "", d.TryGetProperty("Media", out var m) && (m.GetString() ?? "").Contains("hard disk", StringComparison.OrdinalIgnoreCase)));
         }
         catch { }
         return list;
@@ -71,6 +76,14 @@ sealed class DriveMaker
 
     // ------------------------------------------------------------------ making the stick
 
+    /// <summary>The room a stick needs for these files: what's in the Windows file, this setup program, and some for the file system itself.</summary>
+    public static long Needs(long windows) => windows + (Environment.ProcessPath is { } me && File.Exists(me) ? new FileInfo(me).Length : 0) + 100_000_000;
+    /// <summary>What fits on the one partition Make creates.</summary>
+    public static long Holds(long stick) => Partition(stick) * 1_048_576;
+    static long Partition(long stick) => Math.Min(stick / 1_048_576 - 16, 32_000);
+    public static string Gb(long bytes) => $"{Math.Ceiling(bytes / 1e8) / 10:0.0} GB";
+    const long BiggestFile = 4_290_000_000;   // FAT32
+
     public void Make(WindowsFile iso, UsbDrive usb)
     {
         string? mounted = null;
@@ -83,15 +96,21 @@ sealed class DriveMaker
             var wim = new[] { "install.wim", "install.esd" }.Select(n => Path.Combine(src, "sources", n)).FirstOrDefault(File.Exists);
             if (wim == null || !File.Exists(Path.Combine(src, "sources", "boot.wim"))) throw new InvalidOperationException("That file isn't a Windows install disc (it has no sources\\install.wim).");
             _say("Windows file: " + iso.Name);
+            // Everything that can be known beforehand is checked before the stick is erased.
+            bool big = new FileInfo(wim).Length >= BiggestFile;
+            if (big && wim.EndsWith(".esd", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This Windows file is packed in a way that doesn't fit on a stick. Use the ISO from Microsoft's download page. Nothing was erased.");
+            long need = Needs(new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length));
+            if (need > Holds(usb.Bytes)) throw new InvalidOperationException($"This stick is too small: {Gb(need)} is needed and {Gb(Holds(usb.Bytes))} fits on it. Nothing was erased.");
 
             // The same stick, still there, still USB? Checked again right before it is erased.
             var now = UsbDrives().FirstOrDefault(d => d.Number == usb.Number);
             if (now == null || now.Name != usb.Name || now.Bytes != usb.Bytes) throw new InvalidOperationException("The USB stick changed or was unplugged. Nothing was erased.");
+            if (now.Holds(iso.Path)) throw new InvalidOperationException("The Windows file is on this stick. Copy it to this PC first. Nothing was erased.");
 
             Progress?.Invoke(1, -1);
             char letter = FreeLetter();
             // One FAT32 partition (what every PC can start from), at most 32 GB, which is as large as Windows formats FAT32.
-            long mb = Math.Min(usb.Bytes / 1_048_576 - 16, 32_000);
+            long mb = Partition(usb.Bytes);
             var script = Path.Combine(Path.GetTempPath(), "switcheros-stick.txt");
             File.WriteAllText(script, $"select disk {usb.Number}\r\nclean\r\nconvert mbr\r\ncreate partition primary size={mb}\r\nformat quick fs=fat32 label=\"SWITCHEROS\"\r\nactive\r\nassign letter={letter}\r\nexit\r\n");
             if (Run("diskpart.exe", $"/s \"{script}\"") != 0 || !Directory.Exists(letter + @":\")) throw new InvalidOperationException("The stick couldn't be erased and formatted. Try another stick or another USB port.");
@@ -99,14 +118,12 @@ sealed class DriveMaker
             _say($"Stick erased: {usb.Name} is now {letter}:");
 
             Progress?.Invoke(2, -1);
-            bool big = new FileInfo(wim).Length >= 4_290_000_000;
             int rc = Run("robocopy.exe", $"{src} {dst} /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP" + (big ? $" /XF {Path.GetFileName(wim)}" : ""));
             if (rc >= 8) throw new InvalidOperationException("Copying Windows' installer to the stick failed. The stick may be faulty.");
 
             Progress?.Invoke(3, -1);
             if (big)
             {
-                if (wim.EndsWith(".esd", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This Windows file is packed in a way that doesn't fit on a stick. Use the ISO from Microsoft's download page.");
                 // FAT32 can't hold a file over 4 GB, so Windows' own tool splits it; the installer reads the pieces back as one.
                 if (Run("dism.exe", $"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{dst}sources\\install.swm\" /FileSize:3800") != 0) throw new InvalidOperationException("Copying Windows to the stick failed. The stick may be faulty or too small.");
             }
@@ -130,6 +147,7 @@ sealed class DriveMaker
         foreach (var name in new[] { "SwitcherPE.exe", "main-r.ttf", "main-b.ttf" }) Res(name, Path.Combine(pe, name));
         Res("autounattend.xml", Path.Combine(dst, "autounattend.xml"));
         Res("first-start.xml", Path.Combine(setup, "first-start.xml"));
+        File.WriteAllText(Path.Combine(setup, "first-start.xml"), Region.FillFromThisPc(File.ReadAllText(Path.Combine(setup, "first-start.xml"))));
         Res("stick-readme.txt", Path.Combine(os, "README.txt"));
         // No Xbox controller files go on the stick: the small Windows a stick starts can't use this PC's copies (its XInput closes the
         // install pages at once, and its drivers are refused there without their signature files). Found in the first install test.

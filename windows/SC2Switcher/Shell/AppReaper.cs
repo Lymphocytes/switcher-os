@@ -11,7 +11,7 @@ namespace SC2Switcher.Shell;
 /// </summary>
 internal sealed class AppReaper
 {
-    static readonly string[] Keep = { "steam", "steamwebhelper", "discord", "epicgameslauncher", "eadesktop", "battle.net", "upc", "ubisoftconnect",
+    internal static readonly string[] Keep = { "steam", "steamwebhelper", "discord", "epicgameslauncher", "eadesktop", "battle.net", "upc", "ubisoftconnect",
         "onedrive", "radeonsoftware", "amdrsserv", "spotify", "explorer", "applicationframehost", "systemsettings", "textinputhost", "sc2switcher",
         "brave", "switcherbrowser", "msedge", "msedgewebview2", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "lockapp", "dwm", "csrss", "winlogon",
         "powershell", "pwsh", "cmd", "conhost", "windowsterminal", "openconsole", "gamebar", "gamebarftserver", "xboxpcapp", "wsasettings",
@@ -37,6 +37,18 @@ internal sealed class AppReaper
         _t.Start();
     }
 
+    /// <summary>Windows' programs that show other apps' windows: Store apps and Android apps.</summary>
+    internal static bool IsHost(string name) => name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || name.Equals("WsaClient", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Never ended when its window goes: launchers and chat apps that live in the tray, and Windows' own programs.</summary>
+    internal static bool AlwaysRuns(string name, string? path) => Keep.Contains(name, StringComparer.OrdinalIgnoreCase) || RunsInBackground(path);
+
+    /// <summary>The same, and the apps you set to keep running.</summary>
+    internal static bool StaysRunning(string name, string? path, Config cfg) => AlwaysRuns(name, path) || Config.Has(cfg.AppsKeepRunning, name);
+
+    /// <summary>How long after something was opened Android isn't shut down: its app may still be loading, with no window yet.</summary>
+    internal const int AndroidStart = 30_000;
+
     void Tick()
     {
         if (!_engine.Config.CloseAppsFully || !_engine.InGameMode) { _apps.Clear(); return; }
@@ -54,12 +66,12 @@ internal sealed class AppReaper
                 {
                     using var p = Process.GetProcessById((int)pid);
                     string name = p.ProcessName;
-                    if (!Keep.Contains(name, StringComparer.OrdinalIgnoreCase) && !Config.Has(_engine.Config.AppsKeepRunning, name) && p.SessionId != 0)
+                    if (p.SessionId != 0)
                     {
                         string? path = null; try { path = p.MainModule?.FileName; } catch { }
                         // Installers and anything in Windows' own folder are left alone.
                         bool system = path != null && path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase);
-                        if (!system && !RunsInBackground(path) && !name.Contains("setup", StringComparison.OrdinalIgnoreCase) && !name.Contains("install", StringComparison.OrdinalIgnoreCase))
+                        if (!system && !StaysRunning(name, path, _engine.Config) && !name.Contains("setup", StringComparison.OrdinalIgnoreCase) && !name.Contains("install", StringComparison.OrdinalIgnoreCase))
                             _apps[pid] = new Watched { Name = name, Path = path, Seen = now };
                     }
                 }
@@ -73,6 +85,7 @@ internal sealed class AppReaper
             try { using var p = Process.GetProcessById((int)pid); alive = !p.HasExited; } catch { alive = false; }
             if (!alive) { _apps.Remove(pid); continue; }
             if (HasVisibleWindow(pid)) { w.GoneSince = 0; continue; }
+            if (Config.Has(_engine.Config.AppsKeepRunning, w.Name)) { _apps.Remove(pid); continue; } // switched on while it was open
             if (w.GoneSince == 0) { w.GoneSince = now; continue; }
             // Android apps are handled together below.
             if (w.Name.Equals("WsaClient", StringComparison.OrdinalIgnoreCase)) continue;
@@ -95,7 +108,9 @@ internal sealed class AppReaper
                 try { wsaPath ??= p.MainModule?.FileName; } catch { }
                 if (HasVisibleWindow((uint)p.Id)) androidVisible = true;
             }
-        if (androidVisible) { _androidSeen = true; _androidGoneSince = 0; }
+        // Set to keep running, or an app that was just opened may be an Android one that has no window yet.
+        if (Config.Has(_engine.Config.AppsKeepRunning, "WsaClient") || now - ShellMode.LastLaunch < AndroidStart) { _androidSeen |= androidVisible; _androidGoneSince = 0; }
+        else if (androidVisible) { _androidSeen = true; _androidGoneSince = 0; }
         else if (_androidSeen)
         {
             if (_androidGoneSince == 0) _androidGoneSince = now;
@@ -166,19 +181,30 @@ internal sealed class AppReaper
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
 
     /// <summary>How many running processes were started by this one.</summary>
-    static int ChildCount(uint pid)
+    static int ChildCount(uint pid) => Processes() is { } all ? all.Count(p => p.Parent == pid && p.Pid != pid) : 1; // can't tell: be safe
+
+    /// <summary>The programs this one started, and the ones those started.</summary>
+    internal static List<(uint Pid, string Name)> StartedBy(uint pid)
     {
-        int n = 0;
+        var all = Processes() ?? new(); var found = new List<(uint, string)>(); var seen = new HashSet<uint> { pid }; var next = new Queue<uint>(seen);
+        while (next.TryDequeue(out uint parent))
+            foreach (var p in all) if (p.Parent == parent && seen.Add(p.Pid)) { found.Add((p.Pid, Path.GetFileNameWithoutExtension(p.Name))); next.Enqueue(p.Pid); }
+        return found;
+    }
+
+    static List<(uint Pid, uint Parent, string Name)>? Processes()
+    {
+        var l = new List<(uint, uint, string)>();
         IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
-        if (snap == new IntPtr(-1)) return 1;   // can't tell: be safe
+        if (snap == new IntPtr(-1)) return null;
         try
         {
             var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
             for (bool ok = Process32First(snap, ref e); ok; ok = Process32Next(snap, ref e))
-                if (e.th32ParentProcessID == pid && e.th32ProcessID != pid) n++;
+                l.Add((e.th32ProcessID, e.th32ParentProcessID, e.szExeFile));
         }
         finally { CloseHandle(snap); }
-        return n;
+        return l;
     }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32 { public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }

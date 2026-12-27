@@ -26,6 +26,7 @@ internal sealed class KeyboardNav : IDisposable
     /// <summary>A real mouse (not the controller's cursor) moved. Raised at most twice a second, off the hook thread.</summary>
     public static event Action? RealMouseMoved;
     static long _lastRealMove;
+    bool _enterDown, _enterOurs;
 
     /// <param name="nav">Returns true when a switcher screen took the key (it is then not passed on).</param>
     public KeyboardNav(Func<NavKey, bool> nav, Action? home = null)
@@ -98,6 +99,7 @@ internal sealed class KeyboardNav : IDisposable
 
     IntPtr Hook(int code, IntPtr wParam, IntPtr lParam)
     {
+        if (code >= 0 && (wParam == (IntPtr)0x101 || wParam == (IntPtr)0x105) && Marshal.ReadInt32(lParam) == 0x0D) _enterDown = _enterOurs = false; // Enter let go
         if (code >= 0 && (wParam == (IntPtr)0x100 || wParam == (IntPtr)0x104)) // WM_KEYDOWN / WM_SYSKEYDOWN
         {
             var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
@@ -113,9 +115,13 @@ internal sealed class KeyboardNav : IDisposable
             NavKey? nk = k.vkCode switch { 0x25 => NavKey.Left, 0x26 => NavKey.Up, 0x27 => NavKey.Right, 0x28 => NavKey.Down, 0x0D => NavKey.A,
                                            0x2E => NavKey.X, 0x2D => NavKey.Y, 0x21 => NavKey.LB, 0x22 => NavKey.RB, 0x70 => NavKey.Menu, 0x71 => NavKey.View, 0x72 => NavKey.QAM, _ => null };
             if (nk != null && k.vkCode is 0x2E or 0x2D && OwnTextBoxFocused()) nk = null;
+            // Enter held down repeats: it counts once, or it would answer the "Press again" it just asked for.
+            bool again = k.vkCode == 0x0D && _enterDown;
+            if (k.vkCode == 0x0D && !injected) _enterDown = true;
+            if (again && _enterOurs && !injected) return (IntPtr)1;
             if (nk != null && !injected && !mods)
             {
-                try { if (_nav(nk.Value)) return (IntPtr)1; } catch { }
+                try { if (_nav(nk.Value)) { _enterOurs |= k.vkCode == 0x0D; return (IntPtr)1; } } catch { }
             }
         }
         return CallNextHookEx(_hook, code, wParam, lParam);

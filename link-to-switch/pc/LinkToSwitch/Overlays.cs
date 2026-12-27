@@ -177,7 +177,7 @@ internal sealed class PickView : Overlay
         if (!_asked) Load();
         float w = Math.Min(1300 * u, s.Width - 192 * u), x = (s.Width - w) / 2; _r ??= new Rows(M, "pick" + GetHashCode());
         Theme.Line(g, _title, Theme.H(60 * u), Theme.L.Text, new RectangleF(x, 40 * u, w, 80 * u));
-        _box = new RectangleF(x, 134 * u, w, 84 * u); Kit.Field(g, _box, u, _q, _numbers ? "Search, or type a number" : "Search", 0, F.Typing);
+        _box = new RectangleF(x, 134 * u, w, 84 * u); Kit.Field(g, _box, u, _q, _numbers ? "Search, or type a number" : "Search", 0, F.Typing, at: F.Typing ? F.Keys_.At : -1);
         var v = new RectangleF(x, 240 * u, w - 22 * u, s.Height - (F.Typing ? OnScreenKeyboard.Units + 20 : 130) * u - 240 * u);
         if (_all == null) { Kit.Loading(g, u, v, "Getting them from the phone…", M); return; }
         _r.Clear();
@@ -205,17 +205,19 @@ internal sealed class PickView : Overlay
         switch (k) { case NavKey.B: F.Close(this); break; case NavKey.Y: case NavKey.X: Search(); break; case NavKey.A: if (_r is { Any: true }) _r.Go(); else Search(); break; case NavKey.Up: _r?.Step(-1); break; case NavKey.Down: _r?.Step(1); break; case NavKey.LB: for (int i = 0; i < 8; i++) Skip(-1); break; case NavKey.RB: for (int i = 0; i < 8; i++) Skip(1); break; }
     }
     void Skip(int d) { ListStep.Repeating = true; _r?.Step(d); ListStep.Repeating = false; }
+    public override bool Types => true;
     public override void Char(char c) { if (!char.IsControl(c) && c != ' ') { Search(); F.Keys_.Typed(c); } }
     public override void Click(PointF p) { if (_box.Contains(p)) Search(); else if (_r != null && _r.Hit(p)) _r.Go(); }
 }
 
-/// <summary>Picking files with a controller: folders first, X marks more than one.</summary>
+/// <summary>Picking files with a controller: folders first, X marks more than one. Or picking one folder.</summary>
 internal sealed class FileView : Overlay
 {
     public override bool Whole => true;
-    readonly Action<List<string>> _done; string? _dir; readonly HashSet<string> _marked = new(StringComparer.OrdinalIgnoreCase); Rows? _r; string _why = ""; string _back = "";
+    readonly Action<List<string>> _done = _ => { }; readonly Action<string>? _folder; string? _dir; readonly HashSet<string> _marked = new(StringComparer.OrdinalIgnoreCase); Rows? _r; string _why = ""; string _back = "";
     List<(string Path, string Name, string Sub, bool Dir)> _list = new();
     public FileView(Action<List<string>> done) { _done = done; Go(null); }
+    public FileView(Action<string> folder) { _folder = folder; Go(null); }
     static (string, string)[] Places => new[]
     {
         ("Downloads", Folders.Downloads), ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)), ("Screenshots", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots")),
@@ -236,7 +238,7 @@ internal sealed class FileView : Overlay
             {
                 var i = new DirectoryInfo(d); var o = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
                 l.AddRange(i.EnumerateDirectories("*", o).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).Take(2000).Select(x => (x.FullName, x.Name, "", true)));
-                l.AddRange(i.EnumerateFiles("*", o).OrderByDescending(x => x.LastWriteTime).Take(2000).Select(x => (x.FullName, x.Name, Size(x.Length) + ", " + MainForm.Ago(x.LastWriteTime), false)));
+                if (_folder == null) l.AddRange(i.EnumerateFiles("*", o).OrderByDescending(x => x.LastWriteTime).Take(2000).Select(x => (x.FullName, x.Name, Size(x.Length) + ", " + MainForm.Ago(x.LastWriteTime), false)));
             }
         }
         catch (Exception e) { _why = e is UnauthorizedAccessException ? "Windows doesn't let this folder be opened" : e.Message; }
@@ -251,7 +253,7 @@ internal sealed class FileView : Overlay
     public override void Draw(Graphics g, float u, SizeF s)
     {
         float w = Math.Min(1500 * u, s.Width - 192 * u), x = (s.Width - w) / 2;
-        Theme.Line(g, _dir == null ? "Send a file" : Places.FirstOrDefault(p => p.Item2 == _dir).Item1 ?? Path.GetFileName(_dir.TrimEnd('\\')) switch { "" => _dir, var n => n }, Theme.H(60 * u), Theme.L.Text, new RectangleF(x, 40 * u, w, 80 * u));
+        Theme.Line(g, _dir == null ? _folder != null ? "Pick a folder" : "Send a file" : Places.FirstOrDefault(p => p.Item2 == _dir).Item1 ?? Path.GetFileName(_dir.TrimEnd('\\')) switch { "" => _dir, var n => n }, Theme.H(60 * u), Theme.L.Text, new RectangleF(x, 40 * u, w, 80 * u));
         if (_marked.Count > 0) Theme.Line(g, $"{_marked.Count} marked", Theme.T(30 * u, true), Theme.L.Go, new RectangleF(x, 50 * u, w, 60 * u), 1);
         _r ??= new Rows(M, "files" + GetHashCode()); _r.Clear();
         foreach (var it in _list)
@@ -260,9 +262,9 @@ internal sealed class FileView : Overlay
             _r.Add(new RowLook { Glyph = on ? "\uE73E" : gl, Hue = on ? Hue.Green : h, Title = it.Name, Value = it.Sub, Key = it.Path, End = it.Dir ? "\uE76C" : null }, () => { if (it.Dir) Go(it.Path); else { _marked.Add(it.Path); Send(); } });
         }
         var v = new RectangleF(x, 140 * u, w - 22 * u, s.Height - 270 * u);
-        if (_r.Any) _r.Draw(g, u, v, rowH: 80); else Kit.Empty(g, u, v, _why.Length > 0 ? _why : "This folder is empty");
+        if (_r.Any) _r.Draw(g, u, v, rowH: 80); else Kit.Empty(g, u, v, _why.Length > 0 ? _why : _folder != null ? "No folders in here" : "This folder is empty");
         bool file = _r.Any && _r.Sel < _list.Count && !_list[_r.Sel].Dir;
-        Kit.Prompts(g, u, x, s.Height - 62 * u, ("A", file ? "Send" : _r.Any ? "Open" : null), ("X", file ? _marked.Contains(_list[_r.Sel].Path) ? "Unmark" : "Mark" : null), ("Y", _marked.Count > 0 ? "Send marked" : null), ("B", "Back"));
+        Kit.Prompts(g, u, x, s.Height - 62 * u, ("A", file ? "Send" : _r.Any ? "Open" : null), ("X", file ? _marked.Contains(_list[_r.Sel].Path) ? "Unmark" : "Mark" : null), ("Y", _folder != null ? _dir != null && _why.Length == 0 ? "Use this folder" : null : _marked.Count > 0 ? "Send marked" : null), ("B", "Back"));
     }
     void Send() { F.Close(this); _done(_marked.ToList()); }
     public override void Nav(NavKey k)
@@ -272,6 +274,7 @@ internal sealed class FileView : Overlay
             case NavKey.B: if (_dir == null) F.Close(this); else if (Places.Any(p => p.Item2 == _dir)) Go(null); else Go(Directory.GetParent(_dir)?.FullName); break;
             case NavKey.A: _r?.Go(); break;
             case NavKey.X: if (_r is { Any: true } && _r.Sel < _list.Count && !_list[_r.Sel].Dir) { var p = _list[_r.Sel].Path; if (!_marked.Remove(p)) _marked.Add(p); } break;
+            case NavKey.Y when _folder != null: if (_dir is { } here && _why.Length == 0) { F.Close(this); _folder(here); } break;
             case NavKey.Y: if (_marked.Count > 0) Send(); break;
             case NavKey.Up: _r?.Step(-1); break; case NavKey.Down: _r?.Step(1); break;
             case NavKey.LB: case NavKey.RB: ListStep.Repeating = true; for (int i = 0; i < 8; i++) _r?.Step(k == NavKey.LB ? -1 : 1); ListStep.Repeating = false; break;

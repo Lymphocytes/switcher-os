@@ -17,9 +17,12 @@ internal static class Capture
     /// <summary>Opens AMD Software's Record &amp; Stream page (where recordings, Instant Replay and hotkeys live).</summary>
     public static void OpenAmdSoftware()
     {
-        var exe = @"C:\Program Files\AMD\CNext\CNext\RadeonSoftware.exe";
-        if (File.Exists(exe)) ShellMode.Launch(exe);
+        if (HasAmd) ShellMode.Launch(AmdExe);
     }
+
+    const string AmdExe = @"C:\Program Files\AMD\CNext\CNext\RadeonSoftware.exe";
+    /// <summary>Without it there is nothing to answer the hotkeys.</summary>
+    public static bool HasAmd => File.Exists(AmdExe);
 
     /// <summary>Recordings folder AMD uses by default (Videos\Radeon ReLive).</summary>
     public static string RecordingsFolder

@@ -31,7 +31,17 @@ internal static class Pages
         return (Hue)(h % 7);
     }
     static string Lit(Hue h) => $"--p:{Hex(Theme.Plate(h))};--k:{Hex(Kit.OnTile(h))}";
-    static string Icon(string url) => "https://www.google.com/s2/favicons?sz=128&domain=" + Uri.EscapeDataString(Domain(url));
+    static string Icon(string url) => $"https://{Host}/icon/" + Uri.EscapeDataString(Domain(url));
+
+    /// <summary>A site's own icon, kept from your last visit, or its first letter. Nobody is asked for it, so nobody learns which sites you use.</summary>
+    public static (byte[] Data, string Type) SiteIcon(string path)
+    {
+        var d = Uri.UnescapeDataString(path["/icon/".Length..]);
+        if (Store.IconFile(d) is { } f) try { if (File.Exists(f)) return (File.ReadAllBytes(f), "image/png"); } catch { }
+        var letter = d.FirstOrDefault(char.IsLetterOrDigit) is var c && c != 0 ? char.ToUpperInvariant(c).ToString() : "?";
+        return (Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='{Hex(Kit.OnTile(HueOf("https://" + d)))}'/>" +
+            $"<text x='32' y='46' text-anchor='middle' font-family='Segoe UI,sans-serif' font-weight='700' font-size='40' fill='{Hex(Theme.L.Ink)}'>{H(letter)}</text></svg>"), "image/svg+xml");
+    }
     static string Site(string url) => $"<img class='pic' src='{Icon(url)}'>";
     static string Pic(string glyph) => $"<i class='pic'>{glyph}</i>";
 
@@ -53,9 +63,15 @@ internal static class Pages
     /// <summary>"96u" is 96 units of a 1920 wide screen, whatever the page zoom.</summary>
     static string Units(string s) => Regex.Replace(s, @"(-?\d+(?:\.\d+)?)u\b", "calc(var(--u)*$1)");
 
+    /// <summary>The smallest size of the bar and the pages, next to their full-screen size.</summary>
+    public const float Small = 0.55f;
+
+    static int _dpi = 96;
     static string Css()
     {
         var L = Theme.L; float t = L.TextScale, c = L.Corner;
+        float least = Small * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size) * 96 / _dpi; // in the corner things shrink less than the window
+        string px(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         string font(string f) => f == "SW Icons Fill" ? "icons-fill" : f == "SW Icons Regular" ? "icons-regular" : f == "SW Icons Light" ? "icons-light" : f == "SW Icons Bold" ? "icons-bold"
             : f switch { "SW Head" => "head", "SW Green" => "green", "SW Midnight" => "midnight", "SW Slate" => "slate", "SW Red" => "red", _ => "main" };
         string text = font(L.TextFont), head = font(L.HeadFont);
@@ -68,7 +84,7 @@ internal static class Pages
 <style>
  @font-face{font-family:T;src:url(/font/{{text}}-r.ttf)} @font-face{font-family:T;font-weight:700;src:url(/font/{{text}}-b.ttf)}
  @font-face{font-family:D;font-weight:700;src:url(/font/{{head}}-b.ttf)} @font-face{font-family:I;src:url(/font/{{font(L.IconFont)}}.ttf)}
- :root{color-scheme:dark;--u:calc(100vw/1920)} *{box-sizing:border-box;outline:none}
+ :root{color-scheme:dark;--u:max(calc(100vw/1920),min({{px(least)}},calc(100vw/1150)))} *{box-sizing:border-box;outline:none}
  ::-webkit-scrollbar{display:none}
  body{margin:0;padding:52u 96u 150u;min-height:100vh;color:{{Hex(L.Text)}};font:{{28 * t}}u T,sans-serif;background:radial-gradient(120vw 80vh at 20% -10%,{{Hex(L.Well)}},{{Hex(L.Ink)}} 60%) fixed {{Hex(L.Ink)}}}
  h1{font:700 {{72 * L.HeadScale}}u/92u D,sans-serif;margin:0 0 24u} h2{font:700 {{38 * L.HeadScale}}u/48u D,sans-serif;margin:44u 0 20u}
@@ -96,6 +112,7 @@ internal static class Pages
  .empty{color:{{Hex(L.Mist)}};font-size:{{32 * t}}u;padding:30u 0;max-width:1300u}
  .set{display:flex;align-items:center;justify-content:space-between;gap:40u;max-width:1728u;min-height:104u;font-size:{{31 * t}}u;font-weight:700} .set small{display:block;font-weight:400;font-size:{{24 * t}}u;margin-top:2u} .set>span:last-child{flex:none}
  .guide{position:fixed;left:0;right:0;bottom:0;padding:50u 94u 36u;background:linear-gradient(transparent,{{Hex(L.Ink)}} 34%);pointer-events:none;z-index:5} .guide img{display:block;height:56u}
+ @media(max-width:{{px(1920 * least - 1)}}){.grid{grid-template-columns:repeat(auto-fill,410u)} .nav,.set{flex-wrap:wrap} .set{gap:10u 40u;padding:14u 0} .set>span:last-child{flex:0 1 auto} .search{width:100%} .guide img{max-width:100%;object-fit:contain;object-position:left} }
  .start{padding-top:36u} .start h2{margin:22u 0 6u} .start .tile{height:204u}
 </style>
 <script>
@@ -114,6 +131,7 @@ internal static class Pages
     public static string? Render(string path, BrowserForm b)
     {
         path = path.Trim('/').ToLowerInvariant();
+        _dpi = b.DeviceDpi;
         return path switch
         {
             "" or "start" => StartPage(b),
@@ -133,11 +151,11 @@ internal static class Pages
     {
         var sb = new StringBuilder();
         sb.Append($"<div class='search' tabindex='0' onclick=\"send('address')\" onkeydown=\"if(event.key==='Enter')send('address')\"><i>&#xE721;</i>Search with {H(Store.Prefs.Search)} or type an address</div>");
-        var open = b.OpenTabs.Select((t, i) => (t, i)).Where(x => !x.t.Url.Contains(Host) && x.t.Url.StartsWith("http")).ToList();
+        var open = b.OpenTabs.Where(t => !t.Url.Contains(Host) && t.Url.StartsWith("http")).ToList();
         if (open.Count > 0)
         {
             sb.Append("<h2>Jump back in</h2><div class='row2'>");
-            foreach (var (t, i) in open) sb.Append(Tile(Site(t.Url), t.Title, Domain(t.Url), HueOf(t.Url), "tab:" + i));
+            foreach (var t in open) sb.Append(Tile(Site(t.Url), t.Title, Domain(t.Url), HueOf(t.Url), "tab:" + t.Id));
             sb.Append("</div>");
         }
         var quick = new List<Entry>
@@ -147,7 +165,7 @@ internal static class Pages
             new() { Title = "Reddit", Url = "https://www.reddit.com/" }, new() { Title = "Spotify", Url = "https://open.spotify.com/" },
             new() { Title = "Gmail", Url = "https://mail.google.com/" }, new() { Title = "Google", Url = "https://www.google.com/" },
         };
-        var fav = Store.Bookmarks.Concat(quick).DistinctBy(e => Domain(e.Url)).Take(14).ToList();
+        var fav = Store.Bookmarks.DistinctBy(e => e.Url).Concat(quick.Where(q => !Store.Bookmarks.Any(b => Domain(b.Url) == Domain(q.Url)))).Take(14).ToList(); // two bookmarks on one site are two tiles
         sb.Append("<h2>Favourites</h2><div class='row2'>");
         foreach (var e in fav) sb.Append(Tile(Site(e.Url), e.Title, Domain(e.Url), HueOf(e.Url), e.Url));
         sb.Append("</div>");
@@ -172,7 +190,7 @@ internal static class Pages
             var t = tabs[i]; bool own = t.Url.Contains(Host) || t.Url.Length == 0;
             string sub = t.Music ? "Music from chat" : own ? "Switcher Browser" : Domain(t.Url);
             sb.Append(Tile((t.Music ? Pic("&#xEC4F;") : own ? Pic("&#xE774;") : Site(t.Url)) + (t.Current ? "<span class='here'>You're here</span>" : ""), t.Title, sub,
-                t.Music ? Hue.Green : own ? Hue.Teal : HueOf(t.Url), "tab:" + i, "", $"data-cur='{(t.Current ? 1 : 0)}'"));
+                t.Music ? Hue.Green : own ? Hue.Teal : HueOf(t.Url), "tab:" + t.Id, "", $"data-cur='{(t.Current ? 1 : 0)}'"));
         }
         sb.Append(Tile(Pic("&#xE710;"), "New tab", "", Hue.Green, "newtab"));
         sb.Append("</div>");
@@ -190,7 +208,7 @@ internal static class Pages
         for (int i = 0; i < Store.Bookmarks.Count; i++)
         {
             var e = Store.Bookmarks[i];
-            sb.Append($"<div class='row'><img src='{Icon(e.Url)}'><a class='t' href='{H(e.Url)}'><b>{H(e.Title)}</b><small>{H(Domain(e.Url))}</small></a><button onclick=\"send('unbookmark:{i}')\">Remove</button></div>");
+            sb.Append($"<div class='row'><img src='{Icon(e.Url)}'><a class='t' href='{H(e.Url)}'><b>{H(e.Title)}</b><small>{H(Domain(e.Url))}</small></a><button data-u='{H(e.Url)}' onclick=\"send('unbookmark:'+this.dataset.u)\">Remove</button></div>");
         }
         return Page("Bookmarks", sb.Append("</div>").Append(Guide(ListGuide)).ToString());
     }
@@ -210,6 +228,31 @@ internal static class Pages
         return Page("History", sb.Append("</div>").Append(Guide(ListGuide)).ToString());
     }
 
+    /// <summary>Keeps the Downloads page up to date in place, so the button you picked stays picked.</summary>
+    const string Follow = """
+<script>
+ async function follow(){
+  let more=true;
+  try{
+   const n=new DOMParser().parseFromString(await (await fetch(location.href,{cache:'no-store'})).text(),'text/html');
+   const list=document.querySelector('.list'), fresh=[...n.querySelectorAll('.list>.row')], old=[...list.querySelectorAll('.row')], add=fresh.length-old.length;
+   if(add<0||!old.length){location.reload();return}
+   for(let i=add-1;i>=0;i--)list.insertAdjacentHTML('afterbegin',fresh[i].outerHTML);
+   old.forEach((o,i)=>{
+    const f=fresh[i+add];
+    if(o.dataset.s===f.dataset.s){const a=o.querySelector('.t'),b=f.querySelector('.t');if(a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML;return}
+    const had=o.contains(document.activeElement), next=o.nextElementSibling, box=o.parentElement;
+    o.outerHTML=f.outerHTML;
+    if(had&&window.__sb){const now=next?next.previousElementSibling:box.lastElementChild, k=now.querySelector('button')||document.querySelector('.nav .on');if(k)__sb.focus(k)}
+   });
+   more=!!n.querySelector('[data-s=running]');
+  }catch(e){}
+  if(more)setTimeout(follow,1500);
+ }
+ setTimeout(follow,1500);
+</script>
+""";
+
     static string DownloadsPage(BrowserForm b)
     {
         var sb = new StringBuilder("<h1>Downloads</h1>" + Nav("downloads") + "<div class='list'>");
@@ -219,7 +262,7 @@ internal static class Pages
             var d = b.Downloads[i];
             double frac = d.Total > 0 ? Math.Clamp(d.Received / (double)d.Total, 0, 1) : 0;
             string state = d.State switch { "done" => "Done, " + Size(d.Total > 0 ? d.Total : d.Received), "failed" => "Didn't finish", _ => $"{Size(d.Received)} of {(d.Total > 0 ? Size(d.Total) : "?")}" };
-            sb.Append($"<div class='row'><i>&#xE896;</i><span class='t'><b>{H(Path.GetFileName(d.Path))}</b><small>{H(state)}</small>");
+            sb.Append($"<div class='row' data-s='{d.State}'><i>&#xE896;</i><span class='t'><b>{H(Path.GetFileName(d.Path))}</b><small>{H(state)}</small>");
             if (d.State == "running") sb.Append($"<div class='bar'><i style='width:{frac * 100:0}%'></i></div>");
             sb.Append("</span>");
             if (d.State == "done") sb.Append($"<button onclick=\"send('openfile:{i}')\">Open</button><button onclick=\"send('showfile:{i}')\">Show in folder</button>");
@@ -227,7 +270,7 @@ internal static class Pages
             sb.Append("</div>");
         }
         sb.Append("</div>");
-        if (b.Downloads.Any(d => d.State == "running")) sb.Append("<script>setTimeout(()=>location.reload(),1500)</script>");
+        if (b.Downloads.Any(d => d.State == "running")) sb.Append(Follow);
         return Page("Downloads", sb.Append(Guide(ListGuide)).ToString());
     }
 
@@ -236,11 +279,11 @@ internal static class Pages
         string Btn(string label, string msg, bool on = false) => $"<button class='{(on ? "on" : "")}' onclick=\"send('{msg}')\">{label}</button>";
         var p = Store.Prefs;
         var sb = new StringBuilder("<h1>Settings</h1>" + Nav("settings"));
-        string ads = AdEngine.Current is { } ae ? $"Uses Brave's filter lists: {ae.NetworkRules:N0} blocking rules, {ae.CosmeticRules:N0} hiding rules, {ae.Scriptlets:N0} page fixes" : "Loading Brave's filter lists";
+        string ads = AdEngine.Current is { } ae ? $"Uses Brave's filter lists: {ae.NetworkRules:N0} blocking rules, {ae.CosmeticRules:N0} hiding rules, {ae.Scriptlets:N0} page fixes" : AdEngine.Loaded ? "Uses a short built-in list. With Brave installed and opened once, its full lists are used instead" : "Loading Brave's filter lists";
         sb.Append($"<div class='set'><span>Block ads and trackers<small>{ads}</small></span><span>{Btn(p.AdBlock ? "On" : "Off", "toggleads", p.AdBlock)}</span></div>");
         sb.Append("<div class='set'><span>Search with</span><span>" + string.Join("", new[] { "Google", "Bing", "DuckDuckGo", "Brave Search" }.Select(s => Btn(s, "search:" + s, p.Search == s))) + "</span></div>");
         sb.Append($"<div class='set'><span>Page zoom<small>How big pages are drawn</small></span><span>{string.Join("", new[] { 1.0, 1.25, 1.5, 1.75 }.Select(z => Btn($"{z * 100:0}%", FormattableString.Invariant($"zoom:{z}"), Math.Abs(p.Zoom - z) < 0.01)))}</span></div>");
-        sb.Append($"<div class='set'><span>Music from chat<small>{H(p.MusicFolder)}</small></span><span>{Btn("Open player", "music")}</span></div>");
+        if (BrowserForm.HasPlayer) sb.Append($"<div class='set'><span>Music from chat<small>{H(p.MusicFolder)}</small></span><span>{Btn("Open player", "music")}</span></div>");
         sb.Append($"<div class='set'><span>Sign-ins and site data<small>Clearing signs you out of every site</small></span><span>{Btn("Clear cookies and cache", "clearcookies")}</span></div>");
         sb.Append($"<div class='set'><span>History</span><span>{Btn("Clear all history", "clearhistory")}</span></div>");
         return Page("Settings", sb.Append(Guide(("A", "Change"), ("B", "Back"), ("LB RB", "Switch tab"), ("Menu", "Menu"))).ToString());

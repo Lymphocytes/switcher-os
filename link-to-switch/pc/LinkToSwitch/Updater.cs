@@ -27,6 +27,7 @@ internal static class Updater
     public static void Start()
     {
         Task.Run(() => { try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }); // what the last update left
+        _mark = new(_ => Program.Ui(Mark), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         if (WithSwitcher) { Status = "New versions come with Switcher OS's updates"; return; }
         _look = new(_ => { if (Settings.Now.AutoUpdate) _ = Look(); }, null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(12));
         _put = new(_ => Program.Ui(() => { if (Ready != null && Settings.Now.AutoUpdate && Quiet) Put(false); }), null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1));
@@ -34,7 +35,17 @@ internal static class Updater
     static void Say(string s) { Status = s; Program.Ui(Hub.Touch); }
 
     /// <summary>Nothing here is in use: no window, no call, no sound, no phone as a controller, no file on its way, and nobody at the PC for two minutes.</summary>
-    static bool Quiet => Tray.Main is not { Visible: true } && Hub.Phones.All(p => p.Call == null && !Input_.PadOn(p)) && !Sounds.InUse && !Hub.Host.Pairing.Open && !Hub.Moving && Idle.Ms > 120_000;
+    static bool Quiet => !InUse && Idle.Ms > 120_000;
+    static bool InUse => Tray.Main is { Visible: true } || Hub.Phones.Any(p => p.Call != null || Input_.PadOn(p)) || Sounds.InUse || Hub.Host.Pairing.Open || Hub.Moving;
+
+    static System.Threading.Timer? _mark; static Mutex? _inUse;
+    /// <summary>Switcher OS's updates close this program too. They wait for as long as this name exists.</summary>
+    static void Mark()
+    {
+        bool now = InUse;
+        if (now && _inUse == null) try { _inUse = new Mutex(false, @"Local\LinkToSwitch.InUse"); } catch (Exception e) { Program.Log("in use: " + e.GetType().Name); }
+        if (!now) { _inUse?.Dispose(); _inUse = null; }
+    }
 
     /// <summary>Asks GitHub, and downloads a newer version when there is one.</summary>
     public static async Task Look()
@@ -52,7 +63,10 @@ internal static class Updater
             using (var r = await http.GetAsync(best.Url, HttpCompletionOption.ResponseHeadersRead))
             {
                 r.EnsureSuccessStatusCode(); await using var from = await r.Content.ReadAsStreamAsync(); await using var to = File.Create(part);
-                var b = new byte[81920]; long n = 0; int k; while ((k = await from.ReadAsync(b)) > 0) { if ((n += k) > best.Size) throw new InvalidDataException("size"); await to.WriteAsync(b.AsMemory(0, k)); }
+                var b = new byte[81920]; long n = 0; int k;
+                // the time limit above ends when the file starts to arrive: a connection that goes silent after that would keep this waiting for good
+                async Task<int> Next() { using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)); return await from.ReadAsync(b, stop.Token); }
+                while ((k = await Next()) > 0) { if ((n += k) > best.Size) throw new InvalidDataException("size"); await to.WriteAsync(b.AsMemory(0, k)); }
             }
             if (new FileInfo(part).Length != best.Size || Hash(part) != best.Sha256) { File.Delete(part); Say("The download didn't match, so it was thrown away"); Program.Log("update: checksum"); return; }
             File.Move(part, Zip, true); _hash = best.Sha256; _size = best.Size; Ready = best.Version;

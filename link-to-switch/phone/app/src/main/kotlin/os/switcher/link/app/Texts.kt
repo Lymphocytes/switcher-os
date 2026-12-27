@@ -110,7 +110,8 @@ object Texts {
         val l = ArrayList<Msg>()
         r.query(CallLog.Calls.CONTENT_URI, arrayOf("number", "date", "duration", "type"), null, null, "date DESC")?.use { c ->
             while (c.moveToNext() && l.size < max) { val n = c.getString(0).orEmpty()
-                l += item("number" to n, "name" to if (n.isEmpty()) "Private number" else shown(n), "known" to who(n).first.isNotEmpty(), "face" to who(n).second.isNotEmpty(), "time" to c.getLong(1), "secs" to c.getLong(2), "kind" to when (c.getInt(3)) { 1 -> "in"; 2 -> "out"; 5 -> "declined"; else -> "missed" }) }
+                l += item("number" to n, "name" to if (n.isEmpty()) "Private number" else shown(n), "known" to who(n).first.isNotEmpty(), "face" to who(n).second.isNotEmpty(), "time" to c.getLong(1), "secs" to c.getLong(2), "kind" to when (c.getInt(3)) { CallLog.Calls.INCOMING_TYPE -> "in"; CallLog.Calls.OUTGOING_TYPE -> "out"; CallLog.Calls.VOICEMAIL_TYPE -> "voicemail"; CallLog.Calls.REJECTED_TYPE -> "declined"
+                    CallLog.Calls.BLOCKED_TYPE -> "blocked"; CallLog.Calls.ANSWERED_EXTERNALLY_TYPE -> "elsewhere"; else -> "missed" }) }
         }
         return item("list" to l)
     }

@@ -91,15 +91,16 @@ internal sealed partial class SettingsHub
         var list = new List<Item>();
         string dev = m.Device;
         var st = DisplayApi.State(dev);
-        float? bright = m.Primary ? DisplayApi.Brightness() : null;
+        float? bright = DisplayApi.Brightness(dev);
         if (bright != null)
         {
             float b = bright.Value;
-            list.Add(Slider("Brightness", () => b, d => { b = Math.Clamp(b + d * 0.05f, 0, 1); DisplayApi.SetBrightness(b); }, () => $"{b * 100:0}%"));
+            list.Add(Slider("Brightness", () => b, d => { b = Math.Clamp(b + d * 0.05f, 0, 1); DisplayApi.SetBrightness(b, dev); }, () => $"{b * 100:0}%"));
         }
         var res = DisplayApi.Resolutions(dev);
         int ri = res.FindIndex(r => r.W == st.W && r.H == st.H);
-        var resNames = res.Select((r, i) => $"{r.W} × {r.H}" + (i == 0 ? " (recommended)" : "")).ToArray();
+        var best = DisplayApi.Native(m);
+        var resNames = res.Select(r => $"{r.W} × {r.H}" + (r == best ? " (recommended)" : "")).ToArray();
         list.Add(Pick("Resolution", resNames, ri, i =>
         {
             var before = DisplayApi.State(dev);
@@ -153,9 +154,13 @@ internal sealed partial class SettingsHub
             var c = _engine.Config;
             var list = new List<Item> { Header("Output") };
             var outs = AudioApi.Devices(true);
-            list.Add(Pick("Play sound through", outs.Select(d => d.Name).ToArray(), outs.FindIndex(d => d.IsDefault), i => { if (!AudioApi.SetDefault(outs[i].Id)) Toast("Windows refused that"); }));
-            list.Add(Slider("Volume", () => AudioApi.GetVolume(true), d => AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.04f), () => $"{AudioApi.GetVolume(true) * 100:0}%"));
-            list.Add(Toggle("Mute", () => AudioApi.GetMute(true), on => AudioApi.SetMute(true, on)));
+            if (outs.Count == 0) list.Add(Info("Speakers or headphones", "None plugged in"));
+            else
+            {
+                list.Add(Pick("Play sound through", outs.Select(d => d.Name).ToArray(), outs.FindIndex(d => d.IsDefault), i => { if (!AudioApi.SetDefault(outs[i].Id)) Toast("Windows refused that"); }));
+                list.Add(Slider("Volume", () => AudioApi.GetVolume(true), d => AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.04f), () => $"{AudioApi.GetVolume(true) * 100:0}%"));
+                list.Add(Toggle("Mute", () => AudioApi.GetMute(true), on => AudioApi.SetMute(true, on)));
+            }
             var ins = AudioApi.Devices(false);
             list.Add(Header("Microphone"));
             if (ins.Count == 0) list.Add(Info("Microphone", "None plugged in"));
@@ -176,21 +181,31 @@ internal sealed partial class SettingsHub
         },
     };
 
-    Page MixerPage() => new()
+    Page MixerPage()
     {
+        var order = new List<uint>(); // apps keep their place: a browser's name changes with every page it shows
+        List<AudioApi.AppVolume> Apps()
+        {
+            var apps = AudioApi.Apps();
+            order.AddRange(apps.Select(a => a.Pid).Where(p => !order.Contains(p)).ToList());
+            return apps.OrderBy(a => order.IndexOf(a.Pid)).ToList();
+        }
+        return new()
+        {
         Title = "Volume for each app", Live = true, Empty = "No apps are playing sound right now",
-        Build = () => AudioApi.Apps().Select(a =>
+        Build = () => Apps().Select(a =>
         {
             uint pid = a.Pid;
             return new Item
             {
-                Title = a.Name, Sub = "Left and right change it, A mutes",
+                Title = a.Name, Id = "app " + pid, Sub = "Left and right change it, A mutes",
                 Level = () => AudioApi.AppGet(pid), Adjust = d => AudioApi.AppSet(pid, AudioApi.AppGet(pid) + d * 0.05f),
                 Value = () => a.Muted ? "Muted" : $"{AudioApi.AppGet(pid) * 100:0}%",
                 Run = () => AudioApi.AppMute(pid, !a.Muted),
             };
         }).ToList(),
-    };
+        };
+    }
 
     // ================================================================== Network & internet
 
@@ -216,7 +231,9 @@ internal sealed partial class SettingsHub
             if (radios.Count > 0)
             {
                 bool airplane = radios.All(r => !r.On);
-                list.Add(Toggle("Airplane mode", () => airplane, on => RadioApi.Set("*", !on), "Turns off Wi-Fi and Bluetooth", async: true));
+                var sw = Toggle("Airplane mode", () => airplane, on => RadioApi.Set("*", !on), "Turns off Wi-Fi and Bluetooth", async: true);
+                sw.Sure = on => on ? LosesController("Turn airplane mode on?", "Turn it on") : null;
+                list.Add(sw);
             }
             list.Add(Header("More"));
             list.Add(Ext("Network connections", "ncpa.cpl", "Adapters, IP settings (keyboard & mouse)"));
@@ -254,6 +271,7 @@ internal sealed partial class SettingsHub
                         Build = () =>
                         {
                             var l = new List<Item>();
+                            net = NetApi.Latest(net); // this page is built again after connecting
                             if (net.Connected) l.Add(new Item { Title = "Disconnect", Run = () => Work("Disconnecting…", () => { NetApi.Disconnect(); return "Disconnected"; }) });
                             else l.Add(new Item
                             {
@@ -261,10 +279,10 @@ internal sealed partial class SettingsHub
                                 Run = () =>
                                 {
                                     if (net.Known || net.Auth.StartsWith("Open", StringComparison.OrdinalIgnoreCase)) Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, null));
-                                    else Ask($"Password for {net.Ssid}", "", pw => Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, pw)));
+                                    else Ask($"Password for {net.Ssid}", "", pw => Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, pw)), capital: false);
                                 },
                             });
-                            if (net.Known) l.Add(new Item { Title = "Forget this network", Sub = "You'll need the password again", Danger = true, Run = () => { NetApi.Forget(net.Ssid); Pop(); Toast($"Forgot {net.Ssid}"); } });
+                            if (net.Known) l.Add(new Item { Title = "Forget this network", Sub = "You'll need the password again", Danger = true, Run = () => { Pop(); Work($"Forgetting {net.Ssid}…", () => { NetApi.Forget(net.Ssid); return $"Forgot {net.Ssid}"; }); } });
                             l.Add(Info("Signal", $"{net.Signal}%"));
                             l.Add(Info("Security", net.Auth));
                             return l;
@@ -289,7 +307,9 @@ internal sealed partial class SettingsHub
             if (bt == null) list.Add(Info("Bluetooth", "Not available on this PC"));
             else
             {
-                list.Add(Toggle("Bluetooth", () => bt.On, on => RadioApi.Set("Bluetooth", on), async: true));
+                var sw = Toggle("Bluetooth", () => bt.On, on => RadioApi.Set("Bluetooth", on), async: true);
+                sw.Sure = on => on ? null : LosesController("Turn Bluetooth off?", "Turn it off");
+                list.Add(sw);
                 list.Add(new Item { Title = "Add a device", Sub = "Headphones, controllers, speakers. Put it in pairing mode first", Glyph = Theme.GlyphAdd, Open = NearbyPage });
                 var paired = BtApi.Paired();
                 if (paired.Count > 0) list.Add(Header("Your devices"));
@@ -331,12 +351,17 @@ internal sealed partial class SettingsHub
         },
     };
 
+    /// <summary>The question before Bluetooth goes off, when that would leave you without the controller you're holding.</summary>
+    (string, string, string)? LosesController(string title, string yes) =>
+        _engine.ActiveNeedsBluetooth ? (title, "Your controller uses it, so you'd need a mouse or keyboard to go on", yes) : null;
+
     Page PrintersPage() => new()
     {
         Title = "Printers", Slow = true, Empty = "No printers on this PC",
         Build = () =>
         {
             var list = new List<Item>();
+            if (WindowsParts.IsOff("print")) { list.Add(Info("Printing is off in game mode", "", "To keep it on, turn off Printing under Personalisation, Windows in game mode")); return list; }
             var o = Sys.Ps("Get-CimInstance Win32_Printer | ForEach-Object { \"P`t$($_.Name)`t$($_.Default)`t$($_.WorkOffline)`t$($_.PrinterStatus)\" }", 30000);
             foreach (var line in o.Split('\n').Where(l => l.StartsWith("P\t")))
             {
@@ -421,11 +446,15 @@ internal sealed partial class SettingsHub
             };
             var plans = PowerApi.Plans();
             if (plans.Count > 1) list.Add(Pick("Power plan", plans.Select(p => p.Name).ToArray(), plans.FindIndex(p => p.Active), i => PowerApi.SetPlan(plans[i].Guid), async: true));
-            var names = PowerApi.Timeouts.Select(PowerApi.TimeoutName).ToArray();
-            int Near(int v) { int i = Array.IndexOf(PowerApi.Timeouts, v); return i >= 0 ? i : -1; }
-            int mon = PowerApi.Get("SUB_VIDEO", "VIDEOIDLE"), sleep = PowerApi.Get("SUB_SLEEP", "STANDBYIDLE");
-            list.Add(Pick("Turn off the screen after", names, Near(mon), i => PowerApi.Set("SUB_VIDEO", "VIDEOIDLE", PowerApi.Timeouts[i]), async: true));
-            list.Add(Pick("Sleep after", names, Near(sleep), i => PowerApi.Set("SUB_SLEEP", "STANDBYIDLE", PowerApi.Timeouts[i]), async: true));
+            Item After(string title, string sub, string setting)
+            {
+                int now = PowerApi.Get(sub, setting);
+                // a time set somewhere else is on the list as well, in its place
+                var times = PowerApi.Timeouts.Append(now).Where(t => t >= 0).Distinct().OrderBy(t => t == 0 ? int.MaxValue : t).ToArray();
+                return Pick(title, times.Select(PowerApi.TimeoutName).ToArray(), Array.IndexOf(times, now), i => PowerApi.Set(sub, setting, times[i]), async: true);
+            }
+            list.Add(After("Turn off the screen after", "SUB_VIDEO", "VIDEOIDLE"));
+            list.Add(After("Sleep after", "SUB_SLEEP", "STANDBYIDLE"));
             string[] btn = { "Do nothing", "Sleep", "Hibernate", "Shut down", "Turn off the screen" };
             list.Add(Pick("Power button", btn, PowerApi.Get("SUB_BUTTONS", "PBUTTONACTION"), i => PowerApi.Set("SUB_BUTTONS", "PBUTTONACTION", i), "What the PC's power button does", async: true));
             list.Add(Toggle("Hibernate", () => PowerApi.HibernateOn, on => Sys.Run("powercfg.exe", "/hibernate " + (on ? "on" : "off")), "Saves everything to disk and powers off", async: true));
@@ -624,7 +653,7 @@ internal sealed partial class SettingsHub
                     Sys.Run("net.exe", "stop w32time"); Sys.Run("net.exe", "start w32time");
                     if (on) Sys.Run("w32tm.exe", "/resync /force");
                 }, async: true),
-                new() { Title = "Sync the clock now", Async = true, Busy = "Syncing the clock…", Run = () => { Sys.Run("net.exe", "start w32time"); Sys.Run("w32tm.exe", "/resync /force"); } },
+                new() { Title = "Sync the clock now", Run = () => Work("Syncing the clock…", () => { Sys.Run("net.exe", "start w32time"); return Sys.Worked("w32tm.exe", "/resync /force") ? "The clock is right now" : "Couldn't sync the clock. See if the internet works, then try again."; }) },
                 Toggle("Set the time zone automatically", () => Sys.RegInt(TZA, "Start", 4) == 3, on => Sys.RegSet(TZA, "Start", on ? 3 : 4)),
                 Pick("Time zone", zones.Select(z => z.DisplayName).ToArray(), zi, i => { Sys.Run("tzutil.exe", $"/s \"{zones[i].Id}\""); TimeZoneInfo.ClearCachedData(); }),
                 Toggle("24-hour clock", () => (Sys.RegStr(INTL, "sShortTime") ?? "").Contains('H'), on =>
@@ -665,7 +694,8 @@ internal sealed partial class SettingsHub
         {
             var c = _engine.Config;
             const string GB = @"HKCU\Software\Microsoft\GameBar";
-            return new List<Item>
+            bool amd = SC2Switcher.Shell.Capture.HasAmd;
+            var list = new List<Item>
             {
                 Header("Captures"),
                 Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y to save the last moments"),
@@ -692,6 +722,13 @@ internal sealed partial class SettingsHub
                     "Off saves performance; AMD's Instant Replay does this instead"),
                 Win("More Game Bar settings", "gaming-gamebar"),
             };
+            if (!amd)
+            {
+                // recording is AMD Software's: say so instead of sending it keys it isn't there to hear
+                list.RemoveAll(i => i.Title is "Start or stop recording" or "Take a screenshot" or "AMD recording settings");
+                list.Insert(2, Info("Recording and screenshots", "Not available", "They need AMD Software, which isn't on this PC"));
+            }
+            return list;
         },
     };
 
@@ -705,7 +742,14 @@ internal sealed partial class SettingsHub
             const string ACC = @"HKCU\Software\Microsoft\Accessibility", CF = @"HKCU\Software\Microsoft\ColorFiltering";
             int text = Sys.RegInt(ACC, "TextScaleFactor", 100);
             string[] filters = { "Greyscale", "Inverted", "Greyscale inverted", "Red-green (green weak)", "Red-green (red weak)", "Blue-yellow" };
-            bool narrator = Process.GetProcessesByName("Narrator").Length > 0, magnifier = Process.GetProcessesByName("Magnify").Length > 0;
+            // These take a moment to start or stop: until then the switch shows what was asked for, then what's really so.
+            Item Settling(string title, Func<bool> real, Action<bool> set, string sub = "") => Toggle(title, () => _asked.TryGetValue(title, out var a) && Environment.TickCount64 < a.Until ? a.On : real(), on =>
+            {
+                set(on);
+                _asked[title] = (on, Environment.TickCount64 + 4000);
+                Task.Delay(4200).ContinueWith(_ => Later(() => { if (Top?.Title == "Accessibility") Reload(); }));
+            }, sub);
+            static bool Running(string exe) { var all = Process.GetProcessesByName(exe); foreach (var p in all) p.Dispose(); return all.Length > 0; }
             return new List<Item>
             {
                 Header("Vision"),
@@ -714,9 +758,9 @@ internal sealed partial class SettingsHub
                 Toggle("Transparency effects", () => Sys.RegBool(CU + @"\Themes\Personalize", "EnableTransparency", true), on => { Sys.RegSetBool(CU + @"\Themes\Personalize", "EnableTransparency", on); Sys.Broadcast("ImmersiveColorSet"); }),
                 Toggle("Always show scrollbars", () => Sys.RegInt(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", 1) == 0, on => { Sys.RegSet(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", on ? 0 : 1); Sys.Broadcast(); }),
                 Toggle("High contrast", () => A11yApi.HighContrast, A11yApi.SetHighContrast, "Very strong colours for easier reading"),
-                Toggle("Colour filters", () => Sys.RegBool(CF, "Active", false), on => { if (Sys.RegBool(CF, "Active", false) != on) ToggleColorFilter(); }),
+                Settling("Colour filters", () => Sys.RegBool(CF, "Active", false), on => { if (Sys.RegBool(CF, "Active", false) != on) ToggleColorFilter(); }),
                 Pick("Colour filter", filters, Sys.RegInt(CF, "FilterType", 0), i => { Sys.RegSet(CF, "FilterType", i); if (Sys.RegBool(CF, "Active", false)) { ToggleColorFilter(); Thread.Sleep(300); ToggleColorFilter(); } }),
-                Toggle("Magnifier", () => magnifier, on => { if (on) Sys.Open("magnify.exe"); else foreach (var p in Process.GetProcessesByName("Magnify")) using (p) try { p.Kill(); } catch { } }, "Zooms in on part of the screen"),
+                Settling("Magnifier", () => Running("Magnify"), on => { if (on) Sys.Open("magnify.exe"); else foreach (var p in Process.GetProcessesByName("Magnify")) using (p) try { p.Kill(); } catch { } }, "Zooms in on part of the screen"),
                 Header("Hearing"),
                 Toggle("Mono audio", () => Sys.RegBool(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", false), on => Sys.RegSetBool(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", on)),
                 Win("Captions", "easeofaccess-closedcaptioning"),
@@ -725,11 +769,13 @@ internal sealed partial class SettingsHub
                 Toggle("Filter keys shortcut", () => A11yApi.FilterShortcut, A11yApi.SetFilterShortcut, "Holding right Shift for 8 seconds"),
                 Toggle("Toggle keys shortcut", () => A11yApi.Shortcut(0x34), on => A11yApi.SetShortcut(0x34, 0x35, on), "Holding Num Lock for 5 seconds"),
                 Header("Narrator"),
-                Toggle("Narrator", () => narrator, on => { if (on) Sys.Open("narrator.exe"); else foreach (var p in Process.GetProcessesByName("Narrator")) using (p) try { p.Kill(); } catch { } }, "Reads the screen aloud"),
+                Settling("Narrator", () => Running("Narrator"), on => { if (on) Sys.Open("narrator.exe"); else foreach (var p in Process.GetProcessesByName("Narrator")) using (p) try { p.Kill(); } catch { } }, "Reads the screen aloud"),
                 Win("More accessibility settings", "easeofaccess"),
             };
         },
     };
+
+    readonly Dictionary<string, (bool On, long Until)> _asked = new();
 
     /// <summary>Windows' own colour-filter shortcut (Win+Ctrl+C), turned on first.</summary>
     static void ToggleColorFilter()
@@ -761,11 +807,10 @@ internal sealed partial class SettingsHub
             if (dp != null && dp.Length >= 4)
             {
                 list.Add(Info("Virus protection", dp[1] == "True" ? "On" : "Off", $"Definitions {dp[2]}, last scan {dp[3]}"));
-                list.Add(new Item { Title = "Quick scan", Sub = "Takes a few minutes", Async = true, Busy = "Scanning… you can keep using the PC", Run = () => Sys.Run(mp, "-Scan -ScanType 1", 30 * 60000) });
-                list.Add(new Item { Title = "Update virus definitions", Async = true, Busy = "Updating definitions…", Run = () => Sys.Run(mp, "-SignatureUpdate", 10 * 60000) });
+                list.Add(new Item { Title = "Quick scan", Sub = "Takes a few minutes", Run = () => Work("Scanning… you can keep using the PC", () => Sys.Worked(mp, "-Scan -ScanType 1", 30 * 60000) ? "The scan is done. Nothing needs your attention" : "The scan found something or didn't finish. Open Windows Security to see") });
+                list.Add(new Item { Title = "Update virus definitions", Run = () => Work("Updating definitions…", () => Sys.Worked(mp, "-SignatureUpdate", 10 * 60000) ? "Virus definitions are up to date" : "Couldn't update the definitions. See if the internet works, then try again.") });
             }
-            var fw = Sys.Run("netsh.exe", "advfirewall show allprofiles state");
-            int fwOn = System.Text.RegularExpressions.Regex.Matches(fw, @"State\s+ON", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+            int fwOn = FirewallApi.On();
             list.Add(Info("Firewall", fwOn >= 3 ? "On" : fwOn > 0 ? "Partly on" : "Off"));
             list.Add(Ext("Open Windows Security", "windowsdefender:", "Full controls (keyboard & mouse)"));
             list.Add(Header("What apps can use"));
@@ -846,9 +891,9 @@ internal sealed partial class SettingsHub
             new() { Title = "Device name", Value = () => Environment.MachineName, Sub = "Pick it to rename",
                 Run = () => Ask("New name for this PC", Environment.MachineName, name =>
                 {
-                    name = new string(name.Where(ch => char.IsLetterOrDigit(ch) || ch == '-').ToArray());
-                    if (name.Length == 0 || name.Length > 15) { Toast("Use 1 to 15 letters, numbers or -"); return; }
-                    Work("Renaming…", () => Sys.Ps($"Rename-Computer -NewName '{name}' -Force -ErrorAction Stop; 'OK'", 60000).Contains("OK") ? "Renamed. Restart to finish" : "Windows refused that name");
+                    name = name.Trim();
+                    if (name.Length is 0 or > 15 || name.Any(ch => !char.IsLetterOrDigit(ch) && ch != '-')) { Toast("Use 1 to 15 letters, numbers or -, without spaces"); return; }
+                    Work("Renaming…", () => UninstallRule.Said(Sys.Ps($"Rename-Computer -NewName '{name}' -Force -ErrorAction Stop; 'OK'", 60000), "OK") ? "Renamed. Restart to finish" : "Windows refused that name");
                 }) },
             Info("Processor", AboutApi.Cpu),
             Info("Memory", AboutApi.Ram),
@@ -889,7 +934,7 @@ internal sealed partial class SettingsHub
             return new List<Item>
             {
                 new() { Title = "Controller settings", Sub = "Profiles, buttons, modes", Run = _openControllerSettings },
-                Toggle("Controller cursor in Brave", () => c.BraveCursor, on => { c.BraveCursor = on; c.Save(); }, "Xbox-style cursor: left stick moves, right stick scrolls, A clicks"),
+                Toggle("Controller cursor in the browser", () => c.BraveCursor, on => { c.BraveCursor = on; c.Save(); }, "Xbox-style cursor: left stick moves, right stick scrolls, A clicks"),
                 Toggle("Hide the mouse pointer", () => c.HidePointer, on => { c.HidePointer = on; c.Save(); _engine.UpdatePointer(); }, "Only show it in Keyboard & mouse mode"),
                 Toggle("Use as Windows shell", () => c.ShellMode, on => ShellMode.SetEnabled?.Invoke(on), "Home replaces the taskbar and Start"),
             };

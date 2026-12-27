@@ -1,4 +1,9 @@
 // The parts of Windows, the virtual pad driver and the controllers that Engine talks to, pretended.
+namespace SC2Switcher
+{
+    /// <summary>The engine only asks it whether to stay silent after an update.</summary>
+    internal static class Updater { public static bool JustUpdated => false; }
+}
 namespace System.Windows.Forms
 {
     public enum Keys { None = 0, Back = 8, Tab = 9, Enter = 13, Escape = 27, Space = 32, Left = 37, Up = 38, Right = 39, Down = 40, A = 65, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, LWin = 0x5B, LShiftKey = 0xA0, RShiftKey, LControlKey, RControlKey, LMenu }
@@ -95,7 +100,7 @@ namespace SC2Switcher.Native
         static void Set(string k, bool down) { lock (Held) { if (down) Held.Add(k); else Held.Remove(k); Log.Add(k + (down ? " down" : " up")); } }
         public static void Key(ushort vk, bool down) => Set(((System.Windows.Forms.Keys)vk).ToString(), down);
         public static void MouseButton(int b, bool down) => Set("mouse" + b, down);
-        public static void MouseMove(int x, int y) { }
+        public static int Moves; public static void MouseMove(int x, int y) { if (x != 0 || y != 0) Moves++; }
         public static void Wheel(int a, bool horizontal = false) { }
     }
     static class Win
@@ -142,7 +147,7 @@ namespace SC2Switcher.Controller
     class SwitchProPad : FakePad { }
     class XusbPad : FakePad { }
     class XInputPad : FakePad { }
-    class GenericHidPad : FakePad { public static Func<string, Dictionary<string, string>> MapFor; public string ModelKey = ""; }
+    class GenericHidPad : FakePad { public static Func<string, Dictionary<string, string>> MapFor; public string ModelKey = ""; public static bool ParseAxis(string s, out ushort u, out int sign, out double rest) { u = 48; sign = 1; rest = 0; return true; } }
     class XInputPads : IDisposable { public static volatile int OwnSlot; public static volatile bool VirtualActive; public static long CreatingUntil; public XInputPads(Action<IPad> a) { } public void Dispose() { } }
     class XusbPads : IDisposable { public static Action<IPad> Add; public static int Unreadable, Readable; public static string LastError; public XusbPads(Action<IPad> a) { Add = a; } public void Dispose() { } }
     static class GameInputShare { public static void Start() { } public static void Stop() { } }

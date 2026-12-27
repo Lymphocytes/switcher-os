@@ -89,7 +89,7 @@ public sealed class LinkHost : IDisposable
             switch (ch)
             {
                 case "data": c.ReceiveTimeout = 0; ps.DataLoop(w); break;
-                case "job": c.ReceiveTimeout = 60000; c.SendTimeout = 60000; if (ps.TakeJob(hello.Str("job"), w)) w = null; break; // its new owner closes it
+                case "job": c.ReceiveTimeout = ps.CanBeStill(hello.Str("job")) ? 0 : 60000; c.SendTimeout = 60000; if (ps.TakeJob(hello.Str("job"), w)) w = null; break; // its new owner closes it
                 case "put": c.ReceiveTimeout = 60000; if (Incoming != null) { Incoming(ps, hello, w); } break;
             }
         }
@@ -109,14 +109,14 @@ public sealed class LinkHost : IDisposable
         Finish(w, h);
     }
 
-    void Finish(Wire w, JsonObject h)
+    void Finish(Wire w, JsonObject h, Task? hungUp = null)
     {
         var (d, key) = Devices.Add(h.Str("id"), Clean(h.Str("name", "Phone"), 60), Clean(h.Str("model"), 60));
         w.Write(new JsonObject { ["t"] = "paired", ["key"] = key, ["pc"] = Devices.Identity.PcId, ["name"] = PcName });
         List<PhoneSession> old; lock (_lock) old = _sessions.Where(s => s.Device.Id == d.Id).ToList();
         foreach (var s in old) s.Dispose();
         Paired?.Invoke(d);
-        try { w.Read(16); } catch { } // the phone hangs up when it has saved the key
+        if (hungUp != null) hungUp.Wait(15000); else try { w.Read(16); } catch { } // the phone hangs up when it has saved the key
     }
 
     readonly SemaphoreSlim _asking = new(1);
@@ -137,9 +137,13 @@ public sealed class LinkHost : IDisposable
             bool there;
             try { there = w.ReadJson(4096).Str("t") == "yes"; } catch { cts.Cancel(); throw; }
             if (!there) { cts.Cancel(); No(w, "phone said no"); return; }
-            if (!here.GetAwaiter().GetResult() || !Pairing.Open) { No(w, "pc said no"); return; }
+            // The phone says nothing more now, so when this ends it has gone, and there's nothing left to agree to.
+            var left = Task.Run(() => { try { w.Read(16); } catch { } });
+            if (Task.WaitAny(here, left) == 1) { cts.Cancel(); throw new IOException("the phone left while pairing"); }
+            // Whoever compared the numbers and said yes meant it, also when the page with the code was closed meanwhile.
+            if (!here.GetAwaiter().GetResult()) { No(w, "pc said no"); return; }
             Pairing.End();
-            Finish(w, h);
+            Finish(w, h, left);
         }
         catch (OperationCanceledException) { No(w, "timeout"); }
         finally { _asking.Release(); }
@@ -201,7 +205,7 @@ public static class Addresses
             {
                 if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 var text = (n.Name + " " + n.Description).ToLowerInvariant();
-                bool odd = Not.Any(text.Contains);
+                bool odd = Not.Any(text.Contains) && !text.Contains("wi-fi direct virtual"); // that one is the PC's own hotspot
                 var p = n.GetIPProperties();
                 bool gate = p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
                 foreach (var u in p.UnicastAddresses)

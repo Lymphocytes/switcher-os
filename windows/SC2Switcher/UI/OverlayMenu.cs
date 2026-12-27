@@ -137,9 +137,12 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     internal static string? ModeFor(Engine engine) => engine.ModeTarget is not { } exe ? null : exe.ToLowerInvariant() switch
     {
         "explorer" => "the Windows desktop and File Explorer",
-        "applicationframehost" => "Store apps", "wsaclient" => "Android apps", // Windows runs all of them in one program
+        var e when Shared(e) is { } all => all,
         _ => FrontApp()?.Item2 ?? exe,
     };
+    /// <summary>Windows runs all Store apps in one program, and all Android apps in another. Settings are kept by program, so those apps share them.</summary>
+    static string? Shared(string exe) => exe.ToLowerInvariant() switch { "applicationframehost" => "Store apps", "wsaclient" => "Android apps", _ => null };
+
     internal static string ModeForText(string? name) => name != null ? "For " + name : "For apps that don't have their own mode";
 
     static (IntPtr, string, string)? Describe(IntPtr h)
@@ -157,7 +160,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             using var p = System.Diagnostics.Process.GetProcessById((int)pid);
             name = p.ProcessName;
             if (name is "TextInputHost" or "ShellExperienceHost" or "SearchHost" or "StartMenuExperienceHost") return null;
-            try { var d = p.MainModule?.FileVersionInfo.FileDescription; if (!string.IsNullOrWhiteSpace(d)) name = d!; } catch { }
+            // Store and Android apps are shown by a program of Windows': their window says which app it is.
+            if (Shared(name) != null && title.Length > 0) name = title.ToString();
+            else try { var d = p.MainModule?.FileVersionInfo.FileDescription; if (!string.IsNullOrWhiteSpace(d)) name = d!; } catch { }
         }
         catch { return null; }
         return (h, name, title.ToString());
@@ -179,7 +184,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row
             {
                 Glyph = "\uE8BB", Title = "Close " + t.Name, Sub = t.Title.Length > 0 && t.Title != t.Name ? t.Title : "The window you were in",
-                Run = () => { HideMenu(); SC2Switcher.Shell.Foreground.CloseApp(t.Hwnd, t.Name, Osd.Show); }, ALabel = "Close",
+                Run = () => { HideMenu(); SC2Switcher.Shell.Foreground.CloseApp(t.Hwnd, t.Name, Osd.Show, _engine.Config, "choose Close again"); }, ALabel = "Close",
             });
             if (ExeOf(t.Hwnd) is { } atExe)
                 l.Add(new Row
@@ -188,7 +193,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                     SubF = () => (game ? "" : "Full screen, side by side, minimize. ") + AppSummary(atExe, game),
                     Run = () => Page("app"),
                 });
-            l.Add(new Row { Glyph = Theme.GlyphKeyboard, Title = "Keyboard", Sub = "Type into " + t.Name, Run = () => { HideMenu(); OpenKeyboard(); } });
+            l.Add(new Row { Glyph = Theme.GlyphKeyboard, Title = "Keyboard", Sub = "Type into " + t.Name, Run = () => { HideMenu(); if (SC2Switcher.Native.Win.GetForegroundWindow() != t.Hwnd) SC2Switcher.Shell.Foreground.SwitchTo(t.Hwnd); OpenKeyboard(); } }); // opened from Home: back to the app first
         }
         if (SteamDisplay.Installed && (SteamDisplay.Waiting || _target is { } st && SC2Switcher.Shell.WindowFit.IsGameWindow(st.Hwnd)))
             l.Add(new Row { Glyph = "\uE9D9", Title = "Performance overlay ›", SubF = () => "Steam: " + SteamDisplay.Summary, Run = () => Page("perf") });
@@ -199,7 +204,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 Run = () => { HideMenu(); SC2Switcher.Shell.ModePopup.Instance?.ShowPopup(); } });
         if (!IsGameMode()) l.Add(new Row { Glyph = "\uE7FC", Title = "Return to game mode", Sub = "Back to Home, without the taskbar", Run = () => { HideMenu(); SetGameMode(true); } });
         l.Add(new Row { Glyph = "\uE9E9", Title = "Quick settings ›", SubF = QuickSummary, Run = () => { QuickSettings.Refresh(); Page("quick"); } });
-        l.Add(new Row { Glyph = "\uE721", Title = "Search", Sub = "Apps, settings, files and the web", Run = () => { HideMenu(); SC2Switcher.Shell.ShellMode.OpenSearch?.Invoke(); } });
+        l.Add(new Row { Glyph = "\uE721", Title = "Search", Sub = "Games, apps, settings, files and the web", Run = () => { HideMenu(); SC2Switcher.Shell.ShellMode.OpenSearch?.Invoke(); } });
         l.Add(new Row { Glyph = "\uE80F", Title = "Home", Sub = "Your games, apps and what's open", Run = () => { HideMenu(); _openLibrary(); } });
         if (!PipOpen()) l.Add(new Row { Glyph = "\uE774", Title = "Web browser", Sub = "In a corner, on top of your game", Run = () => { HideMenu(); OpenPip(); } });
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
@@ -307,6 +312,15 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); return p.ProcessName; } catch { return null; }
     }
 
+    /// <summary>Whether an app is one that's never ended with its window, so the choice to keep it running means nothing.</summary>
+    static bool AlwaysRuns(IntPtr h, string exe)
+    {
+        SC2Switcher.Native.Win.GetWindowThreadProcessId(h, out uint pid);
+        string? path = null;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); path = p.MainModule?.FileName; } catch { }
+        return SC2Switcher.Shell.AppReaper.AlwaysRuns(exe, path);
+    }
+
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
     string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
@@ -349,12 +363,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         if (_target is not { } t || !IsWindow(t.Hwnd) || ExeOf(t.Hwnd) is not { } exe) { l.Add(I("\uE946", "That app has closed", "Open it again to change its settings")); return l; }
         var c = _engine.Config;
         bool game = SC2Switcher.Shell.WindowFit.IsGameWindow(t.Hwnd);
+        string whose = Shared(exe) is { } all ? "all " + all : t.Name;
         void Save() { c.Save(); _engine.ProfilesEdited(); Rebuild(); }
         void CycleMode(int d)
         {
             int i = Array.IndexOf(AppModeCycle, c.AppMode(exe));
             var next = AppModeCycle[(i + d + AppModeCycle.Length) % AppModeCycle.Length];
-            c.SetAppMode(exe, t.Name, next); Save();
+            c.SetAppMode(exe, Shared(exe) ?? t.Name, next); Save();
         }
         if (!game)
         {
@@ -365,13 +380,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row { Glyph = "\uE745", Title = "Side by side ›", Sub = "Next to another open window, or on half the screen", Run = () => Page("side") });
             l.Add(new Row { Glyph = "\uE921", Title = "Minimize", Sub = "It stays open in Recent Apps", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Minimize(t.Hwnd); } });
         }
-        l.Add(H(game ? t.Name : "Settings for " + t.Name));
+        l.Add(H(game ? t.Name : "Settings for " + whose));
         l.Add(new Row { Glyph = ModeGlyph(c.ModeFor(exe, game)), TextGlyph = IsTextGlyph(c.ModeFor(exe, game)), Title = "Controller mode", SubF = () => AppModeText(exe, game),
             Run = () => CycleMode(1), ALabel = "Next", Adjust = CycleMode });
         l.Add(new Row { Glyph = "\uE7FC", Title = "Sticks, triggers, gyro and buttons", Sub = "Its own copy of your controller settings",
             Run = () =>
             {
-                var prof = c.OwnProfile(exe, t.Name); c.Save(); _engine.ProfilesEdited();
+                var prof = c.OwnProfile(exe, Shared(exe) ?? t.Name); c.Save(); _engine.ProfilesEdited();
                 HideMenu(); OpenProfile(prof);
             } });
         if (game)
@@ -403,7 +418,8 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(Flip("\uE740", "Opens full screen", c.AppsFullScreen ? "Every time it opens, with no border" : "Off for every app in Settings, Personalisation", c.AppsNoFullScreen, true));
         }
         l.Add(Flip("\uE765", "Pop-up keyboard", "Opens when you pick one of its text boxes", c.AppsNoKeyboard, true));
-        l.Add(Flip("\uE7E8", "Keep running when you leave it", "Off: it's closed fully a few seconds after its window goes", c.AppsKeepRunning, false));
+        if (AlwaysRuns(t.Hwnd, exe)) l.Add(I("\uE7E8", "Keeps running when you leave it", "This app is never closed with its window"));
+        else l.Add(Flip("\uE7E8", "Keep running when you leave it", "Off: it's closed fully a few seconds after its window goes", c.AppsKeepRunning, false));
         return l;
     }
 
@@ -421,34 +437,46 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         return false;
     }
 
+    /// <summary>Turns the sound up or down, and on again if it was muted.</summary>
+    void Louder(int d)
+    {
+        AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.05f);
+        if (AudioApi.GetMute(true)) { AudioApi.SetMute(true, false); Rebuild(); }
+    }
+
+    static void ForDesktop() { if (!SC2Switcher.Shell.WindowsParts.Explorer.TrayThere) Osd.Show("Getting Windows ready. This takes a few seconds"); }
+
     List<Row> QuickRows()
     {
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
-        l.Add(new Row { Glyph = "\uE701", Title = "Wi-Fi", SubF = () => Devices.List.FirstOrDefault(d => d.Kind == "Wi-Fi" && d.Connected)?.Name ?? (QuickSettings.Wifi == true ? "Not connected" : "Off"),
+        bool noWifi = QuickSettings.Loaded && QuickSettings.Wifi == null, noBluetooth = QuickSettings.Loaded && QuickSettings.Bluetooth == null;
+        if (noWifi) l.Add(I("\uE701", "Wi-Fi", "Not available on this PC"));
+        else l.Add(new Row { Glyph = "\uE701", Title = "Wi-Fi", SubF = () => Devices.List.FirstOrDefault(d => d.Kind == "Wi-Fi" && d.Connected)?.Name ?? (QuickSettings.Wifi == true ? "Not connected" : "Off"),
             Chip = Chip(QuickSettings.Wifi), ALabel = QuickSettings.Wifi == true ? "Turn off" : "Turn on",
             Run = () => { if (QuickSettings.Wifi is bool w) { QuickSettings.Wifi = !w; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.WiFi, !w); Rebuild(); } },
             X = () => { HideMenu(); OpenWinSettings("Network"); }, XLabel = "Networks" });
-        l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = Devices.ConnectedCount > 0 ? $"{Devices.ConnectedCount} connected" : "No devices connected",
+        if (noBluetooth) l.Add(I("\uE702", "Bluetooth", "Not available on this PC"));
+        else l.Add(new Row { Glyph = "\uE702", Title = "Bluetooth", Sub = Devices.ConnectedCount > 0 ? $"{Devices.ConnectedCount} connected" : "No devices connected",
             Chip = Chip(QuickSettings.Bluetooth), ALabel = QuickSettings.Bluetooth == true ? "Turn off" : "Turn on",
             Again = "turn it off", AgainSub = LosesController,
             Run = () => { if (QuickSettings.Bluetooth is bool b && (!b || SureWithoutBluetooth("Bluetooth"))) { QuickSettings.Bluetooth = !b; QuickSettings.SetRadio(Windows.Devices.Radios.RadioKind.Bluetooth, !b); Rebuild(); } },
             X = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, XLabel = "Devices" });
-        l.Add(new Row { Glyph = "\uE709", Title = "Airplane mode", Sub = "Turns off Wi-Fi and Bluetooth", Chip = QuickSettings.Wifi == null ? "…" : QuickSettings.Airplane ? "ON" : "OFF",
+        if (!noWifi) l.Add(new Row { Glyph = "\uE709", Title = "Airplane mode", Sub = "Turns off Wi-Fi and Bluetooth", Chip = QuickSettings.Wifi == null ? "…" : QuickSettings.Airplane ? "ON" : "OFF",
             ALabel = QuickSettings.Airplane ? "Turn off" : "Turn on",
             Again = "turn it on", AgainSub = LosesController,
-            Run = () => { bool on = !QuickSettings.Airplane; if (on && !SureWithoutBluetooth("Airplane mode")) return; QuickSettings.Wifi = !on; QuickSettings.Bluetooth = !on; QuickSettings.SetRadio(null, !on); Rebuild(); } });
+            Run = () => { bool on = !QuickSettings.Airplane; if (on && !SureWithoutBluetooth("Airplane mode")) return; QuickSettings.SetAirplane(on); Rebuild(); } });
         l.Add(new Row { Glyph = "\uE767", Title = "Volume", SubF = () => AudioApi.GetMute(true) ? "Muted" : $"{AudioApi.GetVolume(true) * 100:0}%",
-            Level = () => AudioApi.GetVolume(true), Adjust = d => { AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.05f); if (AudioApi.GetMute(true)) AudioApi.SetMute(true, false); },
-            Run = () => AudioApi.SetMute(true, !AudioApi.GetMute(true)), ALabel = "Mute" });
+            Level = () => AudioApi.GetVolume(true), Adjust = Louder,
+            Run = () => { AudioApi.SetMute(true, !AudioApi.GetMute(true)); Rebuild(); }, ALabel = AudioApi.GetMute(true) ? "Unmute" : "Mute" });
         if (QuickSettings.Brightness != null)
             l.Add(new Row { Glyph = "\uE706", Title = "Brightness", SubF = () => $"{(QuickSettings.Brightness ?? 0) * 100:0}%", Level = () => QuickSettings.Brightness ?? 0, Adjust = QuickSettings.AdjustBrightness });
         l.Add(new Row { Glyph = "\uE708", Title = "Night light", Sub = QuickSettings.NightLight == null ? "Opens Windows' night light settings the first time" : "Warmer colours, easier on the eyes at night",
             Chip = QuickSettings.NightLight == null ? null : Chip(QuickSettings.NightLight), ALabel = QuickSettings.NightLight == true ? "Turn off" : "Turn on",
             Run = () => { if (QuickSettings.NightLight == null) { HideMenu(); SC2Switcher.Shell.ShellMode.Launch("ms-settings:nightlight"); return; } QuickSettings.NightLight = !QuickSettings.NightLight; QuickSettings.SetNightLight(QuickSettings.NightLight.Value); Rebuild(); } });
-        l.Add(new Row { Glyph = "\uE7ED", Title = "Do not disturb", Sub = "No notification pop-ups. They still collect in Notifications", Chip = Chip(QuickSettings.DoNotDisturb),
+        l.Add(new Row { Glyph = "\uE7ED", Title = "Do not disturb", Sub = "No notifications from Windows until you turn this off", Chip = Chip(QuickSettings.DoNotDisturb),
             ALabel = QuickSettings.DoNotDisturb ? "Turn off" : "Turn on", Run = () => { QuickSettings.SetDoNotDisturb(!QuickSettings.DoNotDisturb); Rebuild(); } });
-        l.Add(new Row { Glyph = "\uEC15", Title = "Cast to a screen", Sub = "A TV or wireless display nearby", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Cast(); } });
-        l.Add(new Row { Glyph = "\uE7F4", Title = "Second screen", Sub = "Duplicate, extend or use only one screen", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Project(); } });
+        l.Add(new Row { Glyph = "\uEC15", Title = "Cast to a screen", Sub = "A TV or wireless display nearby", Run = () => { HideMenu(); ForDesktop(); SC2Switcher.Shell.WinTools.Cast(); } });
+        l.Add(new Row { Glyph = "\uE7F4", Title = "Second screen", Sub = "Duplicate, extend or use only one screen", Run = () => { HideMenu(); ForDesktop(); SC2Switcher.Shell.WinTools.Project(); } });
         return l;
     }
 
@@ -473,7 +501,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         r.Run = () =>
         {
             long now = Environment.TickCount64;
-            if (_armed?.Title != title || now > _armedUntil) { _armed = r; _armedUntil = now + 3000; Dirty(); return; }
+            var next = SC2Switcher.Shell.ConfirmRule.Press(_armed?.Title == title, _armedUntil, now);
+            if (next == SC2Switcher.Shell.ConfirmRule.Next.Ignore) return;
+            if (next == SC2Switcher.Shell.ConfirmRule.Next.Ask) { _armed = r; _armedUntil = now + SC2Switcher.Shell.ConfirmRule.StandsMs; Dirty(); return; }
             _armed = null; HideMenu(); act();
         };
         return r;
@@ -534,7 +564,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         {
             Glyph = "\uE93C", Title = "Music player",
             Sub = Music.Active ? (Music.Playing ? "Playing" : "Paused") + $", {n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}"
-                : n > 0 ? $"{n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}" : $"No songs in {folder} yet. Pick a folder in Settings, Personalisation",
+                : n > 0 ? $"{n} songs in {folder}, shuffle {(Music.Shuffle ? "on" : "off")}" : Music.Looking ? $"Looking for songs in {folder}" : $"No songs in {folder} yet. Pick a folder in Settings, Personalisation",
             Run = () => { if (Music.Active) Music.PlayPause(); else Music.Start(); Later(); }, ALabel = Music.Active ? (Music.Playing ? "Pause" : "Play") : "Play my music",
             X = () => { _engine.Config.MusicShuffle = !_engine.Config.MusicShuffle; _engine.Config.Save(); Rebuild(); }, XLabel = "Shuffle",
             Y = Music.Active ? () => { Music.Stop(); Rebuild(); } : null, YLabel = "Stop",
@@ -559,8 +589,8 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row
             {
                 Glyph = AudioApi.GetMute(true) ? "\uE74F" : "\uE767", Title = "Volume", SubF = () => AudioApi.GetMute(true) ? "Muted" : $"{Math.Round(AudioApi.GetVolume(true) * 100)}%",
-                Level = () => AudioApi.GetVolume(true), Adjust = d => { AudioApi.SetVolume(true, AudioApi.GetVolume(true) + d * 0.05f); if (AudioApi.GetMute(true)) AudioApi.SetMute(true, false); },
-                Run = () => { AudioApi.SetMute(true, !AudioApi.GetMute(true)); Rebuild(); }, ALabel = "Mute",
+                Level = () => AudioApi.GetVolume(true), Adjust = Louder,
+                Run = () => { AudioApi.SetMute(true, !AudioApi.GetMute(true)); Rebuild(); }, ALabel = AudioApi.GetMute(true) ? "Unmute" : "Mute",
             });
             l.Add(Picker("\uE7F5", "Output", true));
         }
@@ -572,7 +602,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             {
                 Glyph = AudioApi.GetMute(false) ? "\uF781" : "\uE720", Title = "Mic level", SubF = () => AudioApi.GetMute(false) ? "Muted" : $"{Math.Round(AudioApi.GetVolume(false) * 100)}%",
                 Level = () => AudioApi.GetVolume(false), Adjust = d => AudioApi.SetVolume(false, AudioApi.GetVolume(false) + d * 0.05f),
-                Run = () => { AudioApi.SetMute(false, !AudioApi.GetMute(false)); Rebuild(); }, ALabel = "Mute mic",
+                Run = () => { AudioApi.SetMute(false, !AudioApi.GetMute(false)); Rebuild(); }, ALabel = AudioApi.GetMute(false) ? "Unmute mic" : "Mute mic",
             });
         }
         var apps = AudioApi.Apps();
@@ -754,14 +784,16 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     /// <summary>Opens the menu on a section: 0 Menu, 1 Notifications, 2 Media, 3 Devices, 4 Phone.</summary>
     public void ShowSection(int tab) { ShowMenu(); SetTab(tab); }
 
+    /// <summary>The screen the app in front is on: the menu opens there, next to what you're looking at.</summary>
+    Screen? _on;
     public void ShowMenu()
     {
         MenuShown();
         bool was = Visible;
-        if (!was) { _tab = 0; _page = "main"; _target = FrontApp() ?? LastAppTarget(); M.Clear(); _list.Reset(); }
+        if (!was) { _tab = 0; _page = "main"; var front = FrontApp(); _target = front ?? LastAppTarget(); _on = front is { } f ? Screen.FromHandle(f.Item1) : Screen.PrimaryScreen!; M.Clear(); _list.Reset(); }
         _rows = Build(); _lastBuild = Environment.TickCount64;
         _sel = FirstSel(0);
-        var sb = Screen.PrimaryScreen!.Bounds;
+        var sb = (_on ?? Screen.PrimaryScreen!).Bounds;
         U = Kit.Unit(sb.Size);
         _targetX = sb.Left;
         Bounds = new Rectangle(was ? _targetX : _targetX - Slide, sb.Top, (int)(704 * U), sb.Height);
@@ -773,6 +805,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         _anim.Start();
         _clock.Start();
         SC2Switcher.Shell.Quiet.Wake();
+        QuickSettings.Refresh();
         Task.Run(() => { Notifs.Poll(); Devices.Poll(true); Phone.Poll(); });
         if (LinkMenu.Installed && LinkMenu.Paired) LinkMenu.Open();
     }

@@ -70,18 +70,39 @@ class ControlService : AccessibilityService() {
         dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(px, py); lineTo(px, to) }, 0, 120)).build(), null, null)
     }
 
-    private fun type(text: String, erase: Int, enter: Boolean) {
+    /** What the PC typed into the password box that has the focus: Android only shows dots for it. */
+    private var secret: String? = null; private var secretIn: AccessibilityNodeInfo? = null
+
+    private fun type(typed: String, erase: Int, enter: Boolean) {
         val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable } ?: run { Hub.send(msg("notype")); return }
+        n.refresh() // what's in it now, not what it was a key ago
+        // Android 10 can't be asked to press Enter, but a new line can still go into a box that has several
+        val text = if (enter && Build.VERSION.SDK_INT < 30 && n.isMultiLine) typed + "\n" else typed
         if (text.isNotEmpty() || erase > 0) {
-            val was = if (n.isShowingHintText) "" else n.text?.toString().orEmpty()
-            val a = n.textSelectionStart.let { if (it in 0..was.length) it else was.length }; val b = n.textSelectionEnd.let { if (it in a..was.length) it else a }
-            val from = if (a == b) (a - erase).coerceAtLeast(0) else a
-            val now = was.substring(0, from) + text + was.substring(b)
+            val seen = if (n.isShowingHintText) "" else n.text?.toString()
+            val was = if (n.isPassword) Typing.behind(seen, secret.takeIf { n == secretIn }) else seen.orEmpty()
+            val (now, at) = Typing.edit(was, n.textSelectionStart, n.textSelectionEnd, text, erase)
+            if (n.isPassword) { secret = now; secretIn = n } else { secret = null; secretIn = null }
             n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, now) })
-            n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply { putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, from + text.length); putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, from + text.length) })
+            n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply { putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, at); putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, at) })
         }
+        if (enter) { secret = null; secretIn = null }
         if (enter && Build.VERSION.SDK_INT >= 30) n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     companion object { @Volatile var live: ControlService? = null; private set }
+}
+
+/** Working out what a text box holds after a key on the PC. */
+internal object Typing {
+    /** The text in a password box, which shows dots: what was typed there from here, or nothing when it holds something else. Then typing starts it over, because dots must never be sent back as the password. */
+    fun behind(seen: String?, typed: String?) = if (typed != null && (seen == null || seen.length == typed.length)) typed else ""
+
+    /** The new text and where the cursor goes. [erase] counts whole characters as people see them, so an emoji goes in one press. */
+    fun edit(was: String, start: Int, end: Int, text: String, erase: Int): Pair<String, Int> {
+        val a = if (start in 0..was.length) start else was.length; val b = if (end in a..was.length) end else a
+        var from = a
+        if (a == b && erase > 0) { val it = java.text.BreakIterator.getCharacterInstance().apply { setText(was) }; repeat(erase) { _ -> if (from > 0) from = it.preceding(from).coerceAtLeast(0) } }
+        return was.substring(0, from) + text + was.substring(b) to from + text.length
+    }
 }

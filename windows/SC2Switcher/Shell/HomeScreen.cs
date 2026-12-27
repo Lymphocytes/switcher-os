@@ -95,14 +95,14 @@ internal sealed class HomeScreen : ScreenForm, IHome
         OpenScreen();
         WindowState = FormWindowState.Normal;
         PlaceBanner();
-        ReloadGames();
+        GamesAgain();
         Follow();
         Backdrop.Prepare(Size, _engine.Config.HomeWallpaper); // for the screens opened from here
     }
 
     public bool IsInFront => Visible && Win.GetForegroundWindow() == Handle;
 
-    protected override void OnActivated(EventArgs e) { _hasNav = true; base.OnActivated(e); _banner.Awake = true; Invalidate(); }
+    protected override void OnActivated(EventArgs e) { _hasNav = true; base.OnActivated(e); _banner.Awake = true; GamesAgain(); Invalidate(); }
     protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _hasNav = false; _banner.Awake = false; _engine.PopNav(this); Invalidate(); }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -113,6 +113,12 @@ internal sealed class HomeScreen : ScreenForm, IHome
     public override void CloseScreen() { } // Home stays where it is when everything on top of it closes
 
     public void CloseHome() { _hasNav = false; base.CloseScreen(); }
+
+    protected override void Resized()
+    {
+        ForgetArt();
+        if (Visible) { PlaceBanner(); Follow(); }
+    }
 
     protected override void ThemeChanged()
     {
@@ -138,7 +144,8 @@ internal sealed class HomeScreen : ScreenForm, IHome
     void FillGames()
     {
         var r = Get("Games");
-        var keep = r.Sel < r.Tiles.Count ? r.Tiles[r.Sel].Game?.Name : null;
+        static string? Of(Game? g) => g == null ? null : g.Source + "|" + g.Key;
+        var keep = r.Sel < r.Tiles.Count ? Of(r.Tiles[r.Sel].Game) : null;
         bool first = r.Tiles.All(t => t.Game == null);
         r.Tiles.Clear();
         foreach (var g in _games.Take(24))
@@ -148,20 +155,20 @@ internal sealed class HomeScreen : ScreenForm, IHome
             if (g.Source == "Custom") { t.X = () => Ask($"Remove {gg.Name} from Games?", "The game itself stays on this PC", "Remove", () => RemoveGame(gg)); t.XLabel = "Remove"; }
             else { t.X = () => Launchers.Panel(gg.Source)?.OpenGame(gg); t.XLabel = "Game page"; }
             if (g.ExePath != null && g.ExePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) t.Exe = Path.GetFileNameWithoutExtension(g.ExePath);
+            else if (g.Target != null) t.Exe = Path.GetFileNameWithoutExtension(g.Target); // added as a shortcut
             r.Tiles.Add(t);
         }
         r.Tiles.Add(new Tile { Title = "All games", Sub = $"{_games.Count} games", Glyph = Theme.GlyphLibrary, Hue = Hue.Blue, Run = _openLibrary });
         r.Tiles.Add(new Tile { Title = "Add from apps", Sub = "Pick something from All apps", Glyph = Theme.GlyphAdd, Hue = Hue.Green, Run = _addGameFromApps });
         r.Tiles.Add(new Tile { Title = "Add a file", Sub = "Any program or shortcut", Glyph = "\uE8E5", Hue = Hue.Amber, Run = _addGameFromFile });
         // Stay on the same game when the list is read again; after the very first load, start on the newest one.
-        int at = keep == null ? -1 : r.Tiles.FindIndex(t => t.Game?.Name == keep);
+        int at = keep == null ? -1 : r.Tiles.FindIndex(t => Of(t.Game) == keep);
         r.Sel = at >= 0 ? at : first ? 0 : Math.Clamp(r.Sel, 0, r.Tiles.Count - 1);
     }
 
     void RemoveGame(Game g)
     {
-        _engine.Config.CustomGames.RemoveAll(c => string.Equals(c.Name, g.Name, StringComparison.OrdinalIgnoreCase));
-        _engine.Config.Save();
+        GameLibrary.Remove(_engine.Config, g);
         Toast($"Removed {g.Name} from Games");
         ReloadGames();
     }
@@ -173,7 +180,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
         var r = Get("Apps");
         r.Tiles.Clear();
         r.Tiles.Add(new Tile { Title = "Web browser", Sub = "Opens full screen, or in a corner over your game", Glyph = "\uE774", Hue = Hue.Amber, Run = _openBrowser });
-        r.Tiles.Add(new Tile { Title = "Search", Sub = "Apps, settings, files and the web", Glyph = "\uE721", Hue = Hue.Blue, Run = () => ShellMode.OpenSearch?.Invoke() });
+        r.Tiles.Add(new Tile { Title = "Search", Sub = "Games, apps, settings, files and the web", Glyph = "\uE721", Hue = Hue.Blue, Run = () => ShellMode.OpenSearch?.Invoke() });
         foreach (var p in _engine.Config.PinnedApps)
         {
             var pp = p;
@@ -244,8 +251,20 @@ internal sealed class HomeScreen : ScreenForm, IHome
         Toast($"Unpinned {p.Name}");
     }
 
+    long _gamesAt = -10_000;
+
+    /// <summary>Home is back in front: you may have just played something, so the order and the time played are read again.
+    /// Launchers write those down when the game ends, sometimes a few seconds later.</summary>
+    void GamesAgain()
+    {
+        if (_shelves.Count == 0 || Environment.TickCount64 - _gamesAt < 1000) return;
+        ReloadGames();
+        Task.Delay(8000).ContinueWith(_ => Later(() => { if (NavOpen && Environment.TickCount64 - _gamesAt > 7000) ReloadGames(); }));
+    }
+
     void ReloadGames()
     {
+        _gamesAt = Environment.TickCount64;
         Task.Run(() => (SteamScreen.WithPlay(GameLibrary.Load(_engine.Config)), FromLaunchers())).ContinueWith(t =>
         {
             if (!t.IsCompletedSuccessfully || IsDisposed) return;
@@ -361,7 +380,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
     int _fade;                          // counts the changes, so each fade is its own movement
     readonly System.Windows.Forms.Timer _settle = new() { Interval = 90 };
 
-    string WantKey => CurTile?.Game is { } g && (g.HeroPath != null || g.ImagePath != null) ? "game " + g.Name : "wall " + Wallpaper.Resolve(_engine.Config.HomeWallpaper);
+    string WantKey => CurTile?.Game is { } g && (g.HeroPath != null || g.ImagePath != null) ? "game " + g.Source + g.Key : "wall " + Wallpaper.Resolve(_engine.Config.HomeWallpaper);
 
     /// <summary>After the selection moved: bring in its picture once it stays put for a moment.</summary>
     void Follow()
@@ -388,7 +407,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
                 BeginInvoke(() =>
                 {
                     if (_loading == key) _loading = null;
-                    if (made == null || !ReferenceEquals(look, Theme.L)) { made?.Dispose(); if (made != null) Follow(); return; }
+                    if (made == null || !ReferenceEquals(look, Theme.L) || size != Size) { made?.Dispose(); if (made != null) Follow(); return; }
                     if (_arts.Remove(key, out var old) && old != _cur && old != _prev) old.Dispose();
                     _arts[key] = made; made.Used = Environment.TickCount64;
                     if (WantKey == key) SwapTo(key, made);
@@ -698,31 +717,32 @@ internal static class Foreground
 
     // ------------------------------------------------------------------ closing apps for real
 
-    /// <summary>Apps that are meant to keep running in the background (tray/launchers): closing their window is enough.</summary>
-    static readonly string[] Background = { "steam", "steamwebhelper", "discord", "epicgameslauncher", "eadesktop", "battle.net", "upc", "ubisoftconnect",
-        "onedrive", "radeonsoftware", "amdrsserv", "spotify", "explorer", "applicationframehost", "systemsettings", "textinputhost", "sc2switcher" };
     static IntPtr _forceArmed; static long _forceUntil;
 
     /// <summary>
     /// Closes an app the way you'd expect on a console: asks it to close; if its window is still there a few seconds later,
-    /// press X again to force quit; if the window went away but the program stayed running in the background, it's ended
-    /// (unless it's a launcher meant to stay in the tray). Android apps: when the last one closes, the Android subsystem
-    /// shuts down too, so it stops using memory.
+    /// closing it again force quits it; if the window went away but the program stayed running in the background, it's ended
+    /// (unless it's meant to keep running, or you set it to: AppReaper.StaysRunning). Android apps: when the last one closes,
+    /// the Android subsystem shuts down too, so it stops using memory.
     /// </summary>
-    public static void CloseApp(IntPtr h, string appName, Action<string> toast)
+    /// <param name="again">How to close it again from where you are, for the message. Without it: press X again.</param>
+    public static void CloseApp(IntPtr h, string appName, Action<string> toast, Config cfg, string? again = null)
     {
         GetWindowThreadProcessId(h, out uint pid);
         string name = ""; string? path = null;
         try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; path = p.MainModule?.FileName; } catch { }
 
-        // Second X on a window that didn't close: force quit.
+        // Closed again while its window is still there: force quit.
         if (h == _forceArmed && Environment.TickCount64 < _forceUntil && IsWindow(h))
         {
             _forceArmed = IntPtr.Zero;
-            if (!Background.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                try { using var p = Process.GetProcessById((int)pid); p.Kill(true); toast($"Force quit {appName}"); } catch { toast($"Couldn't force quit {appName}"); }
-            }
+            // A Store app's window belongs to a Windows program that shows all of them: only the app behind it is ended.
+            int target = AppReaper.IsHost(name) ? AppBehind(h, (int)pid) : (int)pid;
+            // A launcher is ended by itself, so a game it started stays open.
+            bool alone = AppReaper.StaysRunning(name, path, cfg);
+            if (target != 0 && !name.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                try { using var p = Process.GetProcessById(target); p.Kill(!alone); toast($"Force quit {appName}"); return; } catch { }
+            toast($"Couldn't force quit {appName}");
             return;
         }
 
@@ -736,19 +756,18 @@ internal static class Foreground
             if (IsWindow(h) && IsWindowVisible(h))
             {
                 _forceArmed = h; _forceUntil = Environment.TickCount64 + 15000;
-                ui?.Post(_ => toast($"{appName} is still open, press {Kit.Say("X")} again to force quit"), null);
+                ui?.Post(_ => toast($"{appName} is still open, {again ?? $"press {Kit.Say("X")} again"} to force quit"), null);
                 return;
             }
             if (android)
             {
-                // Last Android window gone: shut the subsystem down.
+                // Last Android window gone: shut the subsystem down, unless it's to keep running or another Android app may be opening.
                 await Task.Delay(1500);
-                if (!HasVisibleWindow("WsaClient") && path != null)
+                if (!HasVisibleWindow("WsaClient") && path != null && !Config.Has(cfg.AppsKeepRunning, "WsaClient") && Environment.TickCount64 - ShellMode.LastLaunch > AppReaper.AndroidStart)
                     try { Process.Start(new ProcessStartInfo(path, "/shutdown") { UseShellExecute = false, CreateNoWindow = true }); } catch { }
                 return;
             }
-            if (name.Length == 0 || Background.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
-            if (name.Equals("LinkToSwitch", StringComparison.OrdinalIgnoreCase)) return;
+            if (name.Length == 0 || AppReaper.StaysRunning(name, path, cfg)) return;
             // Window closed: give it time to save, then end it if it's still running with nothing on screen.
             for (int i = 0; i < 8; i++)
             {
@@ -758,11 +777,32 @@ internal static class Foreground
             try
             {
                 using var p = Process.GetProcessById((int)pid);
-                if (!p.HasExited && !HasVisibleWindow(pid)) { p.Kill(true); Program.Trace($"closed leftover {name} ({pid})"); }
+                if (p.HasExited || HasVisibleWindow(pid)) return;
+                // Something it started may still be in use, such as a game from a launcher: then it's all left alone.
+                var started = AppReaper.StartedBy(pid);
+                if (started.Any(c => HasVisibleWindow(c.Pid))) return;
+                bool keepsOne = started.Any(c => AppReaper.StaysRunning(c.Name, null, cfg)); // that one stays
+                p.Kill(!keepsOne);
+                Program.Trace($"closed leftover {name} ({pid})");
             }
             catch { }
         });
     }
+
+    /// <summary>The app whose content a Store app's window shows, or 0 when that can't be told.</summary>
+    internal static int AppBehind(IntPtr window, int host)
+    {
+        int found = 0;
+        EnumChildWindows(window, (h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == 0 || pid == host) return true;
+            found = (int)pid; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
 
     static bool HasVisibleWindow(string processName)
     {
