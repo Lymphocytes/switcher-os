@@ -8,7 +8,7 @@ sealed class Flow
     readonly Pager _p;
     readonly List<string> _log = new();
     readonly Installer _inst;
-    bool _drivers = true, _apps = true, _cursor, _gameMode, _sdi;
+    bool _drivers = true, _apps = true, _cursor, _gameMode = Installer.GameModeNow(), _sdi;
     WindowsFile? _iso; UsbDrive? _usb;
     public const string Version = "2.0.2";
 
@@ -92,7 +92,7 @@ sealed class Flow
             new Row { Title = "Install", Sub = "Takes a minute or two", Run = () => Work(InstallSteps, InstallHere, "", "", _inst.Result) },
             new Row { Title = "Controller drivers", Sub = "ViGEmBus and HidHide, skipped if they're already there", Get = () => _drivers, Set = v => _drivers = v },
             new Row { Title = "Steam and Brave", Sub = "Only the ones that are missing. The one step that needs internet; skipped without it", Get = () => _apps, Set = v => _apps = v },
-            new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop from the next sign-in. Off: a Game mode shortcut switches", Get = () => _gameMode, Set = v => _gameMode = v },
+            new Row { Title = "Start in game mode", Sub = "Home instead of the Windows desktop, now and at every sign-in. Off: a Game mode shortcut switches", Get = () => _gameMode, Set = v => _gameMode = v },
             new Row { Title = "Breeze cursor with shake-to-find", Get = () => _cursor, Set = v => _cursor = v },
             new Row { Title = "Open the driver finder page afterwards", Sub = "Snappy Driver Installer Origin, for graphics, Wi-Fi and other drivers", Get = () => _sdi, Set = v => _sdi = v },
         },
@@ -110,11 +110,11 @@ sealed class Flow
         if (_apps && !Installer.Online()) { Say("No internet connection: Steam and Brave were skipped. Everything else is installed; get them later from Home."); _inst.Skipped.Add("Steam and Brave were skipped: no internet."); }
         else if (_apps)
         {
-            if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe"))) _inst.Winget("Valve.Steam", "Steam");
-            if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"BraveSoftware\Brave-Browser\Application\brave.exe"))) _inst.Winget("Brave.Brave", "Brave");
+            if (!Installer.HasSteam()) _inst.Winget("Valve.Steam", "Steam");
+            if (!Installer.HasBrave()) _inst.Winget("Brave.Brave", "Brave");
         }
         if (_cursor) _inst.Cursor();
-        Step(3); _inst.MergeConfig(keepShellMode: false, gameMode: _gameMode ? true : null);
+        Step(3); _inst.MergeConfig(keepShellMode: false, gameMode: _gameMode);
         _inst.ExtrasShortcut(); _inst.ModeShortcuts(); _inst.StartAtSignIn(); _inst.RegisterUninstall();
         Step(4); _inst.StartNow(); _inst.CheckRunning();
         if (_sdi) Installer.OpenAsUser(Installer.SdiPage);
