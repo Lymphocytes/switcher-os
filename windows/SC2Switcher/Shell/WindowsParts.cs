@@ -415,6 +415,12 @@ internal static class WindowsParts
         /// <summary>The next sign-in starts our starter instead of the desktop. Nothing changes now.</summary>
         public static void StandIn() { if (File.Exists(Stub)) SetShellValue(StubCommand); }
         public static void NoStandIn() => SetShellValue(null);
+        /// <summary>The desktop is back to stay: the next sign-in starts it as usual. Not while Windows is closing, and never another program's setting.</summary>
+        public static void ForgetStandIn()
+        {
+            try { if (!SessionEnd.Now && ShellValue?.Contains("SwitcherSignal", StringComparison.OrdinalIgnoreCase) == true) NoStandIn(); }
+            catch (Exception e) { Program.Trace("parts: " + e.Message); }
+        }
 
         public static bool Stop()
         {
