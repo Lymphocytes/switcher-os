@@ -148,6 +148,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
             if (g.Source == "Custom") { t.X = () => Ask($"Remove {gg.Name} from Games?", "The game itself stays on this PC", "Remove", () => RemoveGame(gg)); t.XLabel = "Remove"; }
             else { t.X = () => Launchers.Panel(gg.Source)?.OpenGame(gg); t.XLabel = "Game page"; }
             if (g.ExePath != null && g.ExePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) t.Exe = Path.GetFileNameWithoutExtension(g.ExePath);
+            else if (g.Target != null) t.Exe = Path.GetFileNameWithoutExtension(g.Target); // added as a shortcut
             r.Tiles.Add(t);
         }
         r.Tiles.Add(new Tile { Title = "All games", Sub = $"{_games.Count} games", Glyph = Theme.GlyphLibrary, Hue = Hue.Blue, Run = _openLibrary });

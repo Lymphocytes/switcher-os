@@ -113,6 +113,7 @@ internal static class ShellMode
         if (Simulator.Blocks(target)) return;
         LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + target);
+        WindowFit.RefreshGames();
         if (OpenSteam != null && string.IsNullOrEmpty(args) && string.Equals(Path.GetFileName(target), "steam.exe", StringComparison.OrdinalIgnoreCase)) { OpenSteam(); return; }
         // Folders and File Explorer open in the built-in file manager.
         if (OpenFiles != null && string.IsNullOrEmpty(args))
