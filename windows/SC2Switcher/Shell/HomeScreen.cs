@@ -698,31 +698,32 @@ internal static class Foreground
 
     // ------------------------------------------------------------------ closing apps for real
 
-    /// <summary>Apps that are meant to keep running in the background (tray/launchers): closing their window is enough.</summary>
-    static readonly string[] Background = { "steam", "steamwebhelper", "discord", "epicgameslauncher", "eadesktop", "battle.net", "upc", "ubisoftconnect",
-        "onedrive", "radeonsoftware", "amdrsserv", "spotify", "explorer", "applicationframehost", "systemsettings", "textinputhost", "sc2switcher" };
     static IntPtr _forceArmed; static long _forceUntil;
 
     /// <summary>
     /// Closes an app the way you'd expect on a console: asks it to close; if its window is still there a few seconds later,
-    /// press X again to force quit; if the window went away but the program stayed running in the background, it's ended
-    /// (unless it's a launcher meant to stay in the tray). Android apps: when the last one closes, the Android subsystem
-    /// shuts down too, so it stops using memory.
+    /// closing it again force quits it; if the window went away but the program stayed running in the background, it's ended
+    /// (unless it's meant to keep running, or you set it to: AppReaper.StaysRunning). Android apps: when the last one closes,
+    /// the Android subsystem shuts down too, so it stops using memory.
     /// </summary>
-    public static void CloseApp(IntPtr h, string appName, Action<string> toast)
+    /// <param name="again">How to close it again from where you are, for the message. Without it: press X again.</param>
+    public static void CloseApp(IntPtr h, string appName, Action<string> toast, Config cfg, string? again = null)
     {
         GetWindowThreadProcessId(h, out uint pid);
         string name = ""; string? path = null;
         try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; path = p.MainModule?.FileName; } catch { }
 
-        // Second X on a window that didn't close: force quit.
+        // Closed again while its window is still there: force quit.
         if (h == _forceArmed && Environment.TickCount64 < _forceUntil && IsWindow(h))
         {
             _forceArmed = IntPtr.Zero;
-            if (!Background.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                try { using var p = Process.GetProcessById((int)pid); p.Kill(true); toast($"Force quit {appName}"); } catch { toast($"Couldn't force quit {appName}"); }
-            }
+            // A Store app's window belongs to a Windows program that shows all of them: only the app behind it is ended.
+            int target = AppReaper.IsHost(name) ? AppBehind(h, (int)pid) : (int)pid;
+            // A launcher is ended by itself, so a game it started stays open.
+            bool alone = AppReaper.StaysRunning(name, path, cfg);
+            if (target != 0 && !name.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                try { using var p = Process.GetProcessById(target); p.Kill(!alone); toast($"Force quit {appName}"); return; } catch { }
+            toast($"Couldn't force quit {appName}");
             return;
         }
 
@@ -736,19 +737,18 @@ internal static class Foreground
             if (IsWindow(h) && IsWindowVisible(h))
             {
                 _forceArmed = h; _forceUntil = Environment.TickCount64 + 15000;
-                ui?.Post(_ => toast($"{appName} is still open, press {Kit.Say("X")} again to force quit"), null);
+                ui?.Post(_ => toast($"{appName} is still open, {again ?? $"press {Kit.Say("X")} again"} to force quit"), null);
                 return;
             }
             if (android)
             {
-                // Last Android window gone: shut the subsystem down.
+                // Last Android window gone: shut the subsystem down, unless it's to keep running or another Android app may be opening.
                 await Task.Delay(1500);
-                if (!HasVisibleWindow("WsaClient") && path != null)
+                if (!HasVisibleWindow("WsaClient") && path != null && !Config.Has(cfg.AppsKeepRunning, "WsaClient") && Environment.TickCount64 - ShellMode.LastLaunch > AppReaper.AndroidStart)
                     try { Process.Start(new ProcessStartInfo(path, "/shutdown") { UseShellExecute = false, CreateNoWindow = true }); } catch { }
                 return;
             }
-            if (name.Length == 0 || Background.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
-            if (name.Equals("LinkToSwitch", StringComparison.OrdinalIgnoreCase)) return;
+            if (name.Length == 0 || AppReaper.StaysRunning(name, path, cfg)) return;
             // Window closed: give it time to save, then end it if it's still running with nothing on screen.
             for (int i = 0; i < 8; i++)
             {
@@ -758,11 +758,32 @@ internal static class Foreground
             try
             {
                 using var p = Process.GetProcessById((int)pid);
-                if (!p.HasExited && !HasVisibleWindow(pid)) { p.Kill(true); Program.Trace($"closed leftover {name} ({pid})"); }
+                if (p.HasExited || HasVisibleWindow(pid)) return;
+                // Something it started may still be in use, such as a game from a launcher: then it's all left alone.
+                var started = AppReaper.StartedBy(pid);
+                if (started.Any(c => HasVisibleWindow(c.Pid))) return;
+                bool keepsOne = started.Any(c => AppReaper.StaysRunning(c.Name, null, cfg)); // that one stays
+                p.Kill(!keepsOne);
+                Program.Trace($"closed leftover {name} ({pid})");
             }
             catch { }
         });
     }
+
+    /// <summary>The app whose content a Store app's window shows, or 0 when that can't be told.</summary>
+    internal static int AppBehind(IntPtr window, int host)
+    {
+        int found = 0;
+        EnumChildWindows(window, (h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == 0 || pid == host) return true;
+            found = (int)pid; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
 
     static bool HasVisibleWindow(string processName)
     {

@@ -226,7 +226,7 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
             if (e.Window != IntPtr.Zero)
             {
                 // Same close as Home used: makes sure it really ends (background leftovers, Android subsystem).
-                SC2Switcher.Shell.Foreground.CloseApp(e.Window, e.Name, m => { if (!IsDisposed) Toast(m); });
+                SC2Switcher.Shell.Foreground.CloseApp(e.Window, e.Name, m => { if (!IsDisposed) Toast(m); }, _engine.Config);
             }
             else Toast($"{e.Name} can't be closed politely. Press {Kit.Say("Y")} twice to force quit.");
         }
@@ -249,25 +249,12 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
         if (e.Hosted)
         {
             // Ending the program that shows the window would close every Store or Android app: only this app is ended.
-            pid = AppBehind(e.Window, e.Pid);
+            pid = SC2Switcher.Shell.Foreground.AppBehind(e.Window, e.Pid);
             if (pid == 0) { SC2Switcher.Shell.Foreground.Close(e.Window); Toast($"Asked {e.Name} to close"); SampleAsync(); return; }
         }
         try { using var p = Process.GetProcessById(pid); p.Kill(); Toast($"Force quit {e.Name}"); }
         catch (Exception ex) { Toast("Couldn't force quit: " + ex.Message); }
         SampleAsync();
-    }
-
-    /// <summary>The app whose content a Store app's window shows, or 0 when that can't be told.</summary>
-    static int AppBehind(IntPtr window, int host)
-    {
-        int found = 0;
-        EnumChildWindows(window, (h, _) =>
-        {
-            GetWindowThreadProcessId(h, out uint pid);
-            if (pid == 0 || pid == host) return true;
-            found = (int)pid; return false;
-        }, IntPtr.Zero);
-        return found;
     }
 
     /// <summary>The programs Windows can't do without: ending one signs you out, restarts the PC or leaves it unusable.</summary>
@@ -458,7 +445,6 @@ internal sealed class TaskManagerScreen : ScreenForm, IKnowsKeys
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
     [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr process, out bool critical);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);

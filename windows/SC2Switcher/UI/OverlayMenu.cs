@@ -179,7 +179,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row
             {
                 Glyph = "\uE8BB", Title = "Close " + t.Name, Sub = t.Title.Length > 0 && t.Title != t.Name ? t.Title : "The window you were in",
-                Run = () => { HideMenu(); SC2Switcher.Shell.Foreground.CloseApp(t.Hwnd, t.Name, Osd.Show); }, ALabel = "Close",
+                Run = () => { HideMenu(); SC2Switcher.Shell.Foreground.CloseApp(t.Hwnd, t.Name, Osd.Show, _engine.Config, "choose Close again"); }, ALabel = "Close",
             });
             if (ExeOf(t.Hwnd) is { } atExe)
                 l.Add(new Row
@@ -307,6 +307,15 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); return p.ProcessName; } catch { return null; }
     }
 
+    /// <summary>Whether an app is one that's never ended with its window, so the choice to keep it running means nothing.</summary>
+    static bool AlwaysRuns(IntPtr h, string exe)
+    {
+        SC2Switcher.Native.Win.GetWindowThreadProcessId(h, out uint pid);
+        string? path = null;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); path = p.MainModule?.FileName; } catch { }
+        return SC2Switcher.Shell.AppReaper.AlwaysRuns(exe, path);
+    }
+
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
     string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
@@ -403,7 +412,8 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(Flip("\uE740", "Opens full screen", c.AppsFullScreen ? "Every time it opens, with no border" : "Off for every app in Settings, Personalisation", c.AppsNoFullScreen, true));
         }
         l.Add(Flip("\uE765", "Pop-up keyboard", "Opens when you pick one of its text boxes", c.AppsNoKeyboard, true));
-        l.Add(Flip("\uE7E8", "Keep running when you leave it", "Off: it's closed fully a few seconds after its window goes", c.AppsKeepRunning, false));
+        if (AlwaysRuns(t.Hwnd, exe)) l.Add(I("\uE7E8", "Keeps running when you leave it", "This app is never closed with its window"));
+        else l.Add(Flip("\uE7E8", "Keep running when you leave it", "Off: it's closed fully a few seconds after its window goes", c.AppsKeepRunning, false));
         return l;
     }
 
