@@ -302,7 +302,9 @@ internal sealed partial class SettingsHub : ScreenForm
         if (it.Danger)
         {
             long now = Environment.TickCount64;
-            if (_armed != it || now > _armedUntil) { _armed = it; _armedUntil = now + 3000; Toast($"Press {Kit.Say("A")} again: {it.Title}"); return; }
+            var next = ConfirmRule.Press(_armed == it, _armedUntil, now);
+            if (next == ConfirmRule.Next.Ignore) return;
+            if (next == ConfirmRule.Next.Ask) { _armed = it; _armedUntil = now + ConfirmRule.StandsMs; Toast($"Press {Kit.Say("A")} again: {it.Title}"); return; }
             _armed = null;
         }
         try

@@ -501,7 +501,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         r.Run = () =>
         {
             long now = Environment.TickCount64;
-            if (_armed?.Title != title || now > _armedUntil) { _armed = r; _armedUntil = now + 3000; Dirty(); return; }
+            var next = SC2Switcher.Shell.ConfirmRule.Press(_armed?.Title == title, _armedUntil, now);
+            if (next == SC2Switcher.Shell.ConfirmRule.Next.Ignore) return;
+            if (next == SC2Switcher.Shell.ConfirmRule.Next.Ask) { _armed = r; _armedUntil = now + SC2Switcher.Shell.ConfirmRule.StandsMs; Dirty(); return; }
             _armed = null; HideMenu(); act();
         };
         return r;

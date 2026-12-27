@@ -54,6 +54,12 @@ Is("a press takes over from a resting controller", PadChoice.TakesOver(false, tr
 Is("a press takes over even while the other is held", PadChoice.TakesOver(false, true, false, 5));
 Is("two held controllers don't keep swapping", !PadChoice.TakesOver(false, false, false, 5));
 
+// "Press A again to shut down"
+Is("confirm: the first press asks", ConfirmRule.Press(false, 0, 10_000) == ConfirmRule.Next.Ask);
+Is("confirm: a double press is not an answer", ConfirmRule.Press(true, 13_000, 10_060) == ConfirmRule.Next.Ignore && ConfirmRule.Press(true, 13_000, 10_349) == ConfirmRule.Next.Ignore);
+Is("confirm: a second press is", ConfirmRule.Press(true, 13_000, 10_350) == ConfirmRule.Next.Go && ConfirmRule.Press(true, 13_000, 13_000) == ConfirmRule.Next.Go);
+Is("confirm: too late asks again", ConfirmRule.Press(true, 13_000, 13_001) == ConfirmRule.Next.Ask);
+
 // Restart, Shut down and Sign out: what's still open is asked about first
 Is("leaving: nothing open, nothing to ask", !StillOpenRule.Asks(0) && StillOpenRule.Asks(1));
 Is("leaving: folder windows have nothing to save", !StillOpenRule.Counts("explorer") && StillOpenRule.Counts("notepad"));
