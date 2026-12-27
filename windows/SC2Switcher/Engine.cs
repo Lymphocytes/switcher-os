@@ -766,11 +766,31 @@ internal sealed class Engine : IDisposable
         INavigable? nav;
         lock (_lock) nav = TopNav();
         if (nav == null || nav is SC2Switcher.UI.IRawKeys) return false;
+        lock (_lock)
+        {
+            if (TypesItself)
+            {
+                if (Holds(LastState, k) || Environment.TickCount64 - _padNavAt[(int)k] < 150) return true; // the button did it already
+                _keyNavAt[(int)k] = Environment.TickCount64;
+            }
+        }
         LastActivityAt = Environment.TickCount64; KeysUsed();
         KeySound(nav, k);
         _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.FromKeys = true; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.FromKeys = false; } }, null);
         return true;
     }
+
+    /// <summary>In Steam Controller mode the controller also sends keys of its own (arrows, Enter, Esc) for the same press, just before or after it.</summary>
+    bool TypesItself => _appliedMode == Mode.Off && _active is TritonDevice;
+    readonly long[] _padNavAt = new long[Enum.GetValues<NavKey>().Length], _keyNavAt = new long[Enum.GetValues<NavKey>().Length];
+
+    static bool Holds(in TritonState s, NavKey k) => k switch
+    {
+        NavKey.A => s.Has(TritonButtons.A), NavKey.B => s.Has(TritonButtons.B), NavKey.X => s.Has(TritonButtons.X), NavKey.Y => s.Has(TritonButtons.Y),
+        NavKey.LB => s.Has(TritonButtons.LB), NavKey.RB => s.Has(TritonButtons.RB),
+        NavKey.Menu => s.Has(TritonButtons.Start), NavKey.View => s.Has(TritonButtons.Back), NavKey.QAM => s.Has(TritonButtons.QAM),
+        _ => Direction(s, true, null) == k,
+    };
 
     long _padAt, _keysAt;
     /// <summary>
@@ -825,7 +845,15 @@ internal sealed class Engine : IDisposable
 
     void HandleNav(INavigable nav, TritonState s, TritonState before, long now)
     {
-        void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
+        void Fire(NavKey k, bool held = false)
+        {
+            if (TypesItself)
+            {
+                if (now - _keyNavAt[(int)k] < 80) return; // its own key did it already
+                _padNavAt[(int)k] = now;
+            }
+            if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null);
+        }
         bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
 
         (nav as ITestsButtons)?.Test(ref s);
