@@ -24,11 +24,13 @@ internal static class SessionEnd
     /// <summary>Hears Windows ask whether the session may end, and whether it then really does (someone can still cancel it).</summary>
     public sealed class Listener : NativeWindow, IDisposable
     {
+        /// <summary>The session really ends now.</summary>
+        public Action? Ending;
         public Listener() { Note(false); CreateHandle(new CreateParams { Caption = "SC2Switcher.SessionEnd" }); }
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x0011 /* WM_QUERYENDSESSION */) { Note(true); Program.Trace("Windows asks to end the session"); }
-            else if (m.Msg == 0x0016 /* WM_ENDSESSION */) { bool ends = m.WParam != IntPtr.Zero; Note(ends); Program.Trace(ends ? "the session ends" : "the session goes on after all"); }
+            else if (m.Msg == 0x0016 /* WM_ENDSESSION */) { bool ends = m.WParam != IntPtr.Zero; Note(ends); Program.Trace(ends ? "the session ends" : "the session goes on after all"); if (ends) try { Ending?.Invoke(); } catch (Exception e) { Program.Trace("session end: " + e.Message); } }
             base.WndProc(ref m);
         }
         public void Dispose() => DestroyHandle();

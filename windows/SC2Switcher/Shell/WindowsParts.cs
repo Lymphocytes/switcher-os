@@ -243,6 +243,12 @@ internal static class WindowsParts
         Task.Run(() => Change(j => { if (off) { if (!KeptOn(p)) j.TurnOff(new[] { p }); } else j.PutBack(x => x.Id == p.Id); }));
     }
 
+    /// <summary>Windows is closing: the next sign-in goes straight to Home, also if the desktop happens to be back for a Store app.</summary>
+    public static void SkipDesktopNextTime(Config cfg)
+    {
+        if (NextSignInRule.SkipDesktop(cfg.ShellMode, cfg.WindowsPartsOff, Chosen(cfg, All.First(p => p.Kind == "explorer")), Explorer.ShellValue)) Explorer.StandIn();
+    }
+
     public static void SetAll(Config cfg, bool off)
     {
         cfg.WindowsPartsOff = off; cfg.Save();
@@ -385,6 +391,9 @@ internal static class WindowsParts
             using var k = Registry.CurrentUser.CreateSubKey(WinlogonKey);
             if (string.IsNullOrEmpty(v)) k.DeleteValue("Shell", false); else k.SetValue("Shell", v, RegistryValueKind.String);
         }
+
+        /// <summary>The next sign-in starts our starter instead of the desktop. Nothing changes now.</summary>
+        public static void StandIn() { if (File.Exists(Stub)) SetShellValue(StubCommand); }
 
         public static bool Stop()
         {

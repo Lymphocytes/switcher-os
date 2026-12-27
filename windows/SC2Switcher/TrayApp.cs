@@ -145,6 +145,7 @@ internal sealed class TrayApp : ApplicationContext
             cfg.Save();
         }
         Program.Trace("ctor: windows built");
+        _sessionEnd.Ending = () => WindowsParts.SkipDesktopNextTime(cfg);
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) WindowsParts.PutBack(); // a previous run that died in game mode: Windows parts back
         ShellMode.RestoreIfLeftHidden(!cfg.ShellMode); // a previous run that died may have left the taskbar hidden
         Program.Trace("engine start");
