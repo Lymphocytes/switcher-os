@@ -236,7 +236,7 @@ internal static class Pages
         string Btn(string label, string msg, bool on = false) => $"<button class='{(on ? "on" : "")}' onclick=\"send('{msg}')\">{label}</button>";
         var p = Store.Prefs;
         var sb = new StringBuilder("<h1>Settings</h1>" + Nav("settings"));
-        string ads = AdEngine.Current is { } ae ? $"Uses Brave's filter lists: {ae.NetworkRules:N0} blocking rules, {ae.CosmeticRules:N0} hiding rules, {ae.Scriptlets:N0} page fixes" : "Loading Brave's filter lists";
+        string ads = AdEngine.Current is { } ae ? $"Uses Brave's filter lists: {ae.NetworkRules:N0} blocking rules, {ae.CosmeticRules:N0} hiding rules, {ae.Scriptlets:N0} page fixes" : AdEngine.Loaded ? "Uses a short built-in list. With Brave installed and opened once, its full lists are used instead" : "Loading Brave's filter lists";
         sb.Append($"<div class='set'><span>Block ads and trackers<small>{ads}</small></span><span>{Btn(p.AdBlock ? "On" : "Off", "toggleads", p.AdBlock)}</span></div>");
         sb.Append("<div class='set'><span>Search with</span><span>" + string.Join("", new[] { "Google", "Bing", "DuckDuckGo", "Brave Search" }.Select(s => Btn(s, "search:" + s, p.Search == s))) + "</span></div>");
         sb.Append($"<div class='set'><span>Page zoom<small>How big pages are drawn</small></span><span>{string.Join("", new[] { 1.0, 1.25, 1.5, 1.75 }.Select(z => Btn($"{z * 100:0}%", FormattableString.Invariant($"zoom:{z}"), Math.Abs(p.Zoom - z) < 0.01)))}</span></div>");

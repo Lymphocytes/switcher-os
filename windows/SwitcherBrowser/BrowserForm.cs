@@ -17,7 +17,7 @@ internal sealed class Tab
     public bool Loading, Music, Audio, Overview;
     public int Blocked;
     public double Zoom = Store.Prefs.Zoom;
-    public string PageHost = "", NavTarget = "", ScriptHost = "", ScriptId = "";
+    public string PageHost = "", NavTarget = "", ScriptHost = "", ScriptId = "", SkipId = "";
     public bool ContentStarted;
 }
 
@@ -161,7 +161,7 @@ internal sealed class BrowserForm : Form
         st.AreDefaultContextMenusEnabled = true;
         await w.AddScriptToExecuteOnDocumentCreatedAsync(Scripts.SpatialNav);
         await w.AddScriptToExecuteOnDocumentCreatedAsync(Scripts.MusicShim);
-        await w.AddScriptToExecuteOnDocumentCreatedAsync(AdBlock.YouTubeJs);
+        await YouTubeSkipper(t);
         if (t.Music && Directory.Exists(Store.Prefs.MusicFolder))
             w.SetVirtualHostNameToFolderMapping("music.switcher", Store.Prefs.MusicFolder, CoreWebView2HostResourceAccessKind.Allow);
         t.C.ZoomFactor = t.Zoom;
@@ -279,6 +279,19 @@ internal sealed class BrowserForm : Form
         };
     }
 
+    /// <summary>The YouTube ad skipper is there while ad blocking is on. Pages that are already open follow along.</summary>
+    async Task YouTubeSkipper(Tab t)
+    {
+        try
+        {
+            bool on = Store.Prefs.AdBlock;
+            if (!on && t.SkipId.Length > 0) { t.W.RemoveScriptToExecuteOnDocumentCreated(t.SkipId); t.SkipId = ""; }
+            if (on && t.SkipId.Length == 0) t.SkipId = await t.W.AddScriptToExecuteOnDocumentCreatedAsync(AdBlock.YouTubeJs);
+            if (t.Url.Length > 0) await t.W.ExecuteScriptAsync("window.__sbAdsOff = " + (on ? "false;" + AdBlock.YouTubeJs : "true"));
+        }
+        catch (Exception ex) { Store.Log(ex); }
+    }
+
     /// <summary>Puts this site's hiding rules and scriptlets in place before the page's own code runs.</summary>
     async Task PageScript(Tab t, string host, bool runNow = false)
     {
@@ -309,7 +322,7 @@ internal sealed class BrowserForm : Form
             .Concat(Store.History.Take(300).Select(h => Uri.TryCreate(h.Url, UriKind.Absolute, out var u) ? u.Host.ToLowerInvariant() : "").Where(h => h.Length > 0)).Distinct().Take(40).ToList();
         Task.Run(async () =>
         {
-            for (int i = 0; i < 200 && AdEngine.Current == null; i++) await Task.Delay(250);
+            for (int i = 0; i < 200 && !AdEngine.Loaded; i++) await Task.Delay(250);
             var eng = AdEngine.Current; if (eng == null) return;
             foreach (var h in hosts) { try { var js = eng.PageScript(h); lock (_pageScripts) _pageScripts.TryAdd(h, js); } catch { } }
         });
@@ -538,7 +551,7 @@ internal sealed class BrowserForm : Form
             case "openfile": if (int.TryParse(m[9..], out var oi) && oi < Downloads.Count) Shell(Downloads[oi].Path); break;
             case "showfile": if (int.TryParse(m[9..], out var si) && si < Downloads.Count) { try { Process.Start("explorer.exe", "/select,\"" + Downloads[si].Path + "\""); } catch { } } break;
             case "canceldl": if (int.TryParse(m[9..], out var ci) && ci < Downloads.Count) { try { Downloads[ci].Op?.Cancel(); } catch { } Refresh(); } break;
-            case "toggleads": Store.Prefs.AdBlock = !Store.Prefs.AdBlock; Store.SavePrefs(); Refresh(); break;
+            case "toggleads": Store.Prefs.AdBlock = !Store.Prefs.AdBlock; Store.SavePrefs(); foreach (var at in _tabs) _ = YouTubeSkipper(at); Refresh(); break;
             case "search": Store.Prefs.Search = m[7..]; Store.SavePrefs(); Refresh(); break;
             case "zoom":
                 if (double.TryParse(m[5..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var z))
