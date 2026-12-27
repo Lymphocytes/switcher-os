@@ -72,7 +72,7 @@ internal sealed class MenuTalk
         switch (m.Str("b"))
         {
             case "a": if (r.Ask is { } q) { if (text != null) q.Done(text); } else r.A?.Invoke(); break;
-            case "x": r.X?.Invoke(); break; case "y": if (r.AskY is { } y) { if (text != null) y.Done(text); } else r.Y?.Invoke(); break;
+            case "x": if (r.XL != "Call" || Twice(r)) r.X?.Invoke(); break; case "y": if (r.AskY is { } y) { if (text != null) y.Done(text); } else r.Y?.Invoke(); break;
             case "left": r.Adjust?.Invoke(-1); break; case "right": r.Adjust?.Invoke(1); break;
         }
         Later();
@@ -82,7 +82,17 @@ internal sealed class MenuTalk
         if (_page == p) return; _page = p; if (!p.StartsWith("to:")) _find = "";
         bool pair = p == "pair"; if (_pairing && !pair) Hub.Host.Pairing.End(); _pairing = pair;
         if (p == "main" || p == "settings" || pair) Firewall.Look();
-        if (p == "photos") _saved.Clear();
+        if (p.StartsWith("chat:") && _got.TryGetValue("threads", out var g) && g.L.FirstOrDefault(t => "chat:" + t.Num("id") == p) is { } th) { th["read"] = true; _read.Add(Seen(th)); }
+    }
+    /// <summary>Texts opened here, so their dot stays away while the phone still calls them new.</summary>
+    static readonly HashSet<string> _read = new();
+    static string Seen(JsonObject t) => (Hub.Phone?.Device.Id ?? "") + "|" + t.Num("id") + "|" + t.Num("time");
+    string _once = ""; long _onceAt;
+    /// <summary>One press too many mustn't ring someone: the second press within a few seconds does it.</summary>
+    bool Twice(MRow r)
+    {
+        if (_once == r.Id && Environment.TickCount64 - _onceAt < 5000) { _once = ""; return true; }
+        _once = r.Id; _onceAt = Environment.TickCount64; Say("Press again to call " + r.Title); return false;
     }
     void Later() { if (_queued || _gone) return; _queued = true; Task.Delay(120).ContinueWith(_ => Program.Ui(() => { _queued = false; Send(false); })); }
 
@@ -138,7 +148,7 @@ internal sealed class MenuTalk
         try
         {
             var (what, args) = key.StartsWith("thread:") ? ("thread", new JsonObject { ["id"] = long.Parse(key[7..]) }) : key == "photos" ? ("photos", new JsonObject { ["from"] = 0, ["max"] = 40 }) : (key, (JsonObject?)null);
-            var a = await p.Ask(what, args, 30000); if (ReferenceEquals(p, _heard)) _got[key] = (a.List("list").ToList(), "");
+            var a = await p.Ask(what, args, 30000); if (ReferenceEquals(p, _heard)) { var l = a.List("list").ToList(); if (key == "threads") foreach (var t in l) if (_read.Contains(Seen(t))) t["read"] = true; _got[key] = (l, ""); }
         }
         catch (Exception e) { if (!again || !_got.ContainsKey(key)) _got[key] = (new(), e.Message); }
         finally { _asking.Remove(key); }
@@ -215,7 +225,7 @@ internal sealed class MenuTalk
         {
             if (p.Media is { } m) Add(new MRow { Id = "media", Glyph = m.Running ? "\uE769" : "\uE768", Hue = "Violet", Title = m.Title.Length > 0 ? m.Title : m.App, Sub = (m.Artist.Length > 0 ? m.Artist + ", " : "") + m.App, Pic = m.Art.Length > 0 ? Pics.Get(p, "art", m.Art, 256) : null, A = () => p.Send("media", ("do", "play")), AL = m.Running ? "Pause" : "Play", Adjust = d => p.Send("media", ("do", d < 0 ? "back" : "next")), X = () => p.Send("volume", ("step", -1)), XL = "Quieter", Y = () => p.Send("volume", ("step", 1)), YL = "Louder" });
             int n = p.Notices.Count(x => !x.Quiet);
-            Add(new MRow { Id = "notices", Glyph = "\uEA8F", Hue = "Amber", Title = "Notifications", Sub = p.Notices.FirstOrDefault(x => !x.Quiet) is { } f ? One(f.Title + ": " + f.Text) : "All caught up", End = n > 0 ? n.ToString() : "", Go = "notices" });
+            Add(new MRow { Id = "notices", Glyph = "\uEA8F", Hue = "Amber", Title = "Notifications", Sub = p.Notices.FirstOrDefault(x => !x.Quiet) is { } f ? One(f.Title + ": " + f.Text) : p.Notices.Count > 0 ? $"Nothing new, {p.Notices.Count} silent" : "All caught up", End = n > 0 ? n.ToString() : "", Go = "notices" });
             Add(new MRow { Id = "texts", Glyph = "\uE8BD", Hue = "Blue", Title = "Messages", Sub = "Read and answer texts", Go = "texts" });
             Add(new MRow { Id = "calls", Glyph = "\uE717", Hue = "Green", Title = "Calls", Sub = "You talk through the phone", Go = "calls" });
             Add(new MRow { Id = "photos", Glyph = "\uE91B", Hue = "Pink", Title = "Photos", Sub = "Look at them and save them here", Go = "photos" });
@@ -343,21 +353,21 @@ internal sealed class MenuTalk
     {
         if (!Ok(p, "photos", "photos")) return; Add(new MRow { Id = "all", Glyph = "\uE91B", Hue = "Pink", Title = "All photos on the big screen", A = Window<PhotosPage> });
         if (!Listed("photos", "Getting your photos…", "No photos on the phone yet")) return;
-        foreach (var x in Get("photos")!) { var id = x.Str("id"); Add(new MRow { Id = "f " + id, Glyph = "\uE91B", Hue = "Pink", Title = Hub.Time(x).ToString("ddd d MMM, ") + Hub.Time(x).ToString("t"), Sub = x.Str("album"), End = _saved.Contains(id) ? "Saved" : "", Pic = Pics.Get(p!, "thumb", id, 360), Go = "photo:" + id, AL = "Look", X = () => Save(id), XL = "Save" }); }
+        foreach (var x in Get("photos")!) { var id = x.Str("id"); Add(new MRow { Id = "f " + id, Glyph = "\uE91B", Hue = "Pink", Title = Hub.Time(x).ToString("ddd d MMM, ") + Hub.Time(x).ToString("t"), Sub = x.Str("album"), End = _saved.Contains(p!.Device.Id + id) ? "Saved" : "", Pic = Pics.Get(p!, "thumb", id, 360), Go = "photo:" + id, AL = "Look", X = () => Save(p, id), XL = "Save" }); }
     }
-    void Save(string id) { Say("Saving…"); Do("sendphoto", new JsonObject { ["id"] = id }, "", 600_000, () => _saved.Add(id)); }
+    void Save(Phone p, string id) { Say("Saving…"); Do("sendphoto", new JsonObject { ["id"] = id }, "", 600_000, () => _saved.Add(p.Device.Id + id)); }
     string OnePhoto(Phone? p, string id)
     {
         if (!Ok(p, "photos", "photos")) return "Photo"; var x = Get("photos")?.FirstOrDefault(y => y.Str("id") == id); var b = Pics.Get(p!, "photo", id, 1280) ?? Pics.Get(p!, "thumb", id, 360);
         Add(new MRow { Id = "pic", Title = "", Info = true, Pic = b, PicH = 640 });
-        Add(new MRow { Id = "save", Glyph = "\uE896", Hue = "Green", Title = _saved.Contains(id) ? "Saved in Pictures" : "Save on this PC", A = () => Save(id) });
+        Add(new MRow { Id = "save", Glyph = "\uE896", Hue = "Green", Title = _saved.Contains(p!.Device.Id + id) ? "Saved in Pictures" : "Save on this PC", A = () => Save(p, id) });
         return x != null ? Hub.Time(x).ToString("d MMMM yyyy") : "Photo";
     }
 
     void Apps(Phone? p)
     {
         if (!Ok(p, "", "") || !Listed("apps", "Getting them from the phone…", "No apps found")) return; int i = 0;
-        foreach (var a in Get("apps")!.Take(200)) { var pkg = a.Str("pkg"); Add(new MRow { Id = pkg, Glyph = "\uE71D", Title = a.Str("name"), Pic = i++ < 60 ? Pics.Get(p!, "icon", pkg, 128) : null, A = () => Do("launch", new JsonObject { ["pkg"] = pkg }, "Opened on the phone") }); }
+        foreach (var a in Get("apps")!.Take(1000)) { var pkg = a.Str("pkg"); Add(new MRow { Id = pkg, Glyph = "\uE71D", Title = a.Str("name"), Pic = i++ < 60 ? Pics.Get(p!, "icon", pkg, 128) : null, A = () => Do("launch", new JsonObject { ["pkg"] = pkg }, "Opened on the phone") }); }
     }
 
     // ---- sound and controllers
