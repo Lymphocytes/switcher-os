@@ -59,8 +59,8 @@ static class Online
         {
             resp.EnsureSuccessStatusCode();
             using var src = resp.Content.ReadAsStream(); using var dst = File.Create(file);
-            var buf = new byte[1 << 16]; long done = 0; int got;
-            while ((got = src.Read(buf, 0, buf.Length)) > 0) { dst.Write(buf, 0, got); done += got; percent((int)(done * 100 / n.size)); }
+            try { SwitcherOS.Updating.Fetch.Copy(src, dst, n.size, SwitcherOS.Updating.Fetch.Silence, done => percent((int)(done * 100 / n.size))).GetAwaiter().GetResult(); }
+            catch (TimeoutException) { throw new InvalidOperationException("The connection went silent, so the download was stopped. Try again."); }
         }
         using (var f = File.OpenRead(file))
             if (Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant() != n.sha256) { File.Delete(file); throw new InvalidOperationException("The download didn't match GitHub's checksum, so it was thrown away. Try again later."); }
