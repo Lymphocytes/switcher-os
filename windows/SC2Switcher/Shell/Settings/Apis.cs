@@ -201,7 +201,9 @@ internal static class NetApi
         }
         Sys.Run("netsh.exe", $"wlan connect name=\"{w.Ssid}\" ssid=\"{w.Ssid}\"");
         for (int i = 0; i < 15; i++) { Thread.Sleep(1000); if (Connected().Ssid == w.Ssid) return $"Connected to {w.Ssid}"; }
-        return $"Couldn't connect to {w.Ssid}. Check the password.";
+        if (w.Known) return $"Couldn't connect to {w.Ssid}. If its password changed, forget the network first.";
+        Forget(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
+        return $"Couldn't connect to {w.Ssid}. Check the password and try again.";
     }
 
     public static void Disconnect() => Sys.Run("netsh.exe", "wlan disconnect");
