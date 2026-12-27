@@ -25,7 +25,6 @@ internal sealed class TrayApp : ApplicationContext
     readonly FilesScreen _files;
     readonly BraveMode _brave;
     readonly System.Windows.Forms.Timer _fg = new() { Interval = 1000 };
-    bool _desktopBreak; // shell mode, but the user asked for the normal desktop until the next Home press
 
     public TrayApp(bool startInTray)
     {
@@ -111,7 +110,7 @@ internal sealed class TrayApp : ApplicationContext
         ThemePicker.Instance!.VisibleChanged += (_, _) => { if (!ThemePicker.Instance.Visible) PickLayout(); };
         UiSound.Enabled = cfg.UiSounds;
         _engine.HomeTapped += OnHomeTapped;
-        _menu.IsGameMode = () => _engine.Config.ShellMode;
+        _menu.IsGameMode = () => ShellOn;
         _menu.OpenProfile = p => _settings.Open(p, null);
         _menu.SetGameMode = on => { SetShellMode(on); _engine.UpdatePointer(); };
         _menu.OpenKeyboard = () => { var t = new System.Windows.Forms.Timer { Interval = 350 }; t.Tick += (_, _) => { t.Dispose(); _keyboard.OpenNow(); }; t.Start(); }; // after the menu has given the app back its focus
@@ -189,7 +188,7 @@ internal sealed class TrayApp : ApplicationContext
     }
     bool _ending;
 
-    bool ShellOn => _engine.Config.ShellMode && !_desktopBreak;
+    bool ShellOn => _engine.InGameMode;
 
     // ------------------------------------------------------------------ shell mode
 
@@ -202,7 +201,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void EnterShell()
     {
-        _desktopBreak = false;
+        _engine.DesktopBreak = false;
         SeedPins();
         Program.Trace("hide taskbar");
         ShellMode.HideTaskbar();
@@ -211,6 +210,7 @@ internal sealed class TrayApp : ApplicationContext
         Program.Trace("home shown");
         BootSplash.HomeReady();
         WindowsParts.GameModeOn(_engine.Config);
+        _engine.UpdatePointer();
     }
 
     void LeaveShell()
@@ -218,21 +218,23 @@ internal sealed class TrayApp : ApplicationContext
         Home.CloseHome();
         WindowsParts.PutBack();
         ShellMode.RestoreTaskbar();
+        _engine.UpdatePointer();
     }
 
     /// <summary>"Windows desktop" tile: normal taskbar and desktop until Home is pressed again.</summary>
     void ShowDesktop()
     {
-        _desktopBreak = true;
+        _engine.DesktopBreak = true;
         Home.CloseHome();
         WindowsParts.DesktopBack();
         ShellMode.RestoreTaskbar();
+        _engine.UpdatePointer();
     }
 
     void ShowHome()
     {
         if (!_engine.Config.ShellMode) { OpenLibrary(); return; } // without shell mode, "Home" in the menu is the library
-        if (_desktopBreak) { EnterShell(); return; }
+        if (_engine.DesktopBreak) { EnterShell(); return; }
         ScreenForm.CloseAll();
         Home.ShowHome();
     }
@@ -288,7 +290,7 @@ internal sealed class TrayApp : ApplicationContext
         // Console-style: Home takes you home; tapping it again on the Home screen opens the guide menu.
         if (MenuOpen) { CloseMenus(); return; }
         // Home in front (or still in charge while a notification pop-up holds the focus): open the menu
-        if ((Home.IsInFront || (Home.NavOpen && !AppInFront())) && !_desktopBreak) { Guide.ShowMenu(); return; }
+        if ((Home.IsInFront || (Home.NavOpen && !AppInFront())) && !_engine.DesktopBreak) { Guide.ShowMenu(); return; }
         // An app is in front (a game, Brave, anything that isn't ours or the desktop): Home opens the controller menu over it.
         if (AppInFront()) { Guide.ShowMenu(); return; }
         ShowHome();
