@@ -232,8 +232,17 @@ internal sealed class Engine : IDisposable
         ForegroundExe = exe;
         var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
+        // Games leave full screen for a moment while they load or change resolution. That's no reason to swap the controller.
+        if (fs || !FullscreenOverride || exe != _fsExe) { _fsLostAt = 0; _fsExe = exe; }
+        else if (Config.UseFullscreenGameMode && Config.AutoSwitchProfiles && ReferenceEquals(p, ActiveProfile) && Config.AppMode(exe) == null)
+        {
+            if (_fsLostAt == 0) _fsLostAt = Environment.TickCount64;
+            fs = Environment.TickCount64 - _fsLostAt < 2000;
+        }
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
+
+    string? _fsExe; long _fsLostAt;
 
     static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "cleanmgr", "magnify" };
     static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "amd-software", "radeonsoftware-setup" };
@@ -305,6 +314,8 @@ internal sealed class Engine : IDisposable
         try { if (hide) PointerHider.Hide(); else PointerHider.Show(); } catch { }
     }
 
+    IOutput? _parked; Mode _parkedMode; // the virtual controller of the game behind, plugged in with nothing pressed
+
     void ApplyModeAsync() => ThreadPool.QueueUserWorkItem(_ => ApplyMode());
 
     void ApplyMode()
@@ -321,7 +332,11 @@ internal sealed class Engine : IDisposable
             lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); }
             if (old != null) old.Rumble -= OnRumble;
             _rumbleLow = _rumbleHigh = 0;
-            try { old?.Neutral(); old?.Dispose(); } catch { }
+            try { old?.Neutral(); } catch { }
+            // While you type in another app, the game behind it keeps its controller: many pause or stop listening when it's unplugged.
+            if (old is XboxOutput or PlayStationOutput && mode is Mode.KeyboardMouse or Mode.Desktop) { _parked = old; _parkedMode = _appliedMode; old = null; }
+            else if (_parked != null && mode != _parkedMode && mode is not (Mode.KeyboardMouse or Mode.Desktop)) { try { _parked.Dispose(); } catch { } _parked = null; }
+            try { old?.Dispose(); } catch { }
 
             var ids = AllInstanceIds();
             if (hide)
@@ -342,7 +357,8 @@ internal sealed class Engine : IDisposable
             OutputProblem = null;
             try
             {
-                created = mode switch
+                if (_parked != null && mode == _parkedMode) { created = _parked; _parked = null; }
+                else created = mode switch
                 {
                     Mode.Xbox => new XboxOutput(),
                     Mode.PlayStation => new PlayStationOutput(),
@@ -920,7 +936,8 @@ internal sealed class Engine : IDisposable
         lock (_lock)
         {
             try { _output?.Neutral(); _output?.Dispose(); } catch { }
-            _output = null;
+            try { _parked?.Dispose(); } catch { }
+            _output = _parked = null;
             foreach (var d in _devices.Values) { d.RestoreLizard(); d.Dispose(); }
             _devices.Clear();
         }

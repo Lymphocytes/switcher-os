@@ -26,7 +26,7 @@ static class AppSettingsTests
         c.OwnProfile("game", "Game").VibrationStrength = 40; r.E.ProfilesEdited(); r.Front("game", full: true);
         Check.Is("mode: it still does with settings of its own", r.E.Mode == Mode.Xbox);
         Check.Is("mode: and those settings are used", r.E.ActiveProfile.VibrationStrength == 40);
-        r.Front("game", full: false);
+        r.Front("game", full: false); Thread.Sleep(2100); r.E.CheckForeground();
         Check.Is("mode: in a window it follows the default", r.E.Mode == Mode.KeyboardMouse);
         c.Default.Mode = Mode.PlayStation;
         Check.Is("mode: also when the default changes", r.E.Mode == Mode.PlayStation);

@@ -25,6 +25,7 @@ internal sealed class TrayApp : ApplicationContext
     readonly FilesScreen _files;
     readonly BraveMode _brave;
     readonly System.Windows.Forms.Timer _fg = new() { Interval = 1000 };
+    readonly System.Windows.Forms.Timer _front = new() { Interval = 250 }; // which app is in front, so it gets its controller mode soon after it opens
 
     public TrayApp(bool startInTray)
     {
@@ -127,10 +128,11 @@ internal sealed class TrayApp : ApplicationContext
         {
             if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
         };
-        _fg.Tick += (_, _) => { _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
+        _front.Tick += (_, _) => _engine.CheckForeground();
+        _fg.Tick += (_, _) => { Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
         SC2Switcher.Shell.Perf.PerfOverlay.Start(cfg);
         SC2Switcher.Shell.Perf.SteamDisplay.Start(cfg);
-        _fg.Start();
+        _fg.Start(); _front.Start();
         Quiet.Slim += () =>
         {
             Covers.Slim(40); if (!_files.Visible) IconCache.ForgetFiles();
@@ -378,7 +380,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void ExitApp()
     {
-        _fg.Stop();
+        _fg.Stop(); _front.Stop();
         SC2Switcher.Shell.Perf.FrameTrace.StopNow();
         _tray.Visible = false;
         _ending = true;
