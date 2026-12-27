@@ -248,6 +248,7 @@ static class Starter
     /// <summary>The switcher sends "target TAB arguments TAB folder"; each is started as you.</summary>
     static void LaunchService()
     {
+        string said = "";
         while (true)
         {
             try
@@ -262,7 +263,12 @@ static class Starter
                 // On its own thread: Windows can hang for most of a minute on one link, and the next request mustn't wait for that.
                 if (!string.IsNullOrEmpty(line)) ThreadPool.QueueUserWorkItem(_ => StartOne(line));
             }
-            catch (Exception e) { Log("launch: " + e.Message); Thread.Sleep(300); }
+            catch (Exception e)
+            {
+                // Another account's starter has the name: that lasts until it signs out, so it's said once and tried again now and then.
+                if (e.Message != said) { said = e.Message; Log("launch: " + e.Message); }
+                Thread.Sleep(e is UnauthorizedAccessException or IOException ? 5000 : 300);
+            }
         }
     }
 
