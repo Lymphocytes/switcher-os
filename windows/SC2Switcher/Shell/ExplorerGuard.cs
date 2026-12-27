@@ -44,7 +44,12 @@ internal sealed class ExplorerGuard
             string? path = FolderOf(h);
             if (path == null && _unsure.Add(h)) continue; // it may still be opening, and not know yet what it shows: ask once more
             _unsure.Remove(h); _seen.Add(h);
-            if (ExplorerPageRule.ControlPanel(path)) continue;
+            if (ExplorerPageRule.ControlPanel(path))
+            {
+                // Windows doesn't always let it come to the front by itself: then it would sit unseen behind the screen you opened it from.
+                if (!_old.Contains(h) && WindowFit.OpenedFromHere()) { Program.Trace("Control Panel page: brought to the front"); Foreground.Bring(h); }
+                continue;
+            }
             PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
             if (_old.Contains(h)) continue; // left open on the desktop, nobody asks for it now: Home stays in front
             try { ShellMode.OpenFiles(path); } catch { }

@@ -162,7 +162,7 @@ internal static class WindowFit
     static readonly HashSet<IntPtr> _back = new();
 
     /// <summary>You opened something in the last minute, and one of our own screens is still in front.</summary>
-    static bool OpenedFromHere()
+    public static bool OpenedFromHere()
     {
         if (Environment.TickCount64 - ShellMode.LastLaunch > 60_000) return false;
         GetWindowThreadProcessId(GetForegroundWindow(), out uint front);
