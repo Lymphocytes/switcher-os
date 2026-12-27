@@ -151,6 +151,7 @@ internal sealed class FilesScreen : ScreenForm
 
     void Reload(string? selectName = null)
     {
+        if (_search != null) { Search(_search, selectName); return; } // results stay results: they're looked up again, not swapped for the folder
         int gen = ++_loadGen;
         var path = _path; bool hidden = _hidden; var sort = _sort; bool desc = _desc;
         if (path == null)
@@ -242,10 +243,16 @@ internal sealed class FilesScreen : ScreenForm
     {
         text = text.Trim();
         if (text.Length == 0) return;
+        _picked.Clear(); // what was selected is out of sight now, so no action may land on it
+        Search(text, null);
+    }
+
+    void Search(string text, string? selectName)
+    {
         var root = _path ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         _search = text; _busy = $"Searching for \"{text}\"…";
         int gen = ++_loadGen;
-        bool hidden = _hidden;
+        bool hidden = _hidden; var sort = _sort; bool desc = _desc;
         Task.Run(() =>
         {
             var opts = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
@@ -253,14 +260,26 @@ internal sealed class FilesScreen : ScreenForm
             foreach (var p in Directory.EnumerateFileSystemEntries(root, "*" + text + "*", opts))
             {
                 bool isDir = Directory.Exists(p);
-                hits.Add(new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" });
+                var hit = new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" };
+                try { hit.Modified = File.GetLastWriteTime(p); if (!isDir) hit.Size = new FileInfo(p).Length; } catch { } // for Sort by
+                hits.Add(hit);
                 if (hits.Count >= 500 || gen != _loadGen) break;
             }
-            return hits;
+            return Sorted(hits.Where(h => h.IsDir), sort, desc).Concat(Sorted(hits.Where(h => !h.IsDir), sort, desc)).ToList();
         }).ContinueWith(t =>
         {
             if (gen != _loadGen || IsDisposed) return;
-            BeginInvoke(() => { _busy = null; _entries = t.IsFaulted ? new() : t.Result; _sel = 0; _cols = 5; _grid.Reset(); if (_entries.Count == 0) Toast("Nothing found"); Invalidate(); });
+            BeginInvoke(() =>
+            {
+                if (gen != _loadGen) return; // another folder was opened meanwhile
+                _busy = null; _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
+                // names repeat across folders: stay where the cursor was if that still fits, before looking for the name elsewhere
+                int at = Math.Clamp(_sel, 0, Math.Max(0, _entries.Count - 1));
+                int named = selectName == null || Cur?.Name == selectName ? -1 : _entries.FindIndex(e => e.Name.Equals(selectName, StringComparison.OrdinalIgnoreCase));
+                _sel = selectName == null ? 0 : named >= 0 ? named : at;
+                if (selectName == null) { _grid.Reset(); if (_entries.Count == 0) Toast("Nothing found"); }
+                Invalidate();
+            });
         });
         Invalidate();
     }
@@ -374,7 +393,7 @@ internal sealed class FilesScreen : ScreenForm
             if (t.Count > 0) items.Add(new MenuItem { Title = "Delete forever", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Deleting…", () => { int n = Bin.Delete(t); return $"Deleted {n} item{(n == 1 ? "" : "s")}"; }) });
             if (_entries.Count > 0) items.Add(new MenuItem { Title = "Empty Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Emptying…", () => { Bin.Empty(); return "Recycle Bin emptied"; }) });
             if (t.Count > 0) items.Add(new MenuItem { Title = "Select all", Glyph = "\uE8B3", Hue = Hue.Blue, Run = () => { foreach (var e in _entries) _picked.Add(e.Path); } });
-            _menu = items; _menuTitle = t.Count == 1 ? Cur?.Name ?? "Recycle Bin" : t.Count > 1 ? $"{t.Count} items" : "Recycle Bin"; _menuSel = 0;
+            _menu = items; _menuTitle = t.Count == 1 ? _entries.Find(e => e.Path == t[0])?.Name ?? "Recycle Bin" : t.Count > 1 ? $"{t.Count} items" : "Recycle Bin"; _menuSel = 0;
             if (items.Count == 0) { _menu = null; Toast("The Recycle Bin is empty"); }
             return;
         }
