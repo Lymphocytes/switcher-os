@@ -77,19 +77,19 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
         if (PipOpen) ClosePip();
         var path = BrowserPath();
         if (path == null) return;
+        bool brave = path.EndsWith("brave.exe", StringComparison.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(url))
         {
-            bool brave = path.EndsWith("brave.exe", StringComparison.OrdinalIgnoreCase);
             if (brave && !url.Contains("://")) url = "https://search.brave.com/search?q=" + Uri.EscapeDataString(url);
             ShellMode.Launch(path, "\"" + url.Replace("\"", "") + "\"");
-            _wantFullscreenUntil = Environment.TickCount64 + 15000;
+            _wantFullscreenUntil = brave ? Environment.TickCount64 + 15000 : 0; // Switcher Browser always fills the screen; F11 there hides its tabs
             ToFrontWhenThere(path);
             return;
         }
         var existing = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)).Select(p => p.MainWindowHandle).FirstOrDefault(h => h != IntPtr.Zero);
         if (existing != IntPtr.Zero) Foreground.SwitchTo(existing);
         else { ShellMode.Launch(path); ToFrontWhenThere(path); }
-        _wantFullscreenUntil = Environment.TickCount64 + 15000;
+        _wantFullscreenUntil = brave ? Environment.TickCount64 + 15000 : 0; // Switcher Browser always fills the screen; F11 there hides its tabs
     }
 
     /// <summary>
@@ -230,22 +230,31 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
     bool PipInFront => PipOpen && Win.GetForegroundWindow() == _pipHwnd;
 
     static IntPtr BraveWindow() => BrowserProcs().Select(p => p.MainWindowHandle).FirstOrDefault(h => h != IntPtr.Zero);
+    static IntPtr WindowOf(string exe) => System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)).Select(p => p.MainWindowHandle).FirstOrDefault(h => h != IntPtr.Zero);
 
-    /// <summary>Opens Brave as a small always-on-top window in a corner, over whatever you're playing, and gives it the controller.</summary>
+    /// <summary>The browser window for the corner: the one you're looking at, else the browser chosen in Settings, else the other one if it's open.</summary>
+    IntPtr WindowForPip(IntPtr fg)
+    {
+        if (BraveInFront()) return fg;
+        var h = BrowserPath() is { } path ? WindowOf(path) : IntPtr.Zero;
+        return h != IntPtr.Zero ? h : BraveWindow();
+    }
+
+    /// <summary>Opens the browser as a small always-on-top window in a corner, over whatever you're playing, and gives it the controller.</summary>
     public void OpenPip()
     {
         var fg = Win.GetForegroundWindow();
         if (!PipOpen) _gameHwnd = GameFor(fg);
-        var h = BraveWindow();
+        var h = WindowForPip(fg);
         if (h == IntPtr.Zero)
         {
-            var path = BravePath();
+            var path = BrowserPath();
             if (path == null) return;
             ShellMode.Launch(path);
             var ui = SynchronizationContext.Current;
             Task.Run(async () =>
             {
-                for (int i = 0; i < 40; i++) { await Task.Delay(250); var w = BraveWindow(); if (w != IntPtr.Zero) { ui?.Post(_ => MakePip(w, true), null); return; } }
+                for (int i = 0; i < 40; i++) { await Task.Delay(250); var w = WindowOf(path); if (w != IntPtr.Zero) { ui?.Post(_ => MakePip(w, true), null); return; } }
             });
             return;
         }
@@ -257,7 +266,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
         _pipHwnd = h;
         if (IsZoomed(h) || IsIconic(h)) ShowWindow(h, 9 /*SW_RESTORE*/);
         Foreground.SwitchTo(h);
-        if (Win.ForegroundIsFullscreen()) { Input.Combo(0x7A); Thread.Sleep(250); } // leave F11 full screen
+        if (Win.ForegroundIsFullscreen() && string.Equals(Win.ForegroundProcessName(), "brave", StringComparison.OrdinalIgnoreCase)) { Input.Combo(0x7A); Thread.Sleep(250); } // leave F11 full screen (Switcher Browser just gets smaller; F11 would hide its tabs)
         PlacePip();
         if (!takeControl) GiveBack();
     }
