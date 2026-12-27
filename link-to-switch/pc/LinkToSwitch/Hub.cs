@@ -295,6 +295,23 @@ internal static class Hub
     }
 }
 
+/// <summary>Sending a text. One that doesn't go through is kept, so it's there again when the same person is written to.</summary>
+internal static class Texting
+{
+    static readonly Dictionary<(string Phone, string To), string> _kept = new();
+    /// <summary>What was written to this number and hasn't been sent, or nothing.</summary>
+    public static string Kept(Phone? p, string to) => p != null && _kept.TryGetValue((p.Device.Id, to), out var t) ? t : "";
+    /// <summary>Sends it and says how it went.</summary>
+    public static async Task<string> Send(Phone p, string to, string text)
+    {
+        var k = (p.Device.Id, to); _kept[k] = text; JsonObject a;
+        try { a = await p.Ask("sms", new JsonObject { ["to"] = to, ["text"] = text }, 40000); }
+        catch (Exception e) { throw new Exception(e.Message + ". Your text is kept for when you write again"); }
+        if (_kept.TryGetValue(k, out var t) && t == text) _kept.Remove(k);
+        return a.Str("note").Length > 0 ? "The phone is still sending it" : "Sent";
+    }
+}
+
 /// <summary>The clipboard, both ways.</summary>
 internal static class Clips
 {

@@ -23,6 +23,8 @@ internal sealed class MRow
 {
     public string Id = "", Glyph = "", Title = "", Sub = "", End = "", Hue = ""; public bool Head, Info, Long, Sure; public bool? On; public float? Level;
     public Action? A, X, Y; public Action<int>? Adjust; public string AL = "", XL = "", YL = "", Go = ""; public (string Prompt, string Start, Action<string> Done)? Ask, AskY; public Bitmap? Pic; public float PicH;
+    /// <summary>The phone this row is about.</summary>
+    public Phone? P;
 }
 
 /// <summary>One open menu.</summary>
@@ -34,6 +36,8 @@ internal sealed class MenuTalk
     // what the phone answered for the page that's open
     readonly Dictionary<string, (List<JsonObject> L, string Why)> _got = new(); readonly HashSet<string> _asking = new(); string _find = ""; readonly Dictionary<string, (string Name, string Number)> _who = new(); readonly HashSet<string> _saved = new();
     bool _pairing;
+    // Rows that ask for a text, by phone. Writing takes a while, and by then the page may be about another phone or the row may be gone.
+    readonly Dictionary<(string, string), MRow> _asks = new(); Phone? _for;
 
     public MenuTalk(NamedPipeServerStream p) => _p = p;
     /// <summary>How many menus are open.</summary>
@@ -68,13 +72,17 @@ internal sealed class MenuTalk
     {
         if (_gone) return;
         if (m.Str("open") is { Length: > 0 } page) { Page(page); Send(true); return; }
-        var id = m.Str("do"); var r = _rows.FirstOrDefault(x => x.Id == id); if (r == null) return; var text = m["text"] != null ? m.Str("text") : null; if (text?.Length > 5000) text = text[..5000];
-        switch (m.Str("b"))
+        var id = m.Str("do"); var text = m["text"] != null ? m.Str("text") : null; var ph = m["phone"] != null ? m.Str("phone") : _heard?.Device.Id ?? "";
+        var r = _rows.FirstOrDefault(x => x.Id == id && (x.P?.Device.Id ?? "") == ph) ?? (text != null ? _asks.GetValueOrDefault((ph, id)) : null); if (r == null) { if (text != null) Say("Not sent, this isn't open any more"); return; }
+        if (text?.Length > 5000) text = text[..5000];
+        _for = r.P;
+        try { switch (m.Str("b"))
         {
             case "a": if (r.Ask is { } q) { if (text != null) q.Done(text); } else r.A?.Invoke(); break;
             case "x": r.X?.Invoke(); break; case "y": if (r.AskY is { } y) { if (text != null) y.Done(text); } else r.Y?.Invoke(); break;
             case "left": r.Adjust?.Invoke(-1); break; case "right": r.Adjust?.Invoke(1); break;
-        }
+        } }
+        finally { _for = null; }
         Later();
     }
     void Page(string p)
@@ -86,7 +94,7 @@ internal sealed class MenuTalk
     }
     void Later() { if (_queued || _gone) return; _queued = true; Task.Delay(120).ContinueWith(_ => Program.Ui(() => { _queued = false; Send(false); })); }
 
-    void Hear(Phone? p) { if (ReferenceEquals(_heard, p)) return; if (_heard != null) _heard.Changed -= News; _heard = p; if (p != null) p.Changed += News; _got.Clear(); }
+    void Hear(Phone? p) { if (ReferenceEquals(_heard, p)) return; if (_heard != null && p != null && _page.Split(':')[0] is "chat" or "person" or "photo" or "notice") Out(new() { ["goto"] = "main" }); _who.Clear(); if (_heard != null) _heard.Changed -= News; _heard = p; if (p != null) p.Changed += News; _got.Clear(); }
     void News(string what)
     {
         if (what is "all") _got.Clear();
@@ -105,14 +113,15 @@ internal sealed class MenuTalk
             void S(string k, string v) { if (v.Length > 0) o[k] = v; } void B(string k, bool v) { if (v) o[k] = true; }
             S("glyph", r.Glyph); S("sub", r.Sub); S("end", r.End); S("hue", r.Hue); S("al", r.AL); S("xl", r.XL); S("yl", r.YL); S("go", r.Go);
             B("head", r.Head); B("info", r.Info); B("long", r.Long); B("sure", r.Sure); B("a", r.A != null || r.Go.Length > 0 || r.Ask != null); B("x", r.X != null); B("y", r.Y != null || r.AskY != null); B("adj", r.Adjust != null);
-            if (r.On is { } on) o["on"] = on; if (r.Level is { } lv) o["level"] = MathF.Round(lv, 2); if (r.Ask is { } q) { o["ask"] = q.Prompt; S("start", q.Start); } if (r.AskY is { } qy) o["asky"] = qy.Prompt;
+            if (r.On is { } on) o["on"] = on; if (r.Level is { } lv) o["level"] = MathF.Round(lv, 2); if (r.Ask is { } q) { o["ask"] = q.Prompt; S("start", q.Start); } if (r.AskY is { } qy) { o["asky"] = qy.Prompt; S("starty", qy.Start); }
+            r.P = _heard; if (r.Ask != null || r.AskY != null) { if (_asks.Count > 3000) _asks.Clear(); _asks[(_heard?.Device.Id ?? "", r.Id)] = r; }
             if (r.Pic != null)
             {
                 var d = _drawn.GetValue(r.Pic, Draw); o["pic"] = d[0]; if (r.PicH > 0) o["pich"] = r.PicH; if (_pics.Add(d[0])) pics[d[0]] = d[1];
             }
             a.Add(o);
         }
-        var all = new JsonObject { ["page"] = _page, ["title"] = title, ["name"] = Hub.Phone?.Name ?? "", ["linked"] = Hub.Phone?.On == true, ["count"] = Hub.Phone is { On: true } p ? p.Notices.Count(n => !n.Quiet) : 0, ["rows"] = a };
+        var all = new JsonObject { ["page"] = _page, ["title"] = title, ["phone"] = _heard?.Device.Id ?? "", ["name"] = Hub.Phone?.Name ?? "", ["linked"] = Hub.Phone?.On == true, ["count"] = Hub.Phone is { On: true } p ? p.Notices.Count(n => !n.Quiet) : 0, ["rows"] = a };
         var t = all.ToJsonString(); if (!force && t == _sent && pics.Count == 0) return; _sent = t; if (pics.Count > 0) all["pics"] = pics; Out(all);
     }
     static string[] Draw(Bitmap b)
@@ -147,7 +156,7 @@ internal sealed class MenuTalk
     /// <summary>Does something on the phone and says how it went.</summary>
     async void Do(string what, JsonObject? a, string done = "", int ms = 15000, Action? then = null)
     {
-        try { if (Hub.Phone is not { } p) throw new Exception("No phone is linked"); await p.Ask(what, a, ms); if (done.Length > 0) Say(done); then?.Invoke(); } catch (Exception e) { Say(e.Message); }
+        try { if ((_for ?? Hub.Phone) is not { } p) throw new Exception("No phone is linked"); await p.Ask(what, a, ms); if (done.Length > 0) Say(done); then?.Invoke(); } catch (Exception e) { Say(e.Message); }
         Later();
     }
     /// <summary>The window of this program, on one of its pages. The menu goes away and puts it in front.</summary>
@@ -275,7 +284,12 @@ internal sealed class MenuTalk
     }
 
     // ---- texts
-    void Sms(string to, string text, long thread) { if (text.Trim().Length == 0) return; Say("Sending…"); Do("sms", new JsonObject { ["to"] = to, ["text"] = text }, "Sent", 40000, () => { Load("threads", true); if (thread >= 0) Load("thread:" + thread, true); }); }
+    async void Sms(string to, string text, long thread)
+    {
+        if (text.Trim().Length == 0 || (_for ?? Hub.Phone) is not { } p) return; Say("Sending…");
+        try { Say(await Texting.Send(p, to, text)); if (ReferenceEquals(p, _heard)) { Load("threads", true); if (thread >= 0) Load("thread:" + thread, true); } } catch (Exception e) { Say(e.Message); }
+        Later();
+    }
     void Texts(Phone? p)
     {
         if (!Ok(p, "messages", "messages")) return; Add(new MRow { Id = "new", Glyph = "\uE710", Hue = "Green", Title = "New message", Go = "to:text" });
@@ -283,7 +297,7 @@ internal sealed class MenuTalk
         foreach (var t in Get("threads")!.Take(60))
         {
             var to = t.Strings("to").ToArray(); long id = t.Num("id"); var name = t.Str("name"); bool one = to.Length == 1;
-            Add(new MRow { Id = "t " + id, Glyph = one ? "\uE77B" : "\uE716", Hue = "Blue", Title = name, Sub = One(t.Str("text")), End = (t.Flag("read", true) ? "" : "● ") + Ago(Hub.Time(t)), Pic = Face(p!, to.FirstOrDefault() ?? "", t.Flag("face")), Go = "chat:" + id, AL = "Open", AskY = one ? ("Text to " + name, "", x => Sms(to[0], x, id)) : null, YL = "Write", X = one ? () => Dial(name, to[0]) : null, XL = "Call" });
+            Add(new MRow { Id = "t " + id, Glyph = one ? "\uE77B" : "\uE716", Hue = "Blue", Title = name, Sub = One(t.Str("text")), End = (t.Flag("read", true) ? "" : "● ") + Ago(Hub.Time(t)), Pic = Face(p!, to.FirstOrDefault() ?? "", t.Flag("face")), Go = "chat:" + id, AL = "Open", AskY = one ? ("Text to " + name, Texting.Kept(p, to[0]), x => Sms(to[0], x, id)) : null, YL = "Write", X = one ? () => Dial(name, to[0]) : null, XL = "Call" });
         }
     }
     string Chat(Phone? p, string id)
@@ -291,7 +305,7 @@ internal sealed class MenuTalk
         if (!Ok(p, "messages", "messages")) return "Messages"; var t = Get("threads")?.FirstOrDefault(x => x.Num("id").ToString() == id); var to = t?.Strings("to").ToArray() ?? Array.Empty<string>(); var name = t?.Str("name") ?? "Messages";
         if (t != null && to.Length == 1)
         {
-            Add(new MRow { Id = "write", Glyph = "\uE8AC", Hue = "Blue", Title = "Write", Ask = ("Text to " + name, "", x => Sms(to[0], x, long.Parse(id))) });
+            Add(new MRow { Id = "write", Glyph = "\uE8AC", Hue = "Blue", Title = "Write", Ask = ("Text to " + name, Texting.Kept(p, to[0]), x => Sms(to[0], x, long.Parse(id))) });
             Add(new MRow { Id = "call", Glyph = "\uE717", Hue = "Green", Title = "Call", Sure = true, A = () => Dial(name, to[0]) });
         }
         else if (t != null) Add(Inf("group", "A group", "Group texts can be read here, but answered only on the phone"));
@@ -307,7 +321,7 @@ internal sealed class MenuTalk
     }
 
     // ---- calls
-    void Dial(string name, string number) { if (Hub.Phone is { } p && !p.Can.Contains("dial")) { Say("Allow calls on the phone first"); return; } Do("dial", new JsonObject { ["number"] = number }, "Calling on the phone"); }
+    void Dial(string name, string number) { if ((_for ?? Hub.Phone) is { } p && !p.Can.Contains("dial")) { Say("Allow calls on the phone first"); return; } Do("dial", new JsonObject { ["number"] = number }, "Calling on the phone"); }
     void Calls(Phone? p)
     {
         if (!Ok(p, "calls", "calls")) return; if (p!.Call is { } now) CallRows(p, now);
@@ -321,9 +335,9 @@ internal sealed class MenuTalk
     }
     string Person(Phone? p, string key)
     {
-        if (!Ok(p, "", "") || !_who.TryGetValue(key, out var w)) return "Calls";
+        if (!Ok(p, "", "")) return "Calls"; if (!_who.TryGetValue(key, out var w)) { Add(Inf("gone", "This call isn't in the list any more", "")); return "Calls"; }
         Add(new MRow { Id = "call", Glyph = "\uE717", Hue = "Green", Title = "Call", Sub = w.Number, A = () => Dial(w.Name, w.Number) });
-        Add(new MRow { Id = "text", Glyph = "\uE8BD", Hue = "Blue", Title = "Send a text", Ask = ("Text to " + w.Name, "", t => Sms(w.Number, t, -1)) });
+        Add(new MRow { Id = "text", Glyph = "\uE8BD", Hue = "Blue", Title = "Send a text", Ask = ("Text to " + w.Name, Texting.Kept(p, w.Number), t => Sms(w.Number, t, -1)) });
         Add(new MRow { Id = "copy", Glyph = "\uE77F", Hue = "Amber", Title = "Copy the number", A = () => { if (Clips.Put(() => Clipboard.SetText(w.Number))) Say("Copied"); } });
         return w.Name;
     }
@@ -331,9 +345,9 @@ internal sealed class MenuTalk
     {
         if (!Ok(p, "", "")) return; bool call = why == "call"; var q = _find.Trim(); var digits = new string(q.Where(char.IsDigit).ToArray());
         Add(new MRow { Id = "find", Glyph = "\uE721", Hue = "Blue", Title = q.Length > 0 ? q : "Search, or type a number", Sub = q.Length > 0 ? "Search again" : "", Ask = ("Name or number", _find, t => _find = t) });
-        void One(string id, string name, string number, Bitmap? pic) => Add(call ? new MRow { Id = id, Glyph = "\uE77B", Hue = "Teal", Title = name, Sub = number, Pic = pic, Sure = true, A = () => Dial(name, number), AL = "Call" } : new MRow { Id = id, Glyph = "\uE77B", Hue = "Teal", Title = name, Sub = number, Pic = pic, Ask = ("Text to " + name, "", t => Sms(number, t, -1)), AL = "Write" });
+        void One(string id, string name, string number, Bitmap? pic) => Add(call ? new MRow { Id = id, Glyph = "\uE77B", Hue = "Teal", Title = name, Sub = number, Pic = pic, Sure = true, A = () => Dial(name, number), AL = "Call" } : new MRow { Id = id, Glyph = "\uE77B", Hue = "Teal", Title = name, Sub = number, Pic = pic, Ask = ("Text to " + name, Texting.Kept(p, number), t => Sms(number, t, -1)), AL = "Write" });
         if (digits.Length >= 3 && q.All(c => char.IsDigit(c) || " +-().".Contains(c))) One("num", q, "Use this number", null);
-        if (_rows[^1].Id == "num") { var r = _rows[^1]; if (call) r.A = () => Dial(q, q); else r.Ask = ("Text to " + q, "", t => Sms(q, t, -1)); }
+        if (_rows[^1].Id == "num") { var r = _rows[^1]; if (call) r.A = () => Dial(q, q); else r.Ask = ("Text to " + q, Texting.Kept(p, q), t => Sms(q, t, -1)); }
         if (!Listed("contacts", "Getting your contacts…", "No contacts on the phone")) return; int i = 0;
         foreach (var c in Get("contacts")!.Where(c => q.Length == 0 || c.Str("name").Contains(q, StringComparison.CurrentCultureIgnoreCase) || digits.Length >= 3 && new string(c.Str("number").Where(char.IsDigit).ToArray()).Contains(digits)).Take(150)) One("p" + i++ + c.Str("number"), c.Str("name"), c.Str("number"), i <= 40 ? Face(p!, c.Str("number"), c.Flag("face")) : null);
     }
