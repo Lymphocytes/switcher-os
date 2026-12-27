@@ -54,6 +54,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
     /// <summary>Process names the browser controls (cursor, menu, picture in picture) work in.</summary>
     public static bool IsBrowser(string? name) => name != null && (name.Equals("brave", StringComparison.OrdinalIgnoreCase) || name.Equals("SwitcherBrowser", StringComparison.OrdinalIgnoreCase));
+    static bool OwnInFront => string.Equals(Win.ForegroundProcessName(), "SwitcherBrowser", StringComparison.OrdinalIgnoreCase);
     static IEnumerable<System.Diagnostics.Process> BrowserProcs() => System.Diagnostics.Process.GetProcessesByName("SwitcherBrowser").Concat(System.Diagnostics.Process.GetProcessesByName("brave"));
 
     public static string? BravePath()
@@ -556,7 +557,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
             _engine.PushNav(this);
             _cursor.ShowAt((int)_px, (int)_py);
             _tick.Start();
-            if (!PipInFront) _hints.Flash(Area());
+            if (!PipInFront) _hints.Flash(Area(), OwnInFront);
         }
         else
         {
@@ -695,8 +696,8 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
             case NavKey.Menu: OpenMenu(); return;
             case NavKey.View:
                 // Switcher Browser: ⧉ opens its full-screen tab switcher. Brave: show the controls.
-                if (string.Equals(Win.ForegroundProcessName(), "SwitcherBrowser", StringComparison.OrdinalIgnoreCase)) Input.Combo(0xA2, 0xA0, 0x41);
-                else _hints.Flash(Area());
+                if (OwnInFront) Input.Combo(0xA2, 0xA0, 0x41);
+                else _hints.Flash(Area(), OwnInFront);
                 return;
             case NavKey.B: Input.Combo(0xA4, 0x25); break;                 // Alt+Left: back
             case NavKey.LB: Input.Combo(0xA2, 0xA0, 0x09); break;          // Ctrl+Shift+Tab: previous tab

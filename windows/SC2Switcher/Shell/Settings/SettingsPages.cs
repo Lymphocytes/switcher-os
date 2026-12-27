@@ -934,7 +934,7 @@ internal sealed partial class SettingsHub
             return new List<Item>
             {
                 new() { Title = "Controller settings", Sub = "Profiles, buttons, modes", Run = _openControllerSettings },
-                Toggle("Controller cursor in Brave", () => c.BraveCursor, on => { c.BraveCursor = on; c.Save(); }, "Xbox-style cursor: left stick moves, right stick scrolls, A clicks"),
+                Toggle("Controller cursor in the browser", () => c.BraveCursor, on => { c.BraveCursor = on; c.Save(); }, "Xbox-style cursor: left stick moves, right stick scrolls, A clicks"),
                 Toggle("Hide the mouse pointer", () => c.HidePointer, on => { c.HidePointer = on; c.Save(); _engine.UpdatePointer(); }, "Only show it in Keyboard & mouse mode"),
                 Toggle("Use as Windows shell", () => c.ShellMode, on => ShellMode.SetEnabled?.Invoke(on), "Home replaces the taskbar and Start"),
             };
