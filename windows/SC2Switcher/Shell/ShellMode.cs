@@ -141,11 +141,12 @@ internal static class ShellMode
     /// so apps start as a normal user even when Explorer isn't running. False if the service isn't there.
     /// </summary>
     /// <summary>Starts a program with arguments as you, not as administrator: File Explorer's desktop is asked to do it, since it runs as you.</summary>
-    public static void LaunchAs(string exe, string args, string? dir = null)
+    /// <remarks>quiet: it starts without a window, so it doesn't count as an app that is being opened.</remarks>
+    public static void LaunchAs(string exe, string args, string? dir = null, bool quiet = false)
     {
         if (args.Length == 0) { Launch(exe, "", dir); return; }
         if (Simulator.Blocks(exe + " " + args)) return;
-        LastLaunch = Environment.TickCount64;
+        if (!quiet) LastLaunch = Environment.TickCount64;
         Program.Trace("launch: " + exe + " " + args);
         if (!WindowsParts.Explorer.TrayThere && WindowsParts.NeedsDesktop(exe)) WindowsParts.DesktopFor(exe);
         if (!WindowsParts.Explorer.TrayThere) { StartAsYou(exe, args, dir); return; }

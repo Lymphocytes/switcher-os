@@ -57,6 +57,18 @@ internal static class LinkMenu
     static readonly Dictionary<string, Image> _pics = new();
     static NamedPipeClientStream? _p; static SynchronizationContext? _ui; static int _run; static bool _open;
 
+    /// <summary>With a phone added, Link to Switch runs from the start, so the phone links again after a restart or an update without the menu being opened first.
+    /// It closes itself again when it's already running.</summary>
+    public static void StartQuietly()
+    {
+        if (_pretend || !Paired || !Installed) return;
+        new Thread(() =>
+        {
+            Thread.Sleep(5000); // Home comes first
+            try { ShellMode.LaunchAs(Exe, "--background", Path.GetDirectoryName(Exe), true); } catch (Exception e) { Program.Trace("link: not started, " + e.GetType().Name + " " + e.Message); }
+        }) { IsBackground = true, Name = "link start" }.Start();
+    }
+
     /// <summary>A menu opened. Starts Link to Switch, without its window, when it isn't running.</summary>
     public static void Open()
     {

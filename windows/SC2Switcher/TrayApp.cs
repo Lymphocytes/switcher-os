@@ -166,6 +166,7 @@ internal sealed class TrayApp : ApplicationContext
         Program.Trace("shell mode = " + cfg.ShellMode + ", profiles = " + cfg.Profiles.Count + ", pins = " + cfg.PinnedApps.Count);
         if (cfg.ShellMode) EnterShell();
         else if (cfg.ShowMenuOnStart && !startInTray) Guide.ShowMenu();
+        SC2Switcher.Shell.Hub.LinkMenu.StartQuietly();
     }
 
     LayoutParts _parts = new();
