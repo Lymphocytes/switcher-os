@@ -73,7 +73,7 @@ static class Program
         }
         catch { }
         try { File.Delete(done); } catch { }   // from here on nothing counts as installed until this copy has finished
-        var inst = new Installer(Log);
+        var inst = new Installer(Log) { Updating = true };
         if (Installer.OtherEditionInstalled) { Log("Stopped, nothing changed: " + Installer.EditionMessage); return 4; }
         Log("Updating to " + typeof(Program).Assembly.GetName().Version);
         if (inst.NoRoom() is { } full) { Log("Stopped: " + full); return 5; }   // before the switcher is closed for it
@@ -147,6 +147,8 @@ sealed class Installer
     /// <summary>Things that were left out as announced, such as downloads without internet.</summary>
     public readonly List<string> Skipped = new();
     public bool Running, RestartNeeded;
+    /// <summary>An update that runs by itself: it brings the new version and leaves out what somebody took away. Running setup by hand puts everything back.</summary>
+    public bool Updating;
     void Problem(string forThePage, string? forTheLog = null) { Say(forTheLog ?? forThePage); Problems.Add(forThePage); }
     public void NewRun() { Problems.Clear(); Skipped.Clear(); Running = RestartNeeded = false; }
 
@@ -384,6 +386,12 @@ sealed class Installer
 
     public void Drivers(bool quiet = false)
     {
+        if (Updating)
+        {
+            var gone = new[] { "ViGEmBus", "HidHide" }.Where(d => !ServiceExists(d)).ToList();
+            if (gone.Count > 0) Say($"{string.Join(" and ", gone)} {(gone.Count == 1 ? "isn't" : "aren't")} installed, and an update leaves that as it is. Run SwitcherOS-Setup.exe by hand to add the controller drivers.");
+            return;
+        }
         // HidHide's installer needs Microsoft's Visual C++ runtime and would try to download it; ours comes in the payload so no internet is needed.
         try
         {
@@ -566,6 +574,7 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         var target = Path.Combine(Root, "extras", "Extras.cmd");
         if (!File.Exists(target)) return;
         var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Switcher OS Extras.lnk");
+        if (TakenAway(lnk)) return;
         string ps = $"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); $l.TargetPath = '{target}'; $l.IconLocation = 'shell32.dll,162'; $l.WindowStyle = 7; $l.Save()";
         Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps + "\"");
         Say("Added Switcher OS Extras (optional drivers) to Apps.");
@@ -639,6 +648,9 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
     }
     bool? _shellLauncher;
 
+    /// <summary>A shortcut that isn't there during an update was deleted, if the version before this one made it: all of them since 2.0.2.</summary>
+    bool TakenAway(string shortcut) => Updating && !File.Exists(shortcut) && Version.TryParse(PreviousVersion, out var v) && v >= new Version(2, 0, 2);
+
     /// <summary>"Game mode" and "Controller menu" on the desktop and in Start, "Fix controller" and "Report a controller problem" in Start, for everyone on this PC.</summary>
     public void ModeShortcuts()
     {
@@ -648,10 +660,12 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         var lines = new List<string> { "$ws = New-Object -ComObject WScript.Shell" };
         foreach (var place in new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) })
             foreach (var (name, arg) in new[] { ("Game mode", "game-mode"), ("Controller menu", "menu"), ("Fix controller", "fix"), ("Report a controller problem", "report") })
-                if (arg is "game-mode" or "menu" || place == Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms))
+                if ((arg is "game-mode" or "menu" || place == Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)) && !TakenAway(Path.Combine(place, name + ".lnk")))
                     lines.Add($"$l = $ws.CreateShortcut('{Path.Combine(place, name + ".lnk")}'); $l.TargetPath = '{sig}'; $l.Arguments = '{arg}'; $l.IconLocation = '{icon},0'; $l.Save()");
+        if (lines.Count == 1) return;
         Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + string.Join("; ", lines) + "\"");
-        Say("Added Game mode and Controller menu shortcuts to the desktop and Start, and Fix controller and Report a controller problem to Start.");
+        if (Updating) Say($"Refreshed {lines.Count - 1} shortcuts; ones that were deleted stay away.");
+        else Say("Added Game mode and Controller menu shortcuts to the desktop and Start, and Fix controller and Report a controller problem to Start.");
     }
 
     public void RegisterUninstall()
