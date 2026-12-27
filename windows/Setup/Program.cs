@@ -536,10 +536,11 @@ sealed class Installer
     {
         var exe = Path.Combine(Root, "SC2Switcher", "SC2Switcher.exe");
         var user = WindowsIdentity.GetCurrent().Name;
+        var name = System.Text.RegularExpressions.Regex.Replace(user, "['\u2018-\u201b]", "$0$0");   // O'Brien, inside PowerShell's quotes; it takes curly ones for quotes too
         var ps = $@"
 $a = New-ScheduledTaskAction -Execute '{exe}' -Argument '--tray' -WorkingDirectory '{Path.GetDirectoryName(exe)}'
-$t = New-ScheduledTaskTrigger -AtLogOn -User '{user}'
-$p = New-ScheduledTaskPrincipal -UserId '{user}' -LogonType Interactive -RunLevel Highest
+$t = New-ScheduledTaskTrigger -AtLogOn -User '{name}'
+$p = New-ScheduledTaskPrincipal -UserId '{name}' -LogonType Interactive -RunLevel Highest
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
 $old = Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue
 if ($old -and ($old.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName '{Program.TaskName}' | Set-Content '{Root}\previous-logon-task.xml' -Encoding Unicode }}
@@ -567,6 +568,29 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps + "\"");
         Say("Added Switcher OS Extras (optional drivers) to Apps.");
     }
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int what, out IntPtr text, out int bytes);
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+
+    /// <summary>Who is signed in on this screen, when that isn't the account setup runs as: a standard account that typed an administrator's password. Otherwise null.</summary>
+    public static (string SignedIn, string RunsAs)? OtherAccount()
+    {
+        static string Ask(int what)
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, Process.GetCurrentProcess().SessionId, what, out var p, out _)) return "";
+            try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(p) ?? ""; } finally { WTSFreeMemory(p); }
+        }
+        try
+        {
+            string user = Ask(5), domain = Ask(7), me = WindowsIdentity.GetCurrent().Name;
+            return user.Length == 0 || me.Equals(domain + "\\" + user, StringComparison.OrdinalIgnoreCase) ? null : (user, me[(me.LastIndexOf('\\') + 1)..]);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>A newer version than this setup's is installed.</summary>
+    public static bool NewerInstalled => Version.TryParse(PreviousVersion, out var have) && Version.TryParse(Flow.Version, out var mine) && have > mine;
 
     /// <summary>The version installed before this one ("1.1", "1.1.1", ...), or null on a new PC. Read before it's replaced.</summary>
     public static readonly string? PreviousVersion = ReadPreviousVersion();
