@@ -847,9 +847,9 @@ internal sealed partial class SettingsHub
             new() { Title = "Device name", Value = () => Environment.MachineName, Sub = "Pick it to rename",
                 Run = () => Ask("New name for this PC", Environment.MachineName, name =>
                 {
-                    name = new string(name.Where(ch => char.IsLetterOrDigit(ch) || ch == '-').ToArray());
-                    if (name.Length == 0 || name.Length > 15) { Toast("Use 1 to 15 letters, numbers or -"); return; }
-                    Work("Renaming…", () => Sys.Ps($"Rename-Computer -NewName '{name}' -Force -ErrorAction Stop; 'OK'", 60000).Contains("OK") ? "Renamed. Restart to finish" : "Windows refused that name");
+                    name = name.Trim();
+                    if (name.Length is 0 or > 15 || name.Any(ch => !char.IsLetterOrDigit(ch) && ch != '-')) { Toast("Use 1 to 15 letters, numbers or -, without spaces"); return; }
+                    Work("Renaming…", () => UninstallRule.Said(Sys.Ps($"Rename-Computer -NewName '{name}' -Force -ErrorAction Stop; 'OK'", 60000), "OK") ? "Renamed. Restart to finish" : "Windows refused that name");
                 }) },
             Info("Processor", AboutApi.Cpu),
             Info("Memory", AboutApi.Ram),
