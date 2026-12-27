@@ -127,7 +127,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
         };
-        _fg.Tick += (_, _) => { _engine.Away = SessionLock.Now; _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
+        _fg.Tick += (_, _) => { _engine.CheckForeground(); Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
         SC2Switcher.Shell.Perf.PerfOverlay.Start(cfg);
         SC2Switcher.Shell.Perf.SteamDisplay.Start(cfg);
         _fg.Start();
@@ -136,6 +136,8 @@ internal sealed class TrayApp : ApplicationContext
             Covers.Slim(40); if (!_files.Visible) IconCache.ForgetFiles();
             Task.Run(() => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); });
         };
+
+        _fg.Tick += (_, _) => _engine.Away = SessionLock.Now;
 
         // First run after this fix: stop Windows from turning the controller's Guide button into ms-gamebar popups.
         if (!cfg.GameBarFixApplied)
