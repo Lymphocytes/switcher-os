@@ -128,11 +128,21 @@ internal sealed class TrayApp : ApplicationContext
 
         SC2Switcher.Shell.WindowFit.Start(_engine);
         // closed the last app and only the bare desktop is left: back to Home
-        SC2Switcher.Shell.WindowFit.DesktopInFront += () =>
+        void FromDesktop()
         {
             if (!ShellOn || Home.IsInFront || MenuOpen) return;
             // A screen of ours may still be showing while the hidden desktop gets the keys: Windows gives them to it when a game closes or Explorer starts.
             if (!ScreenForm.BringFront()) ShowHome();
+        }
+        SC2Switcher.Shell.WindowFit.DesktopInFront += FromDesktop;
+        // Windows only tells when the front window changes. When the desktop had the keyboard already as the switcher started, nobody says so.
+        int stuck = 0;
+        _fg.Tick += (_, _) =>
+        {
+            stuck = ShellOn && !_engine.Away && !MenuOpen && WindowFit.DesktopHasKeys ? stuck + 1 : 0;
+            if (!HiddenDesktopRule.GoBack(stuck, Environment.TickCount64 - ShellMode.LastLaunch)) return;
+            Program.Trace("the hidden desktop has the keyboard: back to our screen"); stuck = 0;
+            FromDesktop();
         };
         _front.Tick += (_, _) => _engine.CheckForeground();
         _fg.Tick += (_, _) => { Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };
