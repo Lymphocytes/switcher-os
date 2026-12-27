@@ -223,7 +223,7 @@ internal sealed class Engine : IDisposable
         bool browser = false;
         // Installers, setup dialogs and consoles are made for a mouse: use keyboard & mouse for them
         // unless you gave that app its own mode.
-        if (!browser && !ownExe && exe != null && ReferenceEquals(Config.ProfileFor(exe), Config.Default) && IsSetupApp(exe)) browser = true;
+        if (!browser && !ownExe && exe != null && Config.AutoSwitchProfiles && Config.AppMode(exe) == null && IsSetupApp(exe)) browser = true;
         if (browser != BrowserOverride) { BrowserOverride = browser; ApplyModeAsync(); }
         if (exe == null || ownExe) return; // our own menu/library doesn't count
         ForegroundExe = exe;
@@ -232,8 +232,8 @@ internal sealed class Engine : IDisposable
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
 
-    static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "control", "cleanmgr", "magnify" };
-    static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "wizard", "amd-software", "radeonsoftware-setup" };
+    static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "cleanmgr", "magnify" };
+    static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "amd-software", "radeonsoftware-setup" };
     static string? _setupExeCache; static bool _setupCache;
 
     /// <summary>Installers and the like: known tools, names with setup/install in them, or anything run from a temp or AMD extraction folder.</summary>
