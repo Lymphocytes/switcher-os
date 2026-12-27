@@ -36,6 +36,8 @@ internal static class Watcher
             // The app is gone (exited, crashed or was killed). If it had hidden the taskbar for shell mode, bring it back.
             try { SC2Switcher.Shell.WindowsParts.PutBack(); } catch { }
             try { SC2Switcher.Shell.ShellMode.RestoreIfLeftHidden(); SC2Switcher.Native.PointerHider.RestoreIfLeftHidden(); } catch { }
+            // With "Home button reopens the app" off, the helper is only there for game mode: Windows is back, so it's done.
+            if (!Config.Load().HomeReopensApp) return 0;
 
             var devices = new List<Hid.Device>();
             try
