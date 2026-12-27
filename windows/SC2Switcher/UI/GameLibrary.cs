@@ -48,7 +48,7 @@ internal sealed class Game
 internal static class GameLaunch
 {
     public static Action<Game>? ShowControls;
-    public static void Play(Game g) { if (Simulator.Blocks(g.Name)) return; if (ShowControls != null) ShowControls(g); else g.Launch(); }
+    public static void Play(Game g) { if (Simulator.Blocks(g.Name)) return; if (g.Source == "Custom" && SC2Switcher.Shell.ShellMode.Missing(g.ExePath)) { SC2Switcher.Shell.ShellMode.SayMissing(g.Name); return; } if (ShowControls != null) ShowControls(g); else g.Launch(); }
 }
 
 /// <summary>Finds installed games: every launcher's, plus games added by hand.</summary>
