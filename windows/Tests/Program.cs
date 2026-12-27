@@ -126,6 +126,18 @@ Is("helper: nothing while the switcher runs", !GoneRule.PutBack(true, false, fal
 Is("helper: a crash brings Windows back after a short wait", !GoneRule.PutBack(false, false, false, 1000) && GoneRule.PutBack(false, false, false, 1500));
 Is("helper: Windows closing is never a crash, however long it takes", !GoneRule.PutBack(false, true, false, 600_000) && !GoneRule.PutBack(false, true, true, 600_000));
 Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, false, true, 30_000));
+
+// uninstalling
+{
+    bool There(string p) => p is @"C:\Program Files\Old Game\unins.exe" or @"C:\Tools\x.exe";
+    Is("uninstall: a path without quotes", UninstallRule.Split(@"C:\Program Files\Old Game\unins.exe /S /log", There) == (@"C:\Program Files\Old Game\unins.exe", "/S /log"));
+    Is("uninstall: a path in quotes", UninstallRule.Split("\"C:\\Program Files\\Old Game\\unins.exe\" -a \"b c\"", There) == (@"C:\Program Files\Old Game\unins.exe", "-a \"b c\""));
+    Is("uninstall: nothing after it", UninstallRule.Split(@"C:\Tools\x.exe", There) == (@"C:\Tools\x.exe", ""));
+    Is("uninstall: Windows' own tools and missing files are left to Windows", UninstallRule.Split("rundll32.exe dfshim.dll,Remove", There) == null && UninstallRule.Split(@"C:\Gone\un.exe /x", There) == null);
+    Is("uninstall: a missing file is named", UninstallRule.Named(@"C:\Gone Game\un.exe /x") == @"C:\Gone Game\un.exe" && UninstallRule.Named("rundll32.exe a,b") == null);
+    Is("uninstall: only an answer counts", UninstallRule.Said("OK\r\n", "OK") && !UninstallRule.Said("At line:1\r\n+ Rename-Computer 'x'; 'OK'\r\n", "OK"));
+}
+
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 

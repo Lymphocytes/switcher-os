@@ -459,11 +459,14 @@ Get-AppxPackage | ? { -not $_.IsFramework -and -not $_.NonRemovable -and $_.Sign
         if (a.StorePackage != null)
         {
             var o = Sys.Ps($"Remove-AppxPackage -Package '{a.StorePackage.Replace("'", "''")}'; if ($?) {{ 'OK' }}", 300000);
-            return o.Contains("OK") ? $"Removed {a.Name}" : $"Couldn't remove {a.Name}";
+            return UninstallRule.Said(o, "OK") ? $"Removed {a.Name}" : $"Couldn't remove {a.Name}";
         }
         var cmd = a.Uninstall.Trim();
         var msi = Regex.Match(cmd, @"msiexec(\.exe)?\s+/[IX]\s*(\{[0-9A-F\-]+\})", RegexOptions.IgnoreCase);
         if (msi.Success) { Process.Start(new ProcessStartInfo("msiexec.exe", "/x " + msi.Groups[2].Value) { UseShellExecute = true }); return $"Opening {a.Name}'s uninstaller"; }
+        var run = Environment.ExpandEnvironmentVariables(cmd);
+        if (UninstallRule.Split(run, File.Exists) is { } un) { Process.Start(new ProcessStartInfo(un.Exe, un.Args) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(un.Exe) }); return $"Opening {a.Name}'s uninstaller"; }
+        if (UninstallRule.Named(run) is { } gone && !File.Exists(gone)) return $"{a.Name}'s uninstaller isn't on this PC any more";
         Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = true });
         return $"Opening {a.Name}'s uninstaller";
     }
