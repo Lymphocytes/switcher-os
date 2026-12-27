@@ -9,7 +9,7 @@ public enum KeyboardKind { TouchKeyboard, ClassicOnScreenKeyboard, Controller }
 /// Pops up the keyboard whenever a text box gets focus, in any app and any controller mode, and hides it again when
 /// focus leaves. Two checks: the classic text cursor (caret) that older apps use, and Windows UI Automation, which also
 /// sees text boxes in browsers, Store apps, Steam and full-screen windows. Closing the keyboard with B keeps it closed
-/// for that one field only. It only opens for a field you picked yourself: a mouse click, a tap or A on the controller
+/// for that one field only. While it's open it follows you to the next field (Tab, or a page that moves on by itself). It only opens for a field you picked yourself: a mouse click, a tap or A on the controller
 /// within 1.5 s before the field got focus. A program moving the focus into a text box (a sign-in window opening, say)
 /// doesn't open it.
 /// </summary>
@@ -25,6 +25,11 @@ internal sealed class AutoKeyboard : IDisposable
     long _handledPick = Environment.TickCount64; // closed with B: stay closed until focus moves to another field
     int _noTextPolls;
     Process? _osk;
+    IntPtr _lastWindow;           // the window the last field was in
+    KeyboardKind _shown;          // which keyboard was opened last: that's the one to close, whatever is chosen now
+    long _shownAt; bool _seen;    // Windows' own keyboards: when it was asked for, and whether it has been on screen since
+    bool _hiding;                 // we're closing it, not you
+    int _menuPid, _elsewhere;     // opened from the controller menu: the program it's for, and how long another one has been in front
     readonly Thread _watch;
     volatile bool _stop;
     // written by the watcher thread
@@ -42,7 +47,12 @@ internal sealed class AutoKeyboard : IDisposable
     {
         _engine = engine;
         _timer.Tick += (_, _) => Poll();
-        SC2Switcher.Shell.ControllerKeyboard.Instance!.Closed += () => { if (_weShowed) { _dismissed = _lastKey; _weShowed = false; } };
+        SC2Switcher.Shell.ControllerKeyboard.Instance!.Closed += () =>
+        {
+            // The browser controls open it too, so what counts is the field you're in, not who opened it.
+            if (!_hiding && (_weShowed || _lastText)) _dismissed = _lastKey;
+            _weShowed = false; _menuPid = 0;
+        };
         // UI Automation off the UI thread, on one long-lived thread
         _watch = new Thread(() =>
         {
@@ -100,7 +110,39 @@ internal sealed class AutoKeyboard : IDisposable
     public void OpenNow()
     {
         Program.Trace("keyboard: opened from the menu");
-        if (!IsVisible()) Show();
+        if (IsVisible()) return;
+        Show();
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
+        _menuPid = (int)pid; _elsewhere = 0;
+    }
+
+    /// <summary>
+    /// Closes what would otherwise be left on screen: a keyboard of another kind than the one in use now (another one was picked,
+    /// or the controller went to Steam, which can't steer ours), and one opened from the menu once another program is in front.
+    /// </summary>
+    void CloseLeftovers()
+    {
+        var ours = SC2Switcher.Shell.ControllerKeyboard.Instance;
+        if (!Controller && ours is { Visible: true }) { Program.Trace("keyboard: close (ours isn't in use now)"); Close(KeyboardKind.Controller); _weShowed = false; }
+        if ((_weShowed || _menuPid != 0) && _shown != Kind) { Program.Trace("keyboard: close (another keyboard is in use now)"); Close(_shown); _weShowed = false; _menuPid = 0; }
+        if (_menuPid == 0) return;
+        if (!IsVisible()) { if (Environment.TickCount64 - _shownAt > 3000) _menuPid = 0; return; }
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
+        bool same = pid == 0 || pid == _menuPid || pid != Environment.ProcessId && KeyboardHosts.Contains(SC2Switcher.Native.Win.ForegroundProcessName() ?? "", StringComparer.OrdinalIgnoreCase);
+        _elsewhere = same ? 0 : _elsewhere + 1;
+        if (_elsewhere >= 4) { Program.Trace("keyboard: close (another program is in front)"); _menuPid = 0; Hide(); }
+    }
+
+    /// <summary>
+    /// Windows' own keyboards don't say when you close them. True while the one we asked for is still on its way;
+    /// once it has been closed (or never came), this field is left alone like after B on ours.
+    /// </summary>
+    bool WindowsKeyboardGone(string key)
+    {
+        if (!_weShowed || Controller || key != _lastKey) return false;
+        if (IsVisible()) { _seen = true; return false; }
+        if (_seen || Environment.TickCount64 - _shownAt > 3000) { _dismissed = key; _weShowed = false; }
+        return true;
     }
     /// <summary>Which keyboard to use. With the controller handed to Steam ("Off"), ours can't be steered, so it's Windows' touch keyboard.</summary>
     KeyboardKind Kind => _engine.Mode == Mode.Off && _engine.Config.KeyboardKind == KeyboardKind.Controller ? KeyboardKind.TouchKeyboard : _engine.Config.KeyboardKind;
@@ -108,6 +150,7 @@ internal sealed class AutoKeyboard : IDisposable
 
     void Poll()
     {
+        CloseLeftovers();
         if (!Active) { if (_weShowed) { Hide(); _weShowed = false; } _lastText = false; return; }
         var (text, key, box, fg) = FocusedText();
         // A new field got focus: was it picked by you just now?
@@ -123,12 +166,13 @@ internal sealed class AutoKeyboard : IDisposable
             _handledPick = lastPick;
         }
         if (_dismissed != null) { if (_dismissed != key) _dismissed = null; else text = false; }
-        if (text && _picked != key && !(_lastKey == key && IsVisible())) text = false;
+        if (text && _picked != key && !(IsVisible() && (_lastKey == key || _weShowed && _lastWindow == fg))) text = false;
+        if (text && WindowsKeyboardGone(key)) return;
         if (text)
         {
             _noTextPolls = 0;
             if (!IsVisible()) { Program.Trace("keyboard: open for " + key); Show(); _weShowed = true; }
-            _lastKey = key;
+            _lastKey = key; _lastWindow = fg;
         }
         else if (_lastText || _weShowed)
         {
@@ -171,6 +215,7 @@ internal sealed class AutoKeyboard : IDisposable
 
     void Show()
     {
+        _shown = Kind; _shownAt = Environment.TickCount64; _seen = false;
         if (Controller) { SC2Switcher.Shell.ControllerKeyboard.Instance?.Open("Type"); return; }
         if (Kind == KeyboardKind.ClassicOnScreenKeyboard)
         {
@@ -185,16 +230,23 @@ internal sealed class AutoKeyboard : IDisposable
         ToggleTouch();
     }
 
-    void Hide()
+    void Hide() => Close(Kind);
+
+    void Close(KeyboardKind kind)
     {
-        if (Controller) { var k = SC2Switcher.Shell.ControllerKeyboard.Instance; _weShowed = false; k?.CloseKeyboard(); return; }
-        if (Kind == KeyboardKind.ClassicOnScreenKeyboard)
+        if (kind == KeyboardKind.Controller)
+        {
+            _weShowed = false; _hiding = true;
+            try { SC2Switcher.Shell.ControllerKeyboard.Instance?.CloseKeyboard(); } finally { _hiding = false; }
+            return;
+        }
+        if (kind == KeyboardKind.ClassicOnScreenKeyboard)
         {
             foreach (var p in Process.GetProcessesByName("osk")) try { p.Kill(); } catch { } finally { p.Dispose(); }
             _osk = null;
             return;
         }
-        if (IsVisible()) ToggleTouch();
+        if (TouchKeyboardVisible()) ToggleTouch();
     }
 
     bool IsVisible()

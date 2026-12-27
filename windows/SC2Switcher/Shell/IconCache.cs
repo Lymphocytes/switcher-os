@@ -9,6 +9,7 @@ namespace SC2Switcher.Shell;
 internal static class IconCache
 {
     static readonly ConcurrentDictionary<string, Image?> _icons = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, long> _tried = new(StringComparer.OrdinalIgnoreCase);
     static readonly BlockingCollection<Action> _work = new();
     static readonly Thread _thread;
     static List<AppEntry>? _apps;
@@ -29,8 +30,9 @@ internal static class IconCache
     /// <summary>The icon if loaded; otherwise null, and it gets queued.</summary>
     public static Image? Get(string appId)
     {
-        if (_icons.TryGetValue(appId, out var img)) return img;
-        _icons[appId] = null;
+        long now = Environment.TickCount64;
+        if (_icons.TryGetValue(appId, out var img) && (img != null || now - _tried.GetValueOrDefault(appId) < 60_000)) return img; // one that didn't load is tried again after a minute
+        _icons[appId] = null; _tried[appId] = now;
         _work.Add(() => { _icons[appId] = AppCatalog.AppIcon(appId, Size); Changed?.Invoke(); });
         return null;
     }

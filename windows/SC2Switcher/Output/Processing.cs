@@ -20,6 +20,8 @@ public sealed class Processor
     bool _lPadPrev, _rPadPrev, _lClickPrev, _rClickPrev;
     /// <summary>When true, clicking a trackpad that's in Mouse role sends a mouse click (gamepad modes).</summary>
     public bool PadClicksAsMouse = true;
+    /// <summary>False: the right trackpad set to Mouse does nothing (Xbox mode, unless the profile wants it).</summary>
+    public bool RightPadMouse = true;
     short _lPadX, _lPadY, _rPadX, _rPadY;
 
     public void ReleaseClicks()
@@ -139,9 +141,11 @@ public sealed class Processor
         {
             case TrackpadRole.Mouse:
             {
-                bool click = s.Has(left ? TritonButtons.LeftPadClick : TritonButtons.RightPadClick) && PadClicksAsMouse;
+                bool on = left || RightPadMouse;
+                bool click = on && s.Has(left ? TritonButtons.LeftPadClick : TritonButtons.RightPadClick) && PadClicksAsMouse;
                 ref bool cprev = ref left ? ref _lClickPrev : ref _rClickPrev;
                 if (click != cprev) { SC2Switcher.Native.Input.MouseButton(left ? 1 : 0, click); cprev = click; }
+                if (!on) break;
                 double k = p.TrackpadSensitivity / 100.0 / 40.0;
                 _mouseRemX += dx * k; _mouseRemY -= dy * k;
                 int ix = (int)_mouseRemX, iy = (int)_mouseRemY;

@@ -482,13 +482,13 @@ internal static partial class Kit
     }
 
     /// <summary>A short message above the button guide.</summary>
-    public static void Toast(Graphics g, float u, Size s, string text)
+    public static void Toast(Graphics g, float u, Size s, string text, bool bad = false)
     {
         var f = Theme.T(30 * u, true);
         float w = Math.Min(Theme.Width(g, text, f) + 2, s.Width - 200 * u);
         var r = new RectangleF((s.Width - w) / 2 - 36 * u, s.Height - 190 * u, w + 72 * u, 72 * u);
         Theme.Fill(g, RectangleF.Inflate(r, 4 * u, 4 * u), 40 * u, Color.FromArgb(60, 0, 0, 0));
-        Theme.Fill(g, r, 36 * u * Math.Min(1, L.Corner * 1.2f), L.GoDeep);
+        Theme.Fill(g, r, 36 * u * Math.Min(1, L.Corner * 1.2f), bad ? Theme.Plate(Hue.Red) : L.GoDeep);
         Theme.Line(g, text, f, Color.White, new RectangleF(r.X + 36 * u, r.Y, w, r.Height));
     }
 

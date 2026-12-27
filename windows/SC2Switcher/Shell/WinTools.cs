@@ -21,8 +21,10 @@ internal static class WinTools
         LockWorkStation();
     }
 
-    public static void Cast() => Later(() => Input.Combo(WIN, 0x4B));      // Win+K
-    public static void Project() => Later(() => Input.Combo(WIN, 0x50));   // Win+P
+    public static void Cast() => Later(() => { Desktop("cast"); Input.Combo(WIN, 0x4B); });      // Win+K
+    public static void Project() => Later(() => { Desktop("second screen"); Input.Combo(WIN, 0x50); });   // Win+P
+    /// <summary>These two belong to Windows' desktop: when game mode turned it off, it comes back for them first.</summary>
+    static void Desktop(string what) { if (!WindowsParts.Explorer.TrayThere && WindowsParts.DesktopFor(what)) Thread.Sleep(1500); }
     public static void Emoji() => Input.Combo(WIN, 0xBE);                  // Win+.
     public static void ClipboardHistory() => Input.Combo(WIN, 0x56);       // Win+V
     public static void VoiceTyping() => Input.Combo(WIN, 0x48);            // Win+H

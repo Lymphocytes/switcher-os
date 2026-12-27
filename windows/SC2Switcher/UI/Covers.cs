@@ -31,13 +31,18 @@ internal static class Covers
     public static Cover? Get(Game g)
     {
         var key = KeyOf(g);
-        if (_have.TryGetValue(key, out var c)) { if (c != null) c.Used = Environment.TickCount64; return c; }
-        _have[key] = null;
+        if (_have.TryGetValue(key, out var c)) { if (c != null) c.Used = Environment.TickCount64; if (!Again(g, key, c)) return c; }
+        else _have[key] = null;
+        _tried[key] = Environment.TickCount64;
         float corner = Theme.L.Corner;
-        void Queue() => _work.Add(() => { _have[key] = Load(g, corner); Ready?.Invoke(); });
+        void Queue() => _work.Add(() => { if (Load(g, corner) is { } n && (n.Art || c == null)) _have[key] = n; else if (c != null) return; Ready?.Invoke(); });
         if (Pictures.Far(g.ImagePath)) Task.Run(() => { Pictures.Have(g.ImagePath); Queue(); }); else Queue();
-        return null;
+        return c;
     }
+
+    static readonly ConcurrentDictionary<string, long> _tried = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>A cover that couldn't be had (the PC was offline, say) is tried again after a minute. Until then the program's own icon stands in.</summary>
+    static bool Again(Game g, string key, Cover? c) => (c == null || !c.Art && g.ImagePath != null) && _tried.TryGetValue(key, out var at) && Environment.TickCount64 - at > 60_000;
 
     /// <summary>Keeps the covers shown last and lets the rest go (they're read again when they're needed).</summary>
     public static void Slim(int keep)

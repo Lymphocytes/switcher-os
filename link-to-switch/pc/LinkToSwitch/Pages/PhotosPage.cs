@@ -9,13 +9,13 @@ internal sealed class PhotosPage : Page
 {
     sealed record Photo(string Id, string Name, DateTime Time, int W, int H, long Size, string Album);
     public override string Glyph => "\uE91B"; public override string Title => "Photos";
-    Photo?[]? _all; readonly HashSet<int> _asked = new(); int _sel, _gen; ListMotion? _m; readonly List<(RectangleF R, int I)> _hits = new(); bool _big; string _why = ""; int _cols = 6; readonly HashSet<string> _saved = new();
+    Phone? _of; Photo?[]? _all; readonly HashSet<int> _asked = new(); int _sel, _gen; ListMotion? _m; readonly List<(RectangleF R, int I)> _hits = new(); bool _big; string _why = ""; int _cols = 6; readonly HashSet<string> _saved = new();
     public override bool Whole => _big;
     const int Chunk = 90;
 
     public override void News(string what)
     {
-        if (what == "all") { _all = null; _big = false; _sel = 0; _why = ""; }
+        if (what == "all" && !ReferenceEquals(_of, P)) { _of = P; _all = null; _big = false; _sel = 0; _why = ""; } // the same phone after a short break goes on where it was
         if (what is "all" or "photos" && P is { On: true } p && p.Can.Contains("photos")) { _gen++; _asked.Clear(); Load(p, 0, true); }
     }
     async void Load(Phone p, int chunk, bool fresh)
@@ -24,10 +24,11 @@ internal sealed class PhotosPage : Page
         try
         {
             var a = await p.Ask("photos", new JsonObject { ["from"] = chunk * Chunk, ["max"] = Chunk }, 20000); if (gen != _gen) return;
-            int total = (int)Math.Clamp(a.Num("total"), 0, 200_000); var keep = _all != null && _sel < _all.Length ? _all[_sel]?.Id : null;
+            int total = (int)Math.Clamp(a.Num("total"), 0, 200_000); var keep = _all != null && _sel < _all.Length ? _all[_sel]?.Id : null; int was = _all?.Length ?? 0;
+            if (!fresh && was != total) { _asked.Clear(); _asked.Add(chunk); } // photos came or went: everything else is asked for again
             if (fresh || _all == null || _all.Length != total) _all = new Photo?[total];
             int i = chunk * Chunk; foreach (var x in a.List("list")) if (i < total) _all[i++] = new Photo(x.Str("id"), x.Str("name"), Hub.Time(x), (int)x.Num("w"), (int)x.Num("h"), x.Num("size"), x.Str("album"));
-            if (fresh && _sel > 0 && keep != null) { int at = Array.FindIndex(_all, x => x?.Id == keep); if (at >= 0) _sel = at; }
+            if (fresh && _sel > 0 && keep != null) { int at = Array.FindIndex(_all, x => x?.Id == keep); if (at >= 0) _sel = at; else if (_sel >= Chunk) _sel += total - was; }
             _sel = Math.Clamp(_sel, 0, Math.Max(0, total - 1)); _why = "";
         }
         catch (Exception e) { if (gen == _gen) { _asked.Remove(chunk); _why = e.Message; _all ??= Array.Empty<Photo?>(); } }
@@ -37,7 +38,7 @@ internal sealed class PhotosPage : Page
 
     public override void Draw(Graphics g, float u, RectangleF a)
     {
-        var L = Theme.L; if (!Blank.Ok(g, u, a, P, "photos", "photos")) { _big = false; return; } var p = P!;
+        var L = Theme.L; if (!Blank.Ok(g, u, a, P, "photos", "photos")) return; var p = P!;
         if (_all == null) { Kit.Loading(g, u, a, "Getting your photos…", M); return; }
         if (_all.Length == 0) { Kit.Empty(g, u, a, _why.Length > 0 ? _why : "No photos on the phone yet"); return; }
         if (_big) { Big(g, u, a, p); return; }
@@ -82,5 +83,5 @@ internal sealed class PhotosPage : Page
     public override void Wheel(int d) => Move(_big ? d > 0 ? -1 : 1 : d > 0 ? -_cols : _cols);
     public override void Click(PointF p) { if (_big) { Move(p.X < F.ClientSize.Width / 2f ? -1 : 1); return; } foreach (var (r, i) in _hits) if (r.Contains(p)) { if (_sel == i) _big = true; else _sel = i; return; } }
     public override void Hidden() => _big = false;
-    public override (string, string?)[] Prompts() => new[] { ("A", "Look"), ("X", "Save on this PC"), ("Y", "Open the folder"), ("LT RT", "Faster"), ("B", (string?)"Close") };
+    public override (string, string?)[] Prompts() => _all is not { Length: > 0 } || P is not { On: true } ? new[] { ("Y", "Open the folder"), ("LB RB", "Tabs"), ("B", (string?)"Close") } : new[] { ("A", "Look"), ("X", "Save on this PC"), ("Y", "Open the folder"), ("LT RT", "Faster"), ("B", (string?)"Close") };
 }

@@ -13,7 +13,10 @@ namespace SwitcherBrowser;
 /// </summary>
 internal sealed class AdEngine
 {
+    /// <summary>The engine with Brave's lists; null while they load, and when there are none (the short built-in list in <see cref="AdBlock"/> is used then).</summary>
     public static volatile AdEngine? Current;
+    /// <summary>Loading is over, with or without lists.</summary>
+    public static volatile bool Loaded;
     public int NetworkRules, CosmeticRules, Scriptlets;
 
     // ------------------------------------------------------------------ loading
@@ -36,9 +39,10 @@ internal sealed class AdEngine
                 var res = Path.Combine(FilterDir, "resources.json");
                 if (File.Exists(res)) e.LoadResources(File.ReadAllText(res));
                 e.Finish();
-                Current = e;
+                if (e.NetworkRules > 0) Current = e; // no lists (Brave was never here): an empty engine would block nothing at all
             }
             catch (Exception ex) { Store.Log(ex); }
+            finally { Loaded = true; }
         }) { IsBackground = true, Name = "ad lists", Priority = ThreadPriority.BelowNormal };
         t.Start();
     }
@@ -48,9 +52,9 @@ internal sealed class AdEngine
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         StartLoading();
-        while (Current == null && sw.ElapsedMilliseconds < 60000) Thread.Sleep(50);
+        while (!Loaded && sw.ElapsedMilliseconds < 60000) Thread.Sleep(50);
         var e = Current; var sb = new StringBuilder();
-        if (e == null) { File.WriteAllText(outFile, "not loaded"); return; }
+        if (e == null) { File.WriteAllText(outFile, "no lists"); return; }
         sb.AppendLine($"loaded in {sw.ElapsedMilliseconds} ms: {e.NetworkRules} network, {e.CosmeticRules} cosmetic, {e.Scriptlets} scriptlets, {e._res.Count} resources, generic {e._generic.Count}");
         var cases = new (string Url, string Page, ReqType T)[]
         {

@@ -11,6 +11,7 @@ internal sealed class Game
     public string Source = "";          // a launcher's Id, or Custom
     public string? ImagePath;
     public string? ExePath;
+    public string? Target;              // a game added as a shortcut: the program it starts
     public string? HeroPath;            // wide background art (Steam library_hero)
     public string? LogoPath;            // transparent title logo (Steam logo.png)
     public Action Launch = () => { };
@@ -32,6 +33,7 @@ internal sealed class Game
     public string? FindExe()
     {
         if (ExePath != null && ExePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return ExePath;
+        if (Target != null) return Target;
         if (InstallDir == null || !Directory.Exists(InstallDir)) return null;
         string[] skip = { "unins", "crash", "report", "setup", "redist", "vc_", "dxsetup", "eac", "easyanticheat", "beservice", "helper", "launcherpatcher", "dotnet", "ue4prereq", "cefsharp", "updater" };
         try
@@ -48,13 +50,15 @@ internal sealed class Game
 internal static class GameLaunch
 {
     public static Action<Game>? ShowControls;
-    public static void Play(Game g) { if (Simulator.Blocks(g.Name)) return; if (ShowControls != null) ShowControls(g); else g.Launch(); }
+    public static void Play(Game g) { if (Simulator.Blocks(g.Name)) return; if (g.Source == "Custom" && SC2Switcher.Shell.ShellMode.Missing(g.ExePath)) { SC2Switcher.Shell.ShellMode.SayMissing(g.Name); return; } if (ShowControls != null) ShowControls(g); else g.Launch(); }
 }
 
 /// <summary>Finds installed games: every launcher's, plus games added by hand.</summary>
 internal static class GameLibrary
 {
-    static readonly string[] SteamSkip = { "Steamworks Common Redistributables", "Proton", "Steam Linux Runtime", "SteamVR", "Steam Audio", "DirectX", "Redistributable" };
+    /// <summary>Steam's own tools, which it lists like games. By their whole name, so a game called "Proton Pulse" stays.</summary>
+    internal static readonly Regex SteamTool = new(@"^(Steamworks Common Redistributables|Proton( (\d.*|Experimental|Hotfix|Next|EasyAntiCheat Runtime|BattlEye Runtime))?|Steam Linux Runtime.*|SteamVR|Steam Audio.*|(Microsoft )?DirectX( .*(Runtime|Redist).*)?|.*\bRedistributables?)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static List<Game> Load(Config cfg)
     {
@@ -64,14 +68,50 @@ internal static class GameLibrary
             var cg = c;
             games.Add(new Game
             {
-                Name = c.Name, Source = "Custom", ExePath = c.Path, ImagePath = c.Image,
+                Name = c.Name, Source = "Custom", ExePath = c.Path, Target = Shortcut.Program(c.Path), ImagePath = c.Image,
                 Launch = () => Start(cg.Path, cg.Arguments, System.IO.Path.GetDirectoryName(cg.Path)),
+                Id = IdOf(c), LastPlayed = c.Added,
             });
         }
         foreach (var l in Launchers.All) if (Launchers.On(l, cfg)) games.AddRange(Launchers.Games(l).Where(g => l.Id == "Steam" || SC2Switcher.Shell.SteamScreen.Here(g)));
+        var plays = cfg.GamePlays;
+        foreach (var g in games) if (plays.TryGetValue(PlayKey(g), out long at) && at > g.LastPlayed) g.LastPlayed = at;
+        // The same name isn't the same game: it can be in two launchers. Only a game you added that a launcher also has is shown once.
+        var added = games.Where(g => g.Source == "Custom").ToList();
         return games
-            .GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+            .Where(g => g.Source == "Custom" || !added.Any(a => Same(a, g)))
+            .GroupBy(g => g.Source + "|" + g.Key, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Whether a game you added yourself is this launcher's game: its own page, or a program in its folder.</summary>
+    static bool Same(Game added, Game g)
+    {
+        var path = added.ExePath ?? "";
+        if (g.InstallDir is { Length: > 3 } dir && path.StartsWith(dir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+        return g.SteamAppId != null ? path.EndsWith("rungameid/" + g.SteamAppId, StringComparison.OrdinalIgnoreCase)
+            : g.Id is { Length: > 3 } id && path.Contains(id, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>One program can be several games, each with its own words after it (an emulator, say).</summary>
+    static string IdOf(CustomGame c) => string.IsNullOrEmpty(c.Arguments) ? c.Path : c.Path + " " + c.Arguments;
+
+    static string PlayKey(Game g) => g.Source + "|" + g.Key;
+
+    /// <summary>Notes that a game was started now.</summary>
+    public static void Played(Config cfg, Game g)
+    {
+        // a new list each time: other threads may be reading the old one
+        var plays = new Dictionary<string, long>(cfg.GamePlays) { [PlayKey(g)] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        cfg.GamePlays = plays.Count <= 500 ? plays : plays.OrderByDescending(p => p.Value).Take(400).ToDictionary(p => p.Key, p => p.Value);
+        cfg.Save();
+    }
+
+    /// <summary>Takes a game you added out of the list again.</summary>
+    public static void Remove(Config cfg, Game g)
+    {
+        cfg.CustomGames.RemoveAll(c => string.Equals(IdOf(c), g.Id, StringComparison.OrdinalIgnoreCase));
+        cfg.Save();
     }
 
     static void Start(string target, string args = "", string? dir = null)
@@ -106,7 +146,7 @@ internal static class GameLibrary
                 try { text = File.ReadAllText(acf); } catch { _steam.Remove(acf); continue; }
                 var id = Regex.Match(text, "\"appid\"\\s+\"(\\d+)\"").Groups[1].Value;
                 var name = Regex.Match(text, "\"name\"\\s+\"([^\"]+)\"").Groups[1].Value;
-                if (id == "" || name == "" || SteamSkip.Any(s => name.Contains(s, StringComparison.OrdinalIgnoreCase))) continue;
+                if (id == "" || name == "" || SteamTool.IsMatch(name)) continue;
                 var appId = id;
                 var dirName = Regex.Match(text, "\"installdir\"\\s+\"([^\"]+)\"").Groups[1].Value;
                 long.TryParse(Regex.Match(text, "\"LastPlayed\"\\s+\"(\\d+)\"").Groups[1].Value, out long last);

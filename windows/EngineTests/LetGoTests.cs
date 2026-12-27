@@ -32,7 +32,8 @@ static class LetGoTests
 
     public static void An_unplugged_controller_lets_go_of_the_mouse()
     {
-        using var r = new Rig(With(Mode.Xbox)); r.Front("game", full: true);
+        var c = With(Mode.Xbox); c.Default.TrackpadMouseInXbox = true;
+        using var r = new Rig(c); r.Front("game", full: true);
         r.Pad.Send(new() { Buttons = TritonButtons.RightPadTouch }); r.Pad.Send(new() { Buttons = TritonButtons.RightPadTouch | TritonButtons.RightPadClick });
         Check.Is("unplugged: the trackpad click holds the mouse button", Held() > 0);
         r.Pad.Unplug();

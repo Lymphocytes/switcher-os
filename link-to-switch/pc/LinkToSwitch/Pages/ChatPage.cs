@@ -100,27 +100,28 @@ internal sealed class ChatPage : Page
 
     void Write()
     {
-        if (Now is not { } n) return; _in = true;
+        if (Now is not { } n || P is not { } p) return; _in = true;
         if (n.To.Length > 1) { F.Toast("Group texts can be read here, but answered only on the phone"); return; }
-        F.Type("Text to " + n.Name, "", t => Send(n.Id, n.To[0], t));
+        F.Type("Text to " + n.Name, Texting.Kept(p, n.To[0]), t => Send(p, n.Id, n.To[0], t));
     }
-    void Send(long thread, string to, string text)
+    /// <summary>It goes through the phone it was started on, also when the screens are about another one by now.</summary>
+    void Send(Phone p, long thread, string to, string text)
     {
-        if (text.Trim().Length == 0 || P is not { } p) return;
-        var m = new Msg("x" + Guid.NewGuid(), "", text, "", DateTime.Now, true, "sending"); _sending.Add((thread, m)); _up = 0;
+        if (text.Trim().Length == 0) return;
+        var m = new Msg("x" + Guid.NewGuid(), "", text, "", DateTime.Now, true, "sending"); if (ReferenceEquals(p, P)) { _sending.RemoveAll(s => s.Thread == thread && s.M.State == "failed" && s.M.Text == text); _sending.Add((thread, m)); _up = 0; }
         F.Try(async () =>
         {
-            try { await p.Ask("sms", new JsonObject { ["to"] = to, ["text"] = text }, 40000); Load(); if (thread >= 0 && _openId == thread) Read(thread); }
+            try { F.Toast(await Texting.Send(p, to, text)); if (!ReferenceEquals(p, P)) return; Load(); if (thread >= 0 && _openId == thread) Read(thread); }
             catch { int i = _sending.FindIndex(s => ReferenceEquals(s.M, m)); if (i >= 0) _sending[i] = (thread, m with { State = "failed" }); throw; }
-        }, "Sent");
+        });
     }
     void New() => F.Put(PickView.Contact("Who's it for?", Start));
     /// <summary>Starts a text to somebody, also from Calls.</summary>
-    public void Start(string name, string number) => F.Type("Text to " + name, "", t =>
+    public void Start(string name, string number) { if (P is { } p) F.Type("Text to " + name, Texting.Kept(p, number), t =>
     {
-        var old = _threads?.FirstOrDefault(x => x.To.Length == 1 && Same(x.To[0], number)); if (old != null) { _r!.Sel = _threads!.IndexOf(old) + 1; _in = true; }
-        Send(old?.Id ?? -1, number, t);
-    });
+        var old = !ReferenceEquals(p, P) ? null : _threads?.FirstOrDefault(x => x.To.Length == 1 && Same(x.To[0], number)); if (old != null) { _r!.Sel = _threads!.IndexOf(old) + 1; _in = true; }
+        Send(p, old?.Id ?? -1, number, t);
+    }); }
     static bool Same(string a, string b) { string D(string s) { var d = new string(s.Where(char.IsDigit).ToArray()); return d.Length > 8 ? d[^8..] : d; } return D(a) == D(b) && D(a).Length > 0; }
 
     public override bool Back() { if (!_in) return false; _in = false; return true; }

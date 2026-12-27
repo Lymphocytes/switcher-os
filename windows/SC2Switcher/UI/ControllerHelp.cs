@@ -34,23 +34,48 @@ internal static class ControllerHelp
     }
 
     /// <summary>Runs slow work off the screen's thread, then updates the menu.</summary>
-    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true, Action? done = null)
+    static void Work(HelpMenu m, string busy, Func<string> work, Action? done = null) => Work(m, busy, () => (work(), true), done);
+
+    /// <summary>The same, for work that can also say in plain words that it didn't go well: that isn't shown in green.</summary>
+    static void Work(HelpMenu m, string busy, Func<(string Text, bool Good)> work, Action? done = null)
     {
         if (m.Busy) return;
         m.Busy = true;
         Say(m, busy);
-        Task.Run(() => { try { return work(); } catch (Exception e) { return "That didn't work: " + e.Message; } })
-            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result, good: good); done?.Invoke(); }); });
+        Task.Run<(string Text, bool Good)>(() => { try { return work(); } catch (Exception e) { return ("That didn't work: " + e.Message, false); } })
+            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result.Text, good: t.Result.Good, warn: !t.Result.Good); done?.Invoke(); }); });
     }
 
     // ------------------------------------------------------------------ Fix controller
 
     public static void OpenFix(Engine engine)
     {
-        if (_fix is { IsDisposed: false }) { _fix.Open(); return; }
-        _fix = new HelpMenu(engine, "Fix controller", m => FixItems(engine, m))
-        { Status = "Try one fix at a time, then press a button to see if it works. Each one can be undone." };
+        const string start = "Try one fix at a time, then press a button to see if it works. Each one can be undone.";
+        if (_fix is not { IsDisposed: false })
+            _fix = new HelpMenu(engine, "Fix controller", m => FixItems(engine, m)) { Moved = Disarm };
+        _withdrawArmed = null;
+        // What the last fix said is old news, unless one is still running.
+        if (!_fix.Busy && _trying == null) { _fix.Status = start; _fix.StatusColor = null; }
         _fix.Open();
+    }
+
+    /// <summary>Moving to another choice calls off a "press again" that was waiting.</summary>
+    static void Disarm(HelpMenu m)
+    {
+        if (_withdrawArmed == null) return;
+        _withdrawArmed = null;
+        Say(m, "The report wasn't taken back.");
+    }
+
+    const string NoController = "No controller was found. Turn it on or plug it in with a cable, then try again.";
+
+    /// <summary>How many controllers there are, a moment after looking again: up to 5 seconds, because some take a while to come back.</summary>
+    static int Found(Engine engine)
+    {
+        Thread.Sleep(2500);
+        int n;
+        for (int i = 0; (n = engine.ConnectedPads().Count(p => p.Pad.WirelessConnected)) == 0 && i < 5; i++) Thread.Sleep(500);
+        return n;
     }
 
     static System.Windows.Forms.Timer? _trial;
@@ -72,11 +97,20 @@ internal static class ControllerHelp
         l.Add(I("\uE72C", "Find my controller again", "Like unplugging it and plugging it back in", Blue, () =>
             Work(m, "Finding your controllers again…", () =>
             {
-                int n = engine.Refind(); Tried.Add("found the controllers again");
-                Thread.Sleep(2500);
-                return $"Done: let go of {n} controller{(n == 1 ? "" : "s")} and opened {(n == 1 ? "it" : "them")} again. Press a button: does it work now?";
+                engine.Refind(); Tried.Add("found the controllers again");
+                int n = Found(engine);
+                return n == 0 ? (NoController, false) : ($"Found {n} controller{(n == 1 ? "" : "s")}. Press a button: does it work now?", true);
             })));
-        if (c.OtherControllers)
+        if (!c.OtherControllers)
+            l.Add(I("\uE7FC", "Use other controllers too", "Xbox, PlayStation and the rest, which are off now", Purple, () =>
+                Work(m, "Looking for other controllers\u2026", () =>
+                {
+                    engine.UseOtherControllers(); Tried.Add("turned on other controllers");
+                    int n = Found(engine);
+                    return n == 0 ? ("Other controllers are used now, but none was found. Turn one on or plug it in with a cable.", false)
+                        : ($"Other controllers are used now. Found {n} controller{(n == 1 ? "" : "s")}. Press a button: does it work now?", true);
+                })));
+        else
         {
             bool xi = c.XboxThroughXInput;
             l.Add(I("\uE7FC", xi ? "Read Xbox controllers the usual way" : "Read Xbox controllers another way",
@@ -95,7 +129,10 @@ internal static class ControllerHelp
             {
                 engine.SetCutOffSteam(!hiding); Tried.Add(hiding ? "stopped hiding" : "hid again");
                 Thread.Sleep(3000);
-                return hiding ? "Controllers aren't hidden now. A game may see two controllers. Pick it again to hide them." : "Controllers are hidden again.";
+                if (hiding) return ("Controllers aren't hidden now. A game may see two controllers. Pick it again to hide them.", true);
+                return !engine.Cutoff.Available ? ("Controllers can't be hidden: HidHide isn't installed or isn't working. Run Switcher OS Setup again to install it.", false)
+                    : engine.Cutoff.Problem is { } p ? ("Controllers can't be hidden. " + p, false)
+                    : engine.Mode == Mode.Off ? ("Controllers will be hidden when the switcher is on. It's off now.", true) : ("Controllers are hidden again.", true);
             })));
         foreach (var gp in engine.GenericPads())
         {
@@ -106,8 +143,8 @@ internal static class ControllerHelp
 
         l.Add(H("Fixes sent to you"));
         foreach (var o in Mailbox.Load())
-            l.Add(new HelpMenu.Item { Glyph = "\uE8BD", Title = "Report " + o.Id + ": " + o.State.Replace('_', ' '), Sub = o.Message.Length > 0 ? o.Message : "Sent " + o.SentUtc.ToLocalTime().ToString("g"), Hue = Pink,
-                Run = () => Say(m, o.Message.Length > 0 ? o.Message : "No answer yet. It's checked every few minutes while it's open.") });
+            l.Add(new HelpMenu.Item { Glyph = "\uE8BD", Title = "Report " + o.Id + ": " + Mailbox.StateText(o), Sub = o.Message.Length > 0 || o.Final ? Mailbox.MessageText(o) : "Sent " + o.SentUtc.ToLocalTime().ToString("g"), Hue = Pink,
+                Run = () => Say(m, Mailbox.MessageText(o)) });
         foreach (var o in Mailbox.Load())
         {
             var id = o.Id;
@@ -176,6 +213,7 @@ internal static class ControllerHelp
         if (!m.IsDisposed) m.SetTesting(HelpMenu.Testing.No);
         if (keep)
         {
+            try { ControllerFix.Keep(); } catch { }
             // Kept: the answer is used up (moved to fixes\used), and Undo stays until it's undone.
             try
             {
@@ -214,9 +252,14 @@ internal static class ControllerHelp
 
     public static void OpenReport(Engine engine)
     {
-        if (_report is { IsDisposed: false }) { _report.Open(); return; }
-        _report = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m))
-        { Status = "Pick what's wrong. You see everything in the report before anything happens with it." };
+        if (_report is not { IsDisposed: false }) _report = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m));
+        if (!_report.Busy)
+        {
+            _pickPad = false;
+            _report.Status = _reportFile != null ? "The report is ready. Look at everything in it, then send it or delete it."
+                : "Pick what's wrong. You see everything in the report before anything happens with it.";
+            _report.StatusColor = null;
+        }
         _report.Open();
     }
 
@@ -226,25 +269,28 @@ internal static class ControllerHelp
         if (_reportFile != null)
         {
             l.Add(H("Your report: " + _reportAbout));
-            l.Add(I("\uE8A5", "See everything in it", "Opens it in Notepad, exactly as it would be sent", Blue, () =>
-            { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
+            l.Add(I("\uE8A5", "See everything in it", "Read it here, exactly as it would be sent", Blue, () =>
+            ReadReport(engine, m)));
             l.Add(H("What happens to it"));
-            l.Add(I("\uE946", "Read with help from an AI", "Deleted from our mailbox within 90 days, or sooner if you take it back", Purple, () => { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
-            l.Add(I("\uE946", "Backups can last another 7 days", "Our private notes may keep what it said, and a short record of what helped", Purple, () => { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
+            l.Add(I("\uE946", "Read with help from an AI", "Deleted from our mailbox within 90 days, or sooner if you take it back", Purple, () => ReadReport(engine, m)));
+            l.Add(I("\uE946", "Backups can last another 7 days", "Our private notes may keep what it said, and a short record of what helped", Purple, () => ReadReport(engine, m)));
             l.Add(I("\uE724", "Send it", SendingOn ? "To the Switcher OS project, up to three a day" : "Not switched on yet in this version, it stays saved", SendingOn ? Green : Gray, () =>
             {
                 if (!SendingOn) { Say(m, "Sending isn't switched on yet in this version, so nothing was sent. The report stays saved on this PC.", warn: true); return; }
                 var f = _reportFile!;
-                Work(m, "Sending\u2026", () => Mailbox.Send(f));
+                Work(m, "Sending\u2026", () =>
+                {
+                    var said = Mailbox.Send(f, out bool sent);
+                    if (sent) { _reportFile = null; _problem = -1; }   // done: it can't be sent twice, or "deleted" when it's already there
+                    return (said, sent);
+                }, done: () => { if (_reportFile == null) m.SetTesting(HelpMenu.Testing.No); });   // back at the top of the list
             }));
             l.Add(I("\uE74D", "Delete it", "Throws the report away", Red, () =>
             {
-                foreach (var ext in new[] { ".json", ".txt" })
-                    try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(Path.ChangeExtension(_reportFile!, ext), Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); } catch { }
-                _reportFile = null; _problem = -1;
+                ThrowAway();
                 Say(m, "Deleted. Nothing was sent.");
             }));
-            l.Add(I("\uE72B", "Back", "Start again", Gray, () => { _reportFile = null; _problem = -1; Say(m, "Pick what's wrong."); }));
+            l.Add(I("\uE72B", "Start again", "Throws this one away and goes back to the list", Gray, () => { ThrowAway(); Say(m, "Pick what's wrong."); }));
             return l;
         }
         if (_pickPad)
@@ -278,7 +324,24 @@ internal static class ControllerHelp
         return l;
     }
 
+    /// <summary>The report that's ready goes to the Recycle Bin.</summary>
+    static void ThrowAway()
+    {
+        foreach (var ext in new[] { ".json", ".txt" })
+            try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(Path.ChangeExtension(_reportFile!, ext), Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); } catch { }
+        _reportFile = null; _problem = -1;
+    }
+
     static string KindGlyph(string kind) => kind switch { "steam" => "\uE7FC", "xbox" => "\uE7FC", "playstation" => "\uE7FC", _ => "\uE765" };
+
+    /// <summary>The whole report, readable with the controller. It can't be changed there, so what's read is what goes.</summary>
+    static void ReadReport(Engine engine, HelpMenu m)
+    {
+        string text;
+        try { text = File.ReadAllText(Path.ChangeExtension(_reportFile!, ".txt")); }
+        catch (Exception e) { Say(m, "The report can't be opened: " + e.Message, warn: true); return; }
+        TextScreen.Read(engine, m, "Everything in the report", text);
+    }
 
     static string InstallId()
     {
@@ -327,7 +390,7 @@ internal static class ControllerHelp
             using var presses = new PressLog(engine);
             var raw = Path.Combine(dir, "part-" + Guid.NewGuid().ToString("N") + ".txt");
             using (var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--controller-report \"" + raw + "\"") { UseShellExecute = false, CreateNoWindow = true }))
-                if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } return "The report couldn't be made."; }
+                if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } throw new InvalidOperationException("the report couldn't be made. Try again."); }
             var body = File.Exists(raw) ? File.ReadAllText(raw) : "(the controller report couldn't be made)";
             try { File.Delete(raw); } catch { }
             if (pressed != null)
@@ -386,6 +449,7 @@ internal static class ControllerHelp
         _reportFile = "x.json"; _problem = 1; _reportAbout = Problems[1].Text;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "The report is ready. Look at everything in it, then send it or delete it." })
             r.RenderTo(Path.Combine(folder, "help-report-ready.png"), 1);
+        TextScreen.RenderTo(engine, "Everything in the report", WhatHappens + "\n\n" + string.Join("\n", Enumerable.Range(1, 60).Select(i => "Line " + i)), Path.Combine(folder, "help-report-read.png"));
         _reportFile = null; _problem = -1;
         _pickPad = true; _problem = 1;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "More than one controller is connected. Which one is it about?" })

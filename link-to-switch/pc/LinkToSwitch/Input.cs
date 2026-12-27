@@ -24,8 +24,16 @@ internal static class Input_
     public static void Watch(Phone p, PhoneSession s)
     {
         var h = new Hand(); lock (_hands) _hands[p] = h;
-        s.FastPacket += d => { if (!Settings.Now.PhonesControl) return; try { if (d[0] == Fast.Touch) { Tell(h, s); Touch(h, d); } else if (d[0] == Fast.Pad) PadPacket(h, d); } catch (Exception e) { Program.Log("input: " + e.GetType().Name); } };
+        s.FastPacket += d => { if (!Settings.Now.PhonesControl) { if (d[0] == Fast.Touch) Refused(p); return; } try { if (d[0] == Fast.Touch) { Tell(h, s); Touch(h, d); } else if (d[0] == Fast.Pad) PadPacket(h, d); } catch (Exception e) { Program.Log("input: " + e.GetType().Name); } };
         _guard ??= new System.Threading.Timer(_ => Guard(), null, 200, 200);
+    }
+    static long _refused = -100_000;
+    /// <summary>Phones may not control this PC, but one tries: say where that's turned on, now and then, instead of doing nothing.</summary>
+    public static void Refused(Phone p)
+    {
+        long now = Environment.TickCount64, was = Interlocked.Read(ref _refused);
+        if (now - was < 60_000 || Interlocked.CompareExchange(ref _refused, now, was) != was) return;
+        Program.Ui(() => Hub.Tell(p.Name + " can't control this PC. Allow it under Play"));
     }
     public static void Gone(Phone p) { Hand? h; lock (_hands) if (!_hands.Remove(p, out h)) return; lock (h) Let(h); Unplug(h); }
 
@@ -123,7 +131,7 @@ internal static class Input_
     /// <summary>Text, or one named key, with Ctrl, Alt, Shift or the Windows key held.</summary>
     public static void Keys(Phone p, JsonObject m)
     {
-        if (!Settings.Now.PhonesControl) return; Hand? h; lock (_hands) _hands.TryGetValue(p, out h); if (h != null) Tell(h, p.S); var mods = new List<ushort>(); foreach (var x in m.Strings("with")) mods.Add(x switch { "ctrl" => 0x11, "alt" => 0x12, "shift" => 0x10, "win" => 0x5B, _ => 0 }); mods.RemoveAll(x => x == 0);
+        if (!Settings.Now.PhonesControl) { Refused(p); return; } Hand? h; lock (_hands) _hands.TryGetValue(p, out h); if (h != null) Tell(h, p.S); var mods = new List<ushort>(); foreach (var x in m.Strings("with")) mods.Add(x switch { "ctrl" => 0x11, "alt" => 0x12, "shift" => 0x10, "win" => 0x5B, _ => 0 }); mods.RemoveAll(x => x == 0);
         for (int i = 0; i < Math.Min(m.Num("erase"), 200); i++) { Vk(8, true); Vk(8, false); }
         var t = m.Str("text"); if (t.Length > 5000) t = t[..5000]; ushort k = 0; if (m.Str("key") is { Length: > 0 } n && !Named.TryGetValue(n, out k)) return;
         if (mods.Count > 0 && t.Length == 1) { var v = VkKeyScanW(t[0]); if (v != -1) { k = (ushort)(v & 255); t = ""; } }

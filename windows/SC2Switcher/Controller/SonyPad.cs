@@ -55,7 +55,7 @@ internal sealed class SonyPad : HidPadBase
         if ((b1 & 0x40) != 0) b |= TritonButtons.L3;
         if ((b1 & 0x80) != 0) b |= TritonButtons.R3;
         if ((b2 & 0x01) != 0) b |= TritonButtons.Steam;  // PS button
-        if ((b2 & 0x02) != 0) b |= TritonButtons.QAM | TritonButtons.RightPadClick;   // touchpad click
+        if ((b2 & 0x02) != 0) b |= TritonButtons.QAM;   // touchpad click: only •••, not a mouse click as well
         if (_edge && full)
         {
             if ((b2 & 0x40) != 0) b |= TritonButtons.L4;

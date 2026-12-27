@@ -107,6 +107,10 @@ public sealed class Profile
     public TrackpadRole LeftTrackpad { get; set; } = TrackpadRole.Scroll;
     [Category("6. Trackpads"), Description("What the right trackpad does.")]
     public TrackpadRole RightTrackpad { get; set; } = TrackpadRole.Mouse;
+    /// <summary>Whether the right trackpad set to Mouse is one in Xbox mode too: many games flip between controller and mouse prompts then.
+    /// True here so that a settings file from before this choice keeps it; a new setup starts with false.</summary>
+    [Browsable(false)]
+    public bool TrackpadMouseInXbox { get; set; } = true;
     [Category("6. Trackpads"), Description("Trackpad mouse speed in percent.")]
     public double TrackpadSensitivity { get; set; } = 100;
     [Category("6. Trackpads"), Description("Trackpad scroll speed in percent.")]
@@ -160,7 +164,7 @@ public sealed class Profile
             [Control.A] = "Enter", [Control.B] = "Escape", [Control.X] = "Combo:LControlKey+LWin+O", [Control.Y] = "Combo:LWin+Tab",
             [Control.LB] = "Combo:LMenu+Left", [Control.RB] = "Combo:LMenu+Right",
             [Control.LT] = "MouseRight", [Control.RT] = "MouseLeft", [Control.R3] = "MouseMiddle",
-            [Control.View] = "Combo:LMenu+Tab", [Control.Menu] = "LWin",
+            [Control.View] = "Tab", [Control.Menu] = "LWin",
             [Control.DpadUp] = "Up", [Control.DpadDown] = "Down", [Control.DpadLeft] = "Left", [Control.DpadRight] = "Right",
             [Control.L4] = "Combo:LControlKey+C", [Control.R4] = "Combo:LControlKey+V",
             [Control.L5] = "Combo:LControlKey+Z", [Control.R5] = "Back",
@@ -182,6 +186,8 @@ public sealed class CustomGame
     public string Path { get; set; } = "";
     public string Arguments { get; set; } = "";
     public string? Image { get; set; }
+    /// <summary>When it was added (unix time), so it shows up among the newest on Home.</summary>
+    public long Added { get; set; }
 }
 
 public sealed class PinnedApp
@@ -193,6 +199,8 @@ public sealed class PinnedApp
 public sealed class Config
 {
     public List<CustomGame> CustomGames { get; set; } = new();
+    /// <summary>When a game was last started from here (unix time), by "launcher|its key". Most launchers don't say it themselves.</summary>
+    public Dictionary<string, long> GamePlays { get; set; } = new();
     public bool ScanSteamLibrary { get; set; } = true;
     public bool ScanEpicLibrary { get; set; } = true;
     public bool ShowMenuOnStart { get; set; } = true;
@@ -263,7 +271,7 @@ public sealed class Config
         }
         return null;
     }
-    public List<Profile> Profiles { get; set; } = new() { new Profile { Mode = Mode.Xbox } };
+    public List<Profile> Profiles { get; set; } = new() { new Profile { Mode = Mode.Xbox, TrackpadMouseInXbox = false } };
 
     /// <summary>The mode set for one app (exe name without .exe), or null when it follows the default.</summary>
     public Mode? AppMode(string exe)
@@ -325,6 +333,8 @@ public sealed class Config
     public string Browser { get; set; } = "Switcher";
     public string MusicFolder { get; set; } = "";
     public bool MusicShuffle { get; set; } = true;
+    /// <summary>What was already off ("WiFi", "Bluetooth") when Airplane mode was turned on from the menu: it stays off afterwards.</summary>
+    public List<string> OffBeforeAirplane { get; set; } = new();
     public bool HomeWeather { get; set; } = true;
     public bool WeatherFahrenheit { get; set; } = true;
     public string WeatherPlace { get; set; } = "";
@@ -383,7 +393,7 @@ public sealed class Config
                 var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), JsonOpts);
                 if (c != null)
                 {
-                    if (c.Profiles.Count == 0) c.Profiles.Add(new Profile());
+                    if (c.Profiles.Count == 0) c.Profiles.Add(new Profile { TrackpadMouseInXbox = false });
                     // Desktop mode was removed: the default becomes Xbox (Home and the menus drive themselves),
                     // anything else that used it becomes keyboard & mouse.
                     for (int i = 0; i < c.Profiles.Count; i++)

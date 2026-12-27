@@ -34,7 +34,10 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
     public enum Testing { No, Pressing, Holding }
     volatile Testing _testing;
     /// <summary>Something is running: nothing else can be chosen until it's done.</summary>
-    public bool Busy;
+    public bool Busy { get => _busy; set { _busy = value; if (!value) _worked = null; } }   // what worked before a fix says nothing about after it
+    volatile bool _busy;
+    /// <summary>The highlight went to another choice.</summary>
+    public Action<HelpMenu>? Moved;
     const int HoldMs = 900, QuietMs = 700;
     readonly object _testLock = new();
     TritonButtons _before; bool _settling, _letGo; long _pressedAt, _holdFrom = -1;
@@ -51,6 +54,7 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
             if (t == Testing.No && _testing != Testing.No) { _settling = true; _pressedAt = Environment.TickCount64; }
             _testing = t; _holdFrom = -1; _letGo = false;
         }
+        if (t == Testing.Holding) _worked = null;
         Rebuild();
         _sel = First(); Invalidate();
     }
@@ -154,21 +158,29 @@ internal sealed class HelpMenu : ScreenForm, IOverlayNav, ITestsButtons
         int n = Kit.Step(_sel, d, _items.Count, i => !_items[i].Header);
         if (n == _sel) return;
         _sel = n; _engine.Haptic(); Invalidate();
+        Moved?.Invoke(this);
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         if (Busy) return;
-        foreach (var (r, i) in _hits) if (r.Contains(e.Location) && !_items[i].Header) { _sel = i; Invalidate(); _items[i].Run?.Invoke(); return; }
+        foreach (var (r, i) in _hits) if (r.Contains(e.Location) && !_items[i].Header)
+            {
+                if (i != _sel) { _sel = i; Moved?.Invoke(this); }
+                Invalidate(); _items[i].Run?.Invoke(); return;
+            }
     }
     protected override void OnMouseWheel(MouseEventArgs e) => Move(e.Delta > 0 ? -1 : 1);
 
     protected override void Draw(Graphics g, float u)
     {
         Kit.Header(g, u, Width, Text, _engine);
-        Theme.Para(g, Status, Theme.T(28 * u), StatusColor ?? Theme.L.Mist, new RectangleF(96 * u, 146 * u, 900 * u, 82 * u));
+        // Long advice (such as an answer to a report) gets the room it needs, and the list starts below it.
+        var sf = Theme.T(28 * u);
+        float tall = Math.Clamp(Theme.Tall(g, Status, sf, 900 * u) + 4 * u, 82 * u, Height * 0.45f), top = 146 * u + tall + 16 * u;
+        Theme.Para(g, Status, sf, StatusColor ?? Theme.L.Mist, new RectangleF(96 * u, 146 * u, 900 * u, tall));
         var rows = _items.Select(it => it.Header ? new RowLook { Header = it.Title } : new RowLook { Title = it.Title, Sub = it.Sub, Glyph = it.Glyph, Hue = it.Hue, Key = it.Title }).ToList();
-        Kit.List(g, u, _list, M, new RectangleF(70 * u, 244 * u, 930 * u, Height - 370 * u), rows, _sel, _hits, 90, 16);
+        Kit.List(g, u, _list, M, new RectangleF(70 * u, top, 930 * u, Height - 126 * u - top), rows, _sel, _hits, 90, 16);
 
         float px = 1090 * u, pw = 740 * u, ty = 280 * u + pw / 1.7f + 60 * u;
         var st = _state;

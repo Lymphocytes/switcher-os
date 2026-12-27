@@ -67,6 +67,7 @@ public sealed class XboxOutput : IOutput
     public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
     {
         proc.PadClicksAsMouse = true;
+        proc.RightPadMouse = p.TrackpadMouseInXbox;
         var f = proc.BuildGamepad(s, p, dt, guideHeld, out int mdx, out int mdy, out int scroll);
         Pointer.Send(mdx, mdy, scroll);
         Submit(f);
@@ -157,6 +158,7 @@ public sealed class PlayStationOutput : IOutput
     public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
     {
         proc.PadClicksAsMouse = true;
+        proc.RightPadMouse = true;
         var f = proc.BuildGamepad(s, p, dt, guideHeld, out int mdx, out int mdy, out int scroll);
         Pointer.Send(mdx, mdy, scroll);
         Submit(f);
@@ -217,11 +219,12 @@ public sealed class KeyboardMouseOutput : IOutput
 {
     readonly Dictionary<string, bool> _down = new();
     double _stickRemX, _stickRemY, _wheelRemX, _wheelRemY;
-    readonly bool _desktop;
+    /// <summary>The left stick scrolls instead of acting as WASD.</summary>
+    public bool Desktop { get; set; }
     public event Action<byte, byte>? Rumble { add { } remove { } }
 
     /// <param name="desktop">Desktop mode: the left stick scrolls instead of acting as WASD.</param>
-    public KeyboardMouseOutput(bool desktop = false) { _desktop = desktop; }
+    public KeyboardMouseOutput(bool desktop = false) { Desktop = desktop; }
 
     static readonly Control[] Bindable = Enum.GetValues<Control>().Where(c => c != Control.Steam).ToArray();
 
@@ -245,6 +248,7 @@ public sealed class KeyboardMouseOutput : IOutput
         // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
         // Trackpad clicks come from the key map here, so don't also send them as mouse clicks.
         proc.PadClicksAsMouse = false;
+        proc.RightPadMouse = true;
         proc.BuildGamepad(s, p, dt, false, out int mdx, out int mdy, out int scroll);
 
         // Right stick moves the mouse like a joystick (speed ~1500 px/s at full tilt, 100 %).
@@ -253,7 +257,7 @@ public sealed class KeyboardMouseOutput : IOutput
         _stickRemX += rx * Math.Abs(rx) * sp; _stickRemY -= ry * Math.Abs(ry) * sp;
         int ix = (int)_stickRemX, iy = (int)_stickRemY;
         _stickRemX -= ix; _stickRemY -= iy;
-        if (_desktop)
+        if (Desktop)
         {
             // Left stick scrolls (up to ~25 notches per second).
             var (lx, ly) = Processor.ShapeStick(s.LeftX, s.LeftY, p.LeftStick);
