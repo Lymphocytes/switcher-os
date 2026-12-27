@@ -52,6 +52,7 @@ internal sealed partial class SettingsHub : ScreenForm
         public string Wait = "Loading"; public int Patience = 15000; // what to say meanwhile, and how long before saying it takes long
         public Action? Again;                           // look again from scratch (X)
         public int Gen;
+        public bool Told;                               // X was pressed: say so once it's really been read again
     }
 
     sealed class Category { public string Title = "", Glyph = ""; public Hue Hue; public Func<Page> Make = null!; }
@@ -67,7 +68,6 @@ internal sealed partial class SettingsHub : ScreenForm
     Item? _armed; long _armedUntil;
     // "Keep these display settings?" countdown
     string? _keepText; long _keepUntil; Action? _revert;
-    int _busy;
     long _lastLive, _quietUntil;
     readonly System.Windows.Forms.Timer _peek = new() { Interval = 220 }; // shows the page beside the category you rest on
 
@@ -88,7 +88,7 @@ internal sealed partial class SettingsHub : ScreenForm
             if (now > _keepUntil) { var r = _revert; _keepText = null; _revert = null; try { r?.Invoke(); } catch { } Toast("Changed back"); Reload(); }
             return true;
         }
-        if (_busy > 0) Toast(_busyText, 5000);
+        if (_jobs.Count > 0 && (Toasted == null || _jobs.Contains(Toasted))) Toast(_jobs[^1], 5000); // other messages get their turn
         // Windows sometimes never answers. Say so instead of loading forever; the page still fills in if the answer comes late.
         if (Top is { Loading: true } slow && now - slow.Asked > slow.Patience)
         {
@@ -129,18 +129,18 @@ internal sealed partial class SettingsHub : ScreenForm
 
     // ------------------------------------------------------------------ helpers the pages use
 
-    string _busyText = "";
+    readonly List<string> _jobs = new(); // what's running, the newest last
 
     /// <summary>Runs slow work in the background with a message, then shows its result and refreshes the page.</summary>
     void Work(string busy, Func<string?> work, bool reload = true)
     {
-        _busy++; _busyText = busy; Toast(busy, 5000);
+        _jobs.Add(busy); Toast(busy, 5000);
         Task.Run(() => { try { return work(); } catch (Exception ex) { return "Didn't work: " + ex.Message; } }).ContinueWith(t =>
         {
             if (IsDisposed) return;
             BeginInvoke(() =>
             {
-                _busy = Math.Max(0, _busy - 1);
+                _jobs.Remove(busy);
                 if (!string.IsNullOrEmpty(t.Result)) Toast(t.Result!, 3500); else ClearToast();
                 if (reload) Reload();
             });
@@ -173,6 +173,7 @@ internal sealed partial class SettingsHub : ScreenForm
             if (gen != p.Gen) return;
             var was = ReferenceEquals(p, Top) ? CurItem : null; bool waited = p.Loading;
             p.Items = items; p.Loading = false;
+            if (p.Told) { p.Told = false; if (ReferenceEquals(p, Top)) Toast("Refreshed", 1000); }
             if (!p.Slow) foreach (var it in items) it.Read();
             if (!keepSel || p.Sel < 0) p.Sel = FirstSelectable(p, 0, 1);
             else { p.Sel = Math.Clamp(p.Sel, 0, Math.Max(0, p.Items.Count - 1)); if (p.Items.Count > 0 && p.Items[p.Sel].Header != null) p.Sel = FirstSelectable(p, p.Sel, 1); }
@@ -280,7 +281,7 @@ internal sealed partial class SettingsHub : ScreenForm
                 else if (it?.Open != null) Push(it.Open());
                 break;
             case NavKey.B: Pop(); break;
-            case NavKey.X: p.Again?.Invoke(); if (p.Again != null) p.Items = new(); Load(p, keepSel: true); Toast("Refreshed", 1000); break;
+            case NavKey.X: p.Again?.Invoke(); if (p.Again != null) p.Items = new(); p.Told = true; Load(p, keepSel: true); break;
             case NavKey.A: if (it != null && Environment.TickCount64 >= _quietUntil) { _engine.Haptic(); Activate(it); } break;
         }
         Invalidate();

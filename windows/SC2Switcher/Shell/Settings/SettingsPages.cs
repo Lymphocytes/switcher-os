@@ -624,7 +624,7 @@ internal sealed partial class SettingsHub
                     Sys.Run("net.exe", "stop w32time"); Sys.Run("net.exe", "start w32time");
                     if (on) Sys.Run("w32tm.exe", "/resync /force");
                 }, async: true),
-                new() { Title = "Sync the clock now", Async = true, Busy = "Syncing the clock…", Run = () => { Sys.Run("net.exe", "start w32time"); Sys.Run("w32tm.exe", "/resync /force"); } },
+                new() { Title = "Sync the clock now", Run = () => Work("Syncing the clock…", () => { Sys.Run("net.exe", "start w32time"); return Sys.Worked("w32tm.exe", "/resync /force") ? "The clock is right now" : "Couldn't sync the clock. See if the internet works, then try again."; }) },
                 Toggle("Set the time zone automatically", () => Sys.RegInt(TZA, "Start", 4) == 3, on => Sys.RegSet(TZA, "Start", on ? 3 : 4)),
                 Pick("Time zone", zones.Select(z => z.DisplayName).ToArray(), zi, i => { Sys.Run("tzutil.exe", $"/s \"{zones[i].Id}\""); TimeZoneInfo.ClearCachedData(); }),
                 Toggle("24-hour clock", () => (Sys.RegStr(INTL, "sShortTime") ?? "").Contains('H'), on =>
@@ -761,8 +761,8 @@ internal sealed partial class SettingsHub
             if (dp != null && dp.Length >= 4)
             {
                 list.Add(Info("Virus protection", dp[1] == "True" ? "On" : "Off", $"Definitions {dp[2]}, last scan {dp[3]}"));
-                list.Add(new Item { Title = "Quick scan", Sub = "Takes a few minutes", Async = true, Busy = "Scanning… you can keep using the PC", Run = () => Sys.Run(mp, "-Scan -ScanType 1", 30 * 60000) });
-                list.Add(new Item { Title = "Update virus definitions", Async = true, Busy = "Updating definitions…", Run = () => Sys.Run(mp, "-SignatureUpdate", 10 * 60000) });
+                list.Add(new Item { Title = "Quick scan", Sub = "Takes a few minutes", Run = () => Work("Scanning… you can keep using the PC", () => Sys.Worked(mp, "-Scan -ScanType 1", 30 * 60000) ? "The scan is done. Nothing needs your attention" : "The scan found something or didn't finish. Open Windows Security to see") });
+                list.Add(new Item { Title = "Update virus definitions", Run = () => Work("Updating definitions…", () => Sys.Worked(mp, "-SignatureUpdate", 10 * 60000) ? "Virus definitions are up to date" : "Couldn't update the definitions. See if the internet works, then try again.") });
             }
             var fw = Sys.Run("netsh.exe", "advfirewall show allprofiles state");
             int fwOn = System.Text.RegularExpressions.Regex.Matches(fw, @"State\s+ON", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
