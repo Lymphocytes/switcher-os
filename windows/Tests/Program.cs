@@ -139,6 +139,14 @@ Is("helper: quicker than the starter's own restart of the switcher", GoneRule.Gr
     bool no = false; try { SC2Switcher.Shell.Perf.VdfEdit.Set(v[..^4], "system", ("Corner", "3")); } catch (FormatException) { no = true; } Is("steam file: half a file is refused", no);
 }
 
+// Restart, Shut down and Sign out: what's still open is asked about first
+Is("leaving: nothing open, nothing to ask", !StillOpen.Asks(0) && StillOpen.Asks(1));
+Is("leaving: folder windows have nothing to save", !StillOpen.Counts("explorer") && StillOpen.Counts("notepad"));
+Is("leaving: one program", StillOpen.Text(new[] { "Notepad" }) == "Notepad is still open. Anything you haven't saved in it is lost.");
+Is("leaving: two windows of one program count once", StillOpen.Text(new[] { "Notepad", "Notepad" }) == StillOpen.Text(new[] { "Notepad" }));
+Is("leaving: more programs", StillOpen.Text(new[] { "Notepad", "Paint", "Notepad" }) == "2 programs are still open. Anything you haven't saved in them is lost.");
+Is("leaving: the press that opened the question doesn't answer it", !StillOpen.Answers(1000, 1100) && StillOpen.Answers(1000, 1400));
+
 Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
 return failed;
 
