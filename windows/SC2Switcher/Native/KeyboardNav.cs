@@ -27,6 +27,7 @@ internal sealed class KeyboardNav : IDisposable
     public static event Action? RealMouseMoved;
     static long _lastRealMove;
     bool _enterDown, _enterOurs;
+    long _enterAt;
 
     /// <param name="nav">Returns true when a switcher screen took the key (it is then not passed on).</param>
     public KeyboardNav(Func<NavKey, bool> nav, Action? home = null)
@@ -116,8 +117,10 @@ internal sealed class KeyboardNav : IDisposable
                                            0x2E => NavKey.X, 0x2D => NavKey.Y, 0x21 => NavKey.LB, 0x22 => NavKey.RB, 0x70 => NavKey.Menu, 0x71 => NavKey.View, 0x72 => NavKey.QAM, _ => null };
             if (nk != null && k.vkCode is 0x2E or 0x2D && OwnTextBoxFocused()) nk = null;
             // Enter held down repeats: it counts once, or it would answer the "Press again" it just asked for.
-            bool again = k.vkCode == 0x0D && _enterDown;
-            if (k.vkCode == 0x0D && !injected) _enterDown = true;
+            // Let go on the lock screen, where Windows doesn't tell us, it isn't held any more: a held key repeats all the time.
+            long now = Environment.TickCount64;
+            bool again = k.vkCode == 0x0D && SC2Switcher.Shell.HeldKeyRule.Held(_enterDown, now - _enterAt);
+            if (k.vkCode == 0x0D && !injected) { if (!again) _enterOurs = false; _enterDown = true; _enterAt = now; }
             if (again && _enterOurs && !injected) return (IntPtr)1;
             if (nk != null && !injected && !mods)
             {
