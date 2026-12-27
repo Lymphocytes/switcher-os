@@ -215,6 +215,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void LeaveShell()
     {
+        ScreenForm.CloseAll(); // Settings, Files and the rest would stay over the desktop
         Home.CloseHome();
         WindowsParts.PutBack();
         ShellMode.RestoreTaskbar();
@@ -225,6 +226,7 @@ internal sealed class TrayApp : ApplicationContext
     void ShowDesktop()
     {
         _engine.DesktopBreak = true;
+        ScreenForm.CloseAll();
         Home.CloseHome();
         WindowsParts.DesktopBack();
         ShellMode.RestoreTaskbar();
