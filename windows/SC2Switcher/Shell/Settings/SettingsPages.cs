@@ -361,6 +361,7 @@ internal sealed partial class SettingsHub
         Build = () =>
         {
             var list = new List<Item>();
+            if (WindowsParts.IsOff("print")) { list.Add(Info("Printing is off in game mode", "", "To keep it on, turn off Printing under Personalisation, Windows in game mode")); return list; }
             var o = Sys.Ps("Get-CimInstance Win32_Printer | ForEach-Object { \"P`t$($_.Name)`t$($_.Default)`t$($_.WorkOffline)`t$($_.PrinterStatus)\" }", 30000);
             foreach (var line in o.Split('\n').Where(l => l.StartsWith("P\t")))
             {
@@ -729,7 +730,14 @@ internal sealed partial class SettingsHub
             const string ACC = @"HKCU\Software\Microsoft\Accessibility", CF = @"HKCU\Software\Microsoft\ColorFiltering";
             int text = Sys.RegInt(ACC, "TextScaleFactor", 100);
             string[] filters = { "Greyscale", "Inverted", "Greyscale inverted", "Red-green (green weak)", "Red-green (red weak)", "Blue-yellow" };
-            bool narrator = Process.GetProcessesByName("Narrator").Length > 0, magnifier = Process.GetProcessesByName("Magnify").Length > 0;
+            // These take a moment to start or stop: until then the switch shows what was asked for, then what's really so.
+            Item Settling(string title, Func<bool> real, Action<bool> set, string sub = "") => Toggle(title, () => _asked.TryGetValue(title, out var a) && Environment.TickCount64 < a.Until ? a.On : real(), on =>
+            {
+                set(on);
+                _asked[title] = (on, Environment.TickCount64 + 4000);
+                Task.Delay(4200).ContinueWith(_ => Later(() => { if (Top?.Title == "Accessibility") Reload(); }));
+            }, sub);
+            static bool Running(string exe) { var all = Process.GetProcessesByName(exe); foreach (var p in all) p.Dispose(); return all.Length > 0; }
             return new List<Item>
             {
                 Header("Vision"),
@@ -738,9 +746,9 @@ internal sealed partial class SettingsHub
                 Toggle("Transparency effects", () => Sys.RegBool(CU + @"\Themes\Personalize", "EnableTransparency", true), on => { Sys.RegSetBool(CU + @"\Themes\Personalize", "EnableTransparency", on); Sys.Broadcast("ImmersiveColorSet"); }),
                 Toggle("Always show scrollbars", () => Sys.RegInt(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", 1) == 0, on => { Sys.RegSet(@"HKCU\Control Panel\Accessibility", "DynamicScrollbars", on ? 0 : 1); Sys.Broadcast(); }),
                 Toggle("High contrast", () => A11yApi.HighContrast, A11yApi.SetHighContrast, "Very strong colours for easier reading"),
-                Toggle("Colour filters", () => Sys.RegBool(CF, "Active", false), on => { if (Sys.RegBool(CF, "Active", false) != on) ToggleColorFilter(); }),
+                Settling("Colour filters", () => Sys.RegBool(CF, "Active", false), on => { if (Sys.RegBool(CF, "Active", false) != on) ToggleColorFilter(); }),
                 Pick("Colour filter", filters, Sys.RegInt(CF, "FilterType", 0), i => { Sys.RegSet(CF, "FilterType", i); if (Sys.RegBool(CF, "Active", false)) { ToggleColorFilter(); Thread.Sleep(300); ToggleColorFilter(); } }),
-                Toggle("Magnifier", () => magnifier, on => { if (on) Sys.Open("magnify.exe"); else foreach (var p in Process.GetProcessesByName("Magnify")) using (p) try { p.Kill(); } catch { } }, "Zooms in on part of the screen"),
+                Settling("Magnifier", () => Running("Magnify"), on => { if (on) Sys.Open("magnify.exe"); else foreach (var p in Process.GetProcessesByName("Magnify")) using (p) try { p.Kill(); } catch { } }, "Zooms in on part of the screen"),
                 Header("Hearing"),
                 Toggle("Mono audio", () => Sys.RegBool(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", false), on => Sys.RegSetBool(@"HKCU\Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", on)),
                 Win("Captions", "easeofaccess-closedcaptioning"),
@@ -749,11 +757,13 @@ internal sealed partial class SettingsHub
                 Toggle("Filter keys shortcut", () => A11yApi.FilterShortcut, A11yApi.SetFilterShortcut, "Holding right Shift for 8 seconds"),
                 Toggle("Toggle keys shortcut", () => A11yApi.Shortcut(0x34), on => A11yApi.SetShortcut(0x34, 0x35, on), "Holding Num Lock for 5 seconds"),
                 Header("Narrator"),
-                Toggle("Narrator", () => narrator, on => { if (on) Sys.Open("narrator.exe"); else foreach (var p in Process.GetProcessesByName("Narrator")) using (p) try { p.Kill(); } catch { } }, "Reads the screen aloud"),
+                Settling("Narrator", () => Running("Narrator"), on => { if (on) Sys.Open("narrator.exe"); else foreach (var p in Process.GetProcessesByName("Narrator")) using (p) try { p.Kill(); } catch { } }, "Reads the screen aloud"),
                 Win("More accessibility settings", "easeofaccess"),
             };
         },
     };
+
+    readonly Dictionary<string, (bool On, long Until)> _asked = new();
 
     /// <summary>Windows' own colour-filter shortcut (Win+Ctrl+C), turned on first.</summary>
     static void ToggleColorFilter()
