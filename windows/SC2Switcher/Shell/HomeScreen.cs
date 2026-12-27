@@ -770,24 +770,11 @@ internal static class Foreground
         return false;
     }
 
-    static bool HasVisibleWindow(uint pid)
-    {
-        bool found = false;
-        EnumWindows((w, _) =>
-        {
-            GetWindowThreadProcessId(w, out uint wp);
-            if (wp == pid && IsWindowVisible(w) && GetWindowTextLength(w) > 0) { found = true; return false; }
-            return true;
-        }, IntPtr.Zero);
-        return found;
-    }
+    static bool HasVisibleWindow(uint pid) => AppReaper.HasVisibleWindow(pid);
 
-    delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);

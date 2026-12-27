@@ -75,7 +75,11 @@ public sealed class Profile
     [Browsable(false)]
     public List<string> Executables { get; set; } = new();
     [Category("1. Profile"), Description("Controller mode used while this game is in front.")]
-    public Mode Mode { get; set; } = Mode.Xbox;
+    public Mode Mode { get => _mode; set { _mode = value; FollowsDefaultMode = false; } }
+    Mode _mode = Mode.Xbox;
+    /// <summary>These are an app's own settings, but it has no mode of its own: the default one is used until <see cref="Mode"/> is set.
+    /// Stays below Mode: settings are read in this order, and setting Mode clears it.</summary>
+    [Browsable(false)] public bool FollowsDefaultMode { get; set; }
     /// <summary>Every connected controller is its own player (one virtual Xbox pad each) while this profile is active.</summary>
     [Browsable(false)]
     public bool MultiplePlayers { get; set; }
@@ -265,10 +269,11 @@ public sealed class Config
     public Mode? AppMode(string exe)
     {
         var p = ProfileFor(exe);
-        return ReferenceEquals(p, Default) ? null : p.Mode;
+        return ReferenceEquals(p, Default) || p.FollowsDefaultMode ? null : p.Mode;
     }
 
-    /// <summary>Gives an app its own controller mode (a profile copied from the default), or null to follow the default again.</summary>
+    /// <summary>Gives an app its own controller mode (a profile copied from the default), or null to follow the default again.
+    /// Settings that were changed for the app stay either way.</summary>
     public void SetAppMode(string exe, string displayName, Mode? mode)
     {
         exe = Path.GetFileNameWithoutExtension(exe);
@@ -276,6 +281,7 @@ public sealed class Config
         if (mode == null)
         {
             if (ReferenceEquals(p, Default)) return;
+            if (p.Executables.Count == 1 && !SameSettings(p, Default)) { p.FollowsDefaultMode = true; return; }
             p.Executables.RemoveAll(e => string.Equals(Path.GetFileNameWithoutExtension(e), exe, StringComparison.OrdinalIgnoreCase));
             if (p.Executables.Count == 0 && p.Name == displayName) Profiles.Remove(p); // only remove profiles made here
             return;
@@ -288,6 +294,27 @@ public sealed class Config
             Profiles.Add(p);
         }
         p.Mode = mode.Value;
+    }
+
+    /// <summary>Whether two profiles differ in nothing but their name, programs and mode.</summary>
+    static bool SameSettings(Profile a, Profile b)
+    {
+        static string Text(Profile p) { p = p.Clone(); p.Name = ""; p.Executables = new(); p.Mode = default; return JsonSerializer.Serialize(p, JsonOpts); }
+        return Text(a) == Text(b);
+    }
+
+    /// <summary>The app's own settings, made now (a copy of the default) if it has none. Its mode stays what it was.</summary>
+    public Profile OwnProfile(string exe, string displayName)
+    {
+        if (ReferenceEquals(ProfileFor(exe), Default)) { SetAppMode(exe, displayName, Default.Mode); ProfileFor(exe).FollowsDefaultMode = true; }
+        return ProfileFor(exe);
+    }
+
+    /// <summary>The mode an app really gets while it's in front.</summary>
+    public Mode ModeFor(string? exe, bool fullScreen)
+    {
+        if (!AutoSwitchProfiles) return Default.Mode;
+        return (exe == null ? null : AppMode(exe)) ?? (fullScreen && UseFullscreenGameMode ? FullscreenGameMode : Default.Mode);
     }
 
     /// <summary>Hide the mouse pointer unless the controller is in keyboard &amp; mouse mode.</summary>
