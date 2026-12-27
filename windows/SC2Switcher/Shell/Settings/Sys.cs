@@ -11,8 +11,14 @@ internal static class Sys
     // ------------------------------------------------------------------ processes
 
     /// <summary>Runs a tool hidden and returns what it printed (stdout + stderr).</summary>
-    public static string Run(string exe, string args, int timeoutMs = 30000)
+    public static string Run(string exe, string args, int timeoutMs = 30000) => Run(exe, args, timeoutMs, out _);
+
+    /// <summary>True when a tool finished and said it worked.</summary>
+    public static bool Worked(string exe, string args, int timeoutMs = 30000) { Run(exe, args, timeoutMs, out int code); return code == 0; }
+
+    static string Run(string exe, string args, int timeoutMs, out int code)
     {
+        code = -1;
         try
         {
             var psi = new ProcessStartInfo(exe, args)
@@ -24,6 +30,7 @@ internal static class Sys
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } return o.IsCompleted ? o.Result : ""; }
+            code = p.ExitCode;
             // Something the tool started can keep its output open after it has gone; what's there by then has to do.
             Task.WaitAll(new Task[] { o, e }, 3000);
             return (o.IsCompleted ? o.Result : "") + (e.IsCompleted ? e.Result : "");

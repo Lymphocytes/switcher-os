@@ -97,6 +97,8 @@ internal abstract class ScreenForm : Form, INavigable
     }
 
     protected void Toast(string t, int ms = 2600) { _toast = t; _toastUntil = Environment.TickCount64 + ms; if (_slow.Enabled) { _slow.Stop(); _slow.Start(); } Invalidate(); }
+    /// <summary>The message on screen right now.</summary>
+    protected string? Toasted => _toast;
     protected void ClearToast() { _toast = null; Invalidate(); }
 
     // ------------------------------------------------------------------ asking before something is removed
