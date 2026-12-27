@@ -19,6 +19,11 @@ public interface IWantsSticks { }
 public interface IKnowsKeys { bool Does(NavKey key); }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
+/// <summary>
+/// A screen that asks you to press buttons to see if they work. It gets every controller state first and leaves in it only what may
+/// still work the screen. TestingNow: Home then doesn't open the menu either.
+/// </summary>
+internal interface ITestsButtons { void Test(ref TritonState s); bool TestingNow { get; } }
 
 /// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
 internal sealed class Engine : IDisposable
@@ -646,6 +651,7 @@ internal sealed class Engine : IDisposable
             if (nav == null) CaptureButton(s, now);
             if (nav != null)
             {
+                if (nav is ITestsButtons { TestingNow: true }) homeTap = false;
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
                 HandleNav(nav, s, before, now);
                 _qamDownAt = -1;
@@ -775,6 +781,7 @@ internal sealed class Engine : IDisposable
         void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
         bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
 
+        (nav as ITestsButtons)?.Test(ref s);
         if (Edge(TritonButtons.A)) Fire(NavKey.A);
         if (Edge(TritonButtons.B)) Fire(NavKey.B);
         if (Edge(TritonButtons.X)) Fire(NavKey.X);
