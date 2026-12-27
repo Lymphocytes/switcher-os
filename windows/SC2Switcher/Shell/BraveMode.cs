@@ -722,7 +722,8 @@ internal static class Uia
                 el.GetCurrentPropertyValue(30001, out var rect);               // BoundingRectangle
                 if (rect is double[] fr && fr.Length == 4) LastFocusRect = new Rectangle((int)fr[0], (int)fr[1], (int)fr[2], (int)fr[3]);
                 else LastFocusRect = Rectangle.Empty;
-                string key = pid + ":" + (rid is int[] ri ? string.Join(".", ri) : "") + ":" + (rect is double[] rr ? string.Join(",", rr.Select(d => (int)d)) : "");
+                // Windows' own id for the box. Where the box sits only counts when there's no id: a chat box that grows while you type is still the same box.
+                string key = pid + ":" + (rid is int[] { Length: > 0 } ri ? string.Join(".", ri) : rect is double[] rr ? "at " + string.Join(",", rr.Select(d => (int)d)) : "");
                 bool text;
                 if (type is 50004 /*Edit*/ or 50003 /*ComboBox*/ or 50030 /*Document*/)
                 {
