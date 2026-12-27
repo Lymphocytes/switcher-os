@@ -544,10 +544,12 @@ $p = New-ScheduledTaskPrincipal -UserId '{name}' -LogonType Interactive -RunLeve
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
 $old = Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue
 if ($old -and ($old.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName '{Program.TaskName}' | Set-Content '{Root}\previous-logon-task.xml' -Encoding Unicode }}
+if ($old -and ($old.Actions[0].Execute -like '{Root}\*') -and -not ($old.Triggers | Where-Object {{ $_.Enabled }})) {{ $t.Enabled = $false }}   # 'Start with Windows' was turned off: it stays off
 Register-ScheduledTask -TaskName '{Program.TaskName}' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null
 # The switcher's own 'Start with Windows' option makes a second task; it would race this one with an older copy.
 $own = Get-ScheduledTask -TaskName 'SC2Switcher' -ErrorAction SilentlyContinue
-if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode; Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
+if ($own -and ($own.Actions[0].Execute -notlike '{Root}\*')) {{ Export-ScheduledTask -TaskName 'SC2Switcher' | Set-Content '{Root}\previous-startwithwindows-task.xml' -Encoding Unicode }}
+if ($own) {{ Unregister-ScheduledTask -TaskName 'SC2Switcher' -Confirm:$false }}
 if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}";
         int code = Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"");
         if (code == 0) Say($"The switcher starts at sign-in for {user} (task '{Program.TaskName}').");
