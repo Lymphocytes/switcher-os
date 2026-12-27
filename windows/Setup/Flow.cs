@@ -12,7 +12,7 @@ sealed class Flow
     WindowsFile? _iso; UsbDrive? _usb;
     public const string Version = "2.0.2";
 
-    public Flow(Pager p) { _p = p; _inst = new Installer(Say); _p.Report = ReportPage; }
+    public Flow(Pager p) { _p = p; _inst = new Installer(Say); _p.Report = ReportPage; _p.Busy = () => _work != null; }
 
     void Say(string s) { lock (_log) { _log.Add(s); if (_log.Count > 200) _log.RemoveAt(0); } if (_work != null) { _work.Note = Tail(); _p.Redraw(); } }
     string Tail() { lock (_log) return string.Join("\n", _log.TakeLast(4)); }
@@ -20,7 +20,14 @@ sealed class Flow
 
     // ------------------------------------------------------------------ pages
 
-    public void Home() => _p.Show(new Screen
+    public void Home()
+    {
+        var s = HomePage();
+        if (Installer.Unfinished) s.Rows.Insert(0, new Row { Title = "Finish setting up this PC", Sub = "The first start didn't get to the end. This does it again; the PC restarts into Switcher OS afterwards", Run = () => FirstRun(again: true) });
+        _p.Show(s);
+    }
+
+    Screen HomePage() => new()
     {
         Title = "Switcher OS " + Version,
         Sub = "A controller-first Home for a gaming PC. Your controller works everywhere, and Windows stays underneath.",
@@ -31,7 +38,7 @@ sealed class Flow
             new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet; nothing else here does", Run = CheckUpdates },
             new Row { Title = "Close", Run = () => _p.Close() },
         },
-    });
+    };
 
     /// <summary>Another edition is on this PC: say so and change nothing.</summary>
     void OtherEdition() => _p.Show(new Screen
@@ -54,7 +61,7 @@ sealed class Flow
             s.Step = 2; s.Percent = -1; _p.Redraw();
             Say("Starting Switcher OS Setup " + n.Value.v);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = true });
-            _p.BeginInvoke(() => _p.Close());
+            _p.BeginInvoke(() => _p.Leave());
         }, "The newer setup is starting", "This window closes by itself.");
     }
     sealed class UpToDate : Exception { }
@@ -101,6 +108,12 @@ sealed class Flow
     static readonly string[] InstallSteps = { "Copying Switcher OS", "Controller drivers", "Apps", "Start-up and shortcuts", "Starting" };
 
     void InstallHere(Screen s)
+    {
+        try { InstallAll(s); }
+        catch (Exception e) { _inst.Stopped(e); throw; }
+    }
+
+    void InstallAll(Screen s)
     {
         void Step(int i) { s.Step = i; s.Lit = Math.Min(4, i + 1); _p.Redraw(); }
         _inst.NewRun();
@@ -204,11 +217,12 @@ sealed class Flow
     static readonly string[] FirstSteps = { "Copying Switcher OS", "Controller drivers", "Start-up", "Restarting" };
 
     /// <summary>Runs once, full screen, the first time the new Windows signs in. No questions: it ends with a restart into Switcher OS.</summary>
-    public void FirstRun()
+    public void FirstRun(bool again = false)
     {
         var s = new Screen { Title = "Setting up Switcher OS", Sub = "Almost there. This takes about a minute, then the PC restarts into Switcher OS.", Steps = FirstSteps, Lit = 1 };
         _work = s; _p.Show(s);
         bool desktopClosed = false;
+        Installer.Unfinished = true;
         Task.Run(() =>
         {
             try
@@ -216,18 +230,19 @@ sealed class Flow
                 void Step(int i) { s.Step = i; s.Lit = i + 1; _p.Redraw(); }
                 desktopClosed = Installer.CloseDesktop();
                 _inst.Say(desktopClosed ? "Closed the Windows desktop for setup" : "The Windows desktop stayed open");
-                Step(0); _inst.Extract();
+                Step(0); if (again) _inst.StopSwitcher(); _inst.Extract();
                 Step(1); _inst.Drivers(quiet: true); _inst.Runtime();
                 Step(2); _inst.MergeConfig(keepShellMode: false, gameMode: true, freshPc: true);
                 _inst.ExtrasShortcut(); _inst.ModeShortcuts(); _inst.StartAtSignIn(); _inst.RegisterUninstall(); _inst.StartStraightIntoSwitcher();
+                Installer.Unfinished = false;
                 Step(3); Thread.Sleep(1500);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false });
             }
             catch (Exception e)
             {
-                Say("Stopped: " + e.Message);
+                _work = null; _inst.Say("Stopped: " + e.Message);
                 if (desktopClosed) Installer.OpenDesktop();
-                _p.Show(new Screen { Title = "Setup stopped", Sub = e.Message + "  Windows itself is installed and works. Run C:\\SwitcherOS\\SwitcherOS-Setup.exe to try again.", Note = Tail(), Rows = { new Row { Title = "Report this problem", Sub = "Sends the log to the project so it can be fixed", Run = ReportPage }, new Row { Title = "Go to the Windows desktop", Run = () => _p.Close() } } });
+                _p.Show(new Screen { Title = "Setup stopped", Sub = e.Message + "  Windows itself is installed and works. You can also try again later: open C:\\SwitcherOS\\SwitcherOS-Setup.exe and choose Finish setting up this PC.", Note = Tail(), Rows = { new Row { Title = "Try again", Run = () => FirstRun(again: true) }, new Row { Title = "Report this problem", Sub = "Sends the log to the project so it can be fixed", Run = ReportPage }, new Row { Title = "Go to the Windows desktop", Run = () => _p.Close() } } });
             }
         });
     }
