@@ -14,6 +14,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
+using SwitcherOS.Updating;
 
 namespace SwitcherOSSetup;
 
@@ -75,22 +76,26 @@ static class Program
         var inst = new Installer(Log);
         if (Installer.OtherEditionInstalled) { Log("Stopped, nothing changed: " + Installer.EditionMessage); return 4; }
         Log("Updating to " + typeof(Program).Assembly.GetName().Version);
+        if (inst.NoRoom() is { } full) { Log("Stopped: " + full); return 5; }   // before the switcher is closed for it
+        int code = 0;
         try
         {
             inst.StopSwitcher();
             inst.Extract();
-            inst.Drivers(quiet: true);
-            inst.MergeConfig(keepShellMode: true);
-            inst.StartAtSignIn();
-            inst.ExtrasShortcut();
-            inst.ModeShortcuts();
-            inst.RegisterUninstall();
+            // The new version is in place. One of these going wrong is no reason to leave out the others.
+            void Then(string what, Action step) { try { step(); } catch (Exception e) { Log($"{what} didn't work: {e.Message}"); code = 2; } }
+            Then("The drivers", () => inst.Drivers(quiet: true));
+            Then("The settings", () => inst.MergeConfig(keepShellMode: true));
+            Then("Starting at sign-in", inst.StartAtSignIn);
+            Then("The Extras shortcut", inst.ExtrasShortcut);
+            Then("The mode shortcuts", inst.ModeShortcuts);
+            Then("The entry in Windows' app list", inst.RegisterUninstall);
             try { File.WriteAllText(done, me); } catch { }
-            Log("Done.");
+            Log(code == 0 ? "Done." : "Done, except for what is said above.");
         }
-        catch (Exception e) { Log("Stopped: " + e.Message); }
+        catch (Exception e) { Log("Stopped: " + e.Message); code = 1; }
         try { inst.StartNow(); inst.CheckRunning(); } catch { }
-        return 0;
+        return code;
     }
 
     static bool IsAdmin() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -181,9 +186,8 @@ sealed class Installer
         if (_shakeWasRunning) SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);   // the pointer back to its normal size, in case it was stopped while it was large
     }
 
-    /// <summary>Unpacks the program files. The old program folder is kept as SC2Switcher.previous for undo.</summary>
     /// <summary>The switcher starts from this folder with admin rights, so only administrators may change what's in it.
-    /// Files already there (an older install) lose rights and owners of their own: setup overwrites files in place, which would keep those.</summary>
+    /// Files already there (an older install) lose rights and owners of their own.</summary>
     public void LockFolder()
     {
         try
@@ -223,37 +227,46 @@ sealed class Installer
         return false;
     }
 
+    /// <summary>Puts the program files in place: all of them, or it throws and the ones that were there are back.</summary>
     public void Extract()
     {
         Directory.CreateDirectory(Root);
         if (string.Equals(Path.GetFullPath(Root).TrimEnd('\\'), Program.Dest, StringComparison.OrdinalIgnoreCase)) LockFolder();
-        var sw = Path.Combine(Root, "SC2Switcher");
-        if (Directory.Exists(sw))
-        {
-            var prev = sw + ".previous";
-            try { if (Directory.Exists(prev)) Directory.Delete(prev, true); CopyDir(sw, prev, "Link to Switch"); Say("Kept the previous switcher in " + prev); } catch (Exception ex) { Say("Couldn't keep a copy of the previous switcher: " + ex.Message); }
-            RemoveBundledMagpie(sw);
-        }
-        using var s = typeof(Installer).Assembly.GetManifestResourceStream("payload.zip") ?? throw new InvalidOperationException("payload missing");
-        using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-        int n = 0;
-        var rootFull = Path.GetFullPath(Root) + Path.DirectorySeparatorChar;
-        foreach (var e in zip.Entries)
-        {
-            var target = Path.GetFullPath(Path.Combine(Root, e.FullName));
-            if (!target.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
-            if (e.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            if (File.Exists(target)) File.SetAttributes(target, FileAttributes.Normal);
-            e.ExtractToFile(target, true);
-            n++;
-        }
+        using var zip = Payload();
+        if (NoRoom(zip) is { } full) throw new IOException(full);
+        var swap = new FileSwap(Root, Say);
+        int n = swap.Put(zip);
         Say($"Copied {n} program files to {Root}");
+        KeepPrevious(swap);
+        RemoveBundledMagpie(Path.Combine(Root, "SC2Switcher"));
+    }
+
+    static ZipArchive Payload() => new(typeof(Installer).Assembly.GetManifestResourceStream("payload.zip") ?? throw new InvalidOperationException("payload missing"), ZipArchiveMode.Read);
+
+    /// <summary>Why the new files don't fit on the disk, or null when they do.</summary>
+    public string? NoRoom() { using var zip = Payload(); return NoRoom(zip); }
+    string? NoRoom(ZipArchive zip) => new FileSwap(Root, Say).NoRoom(zip.Entries.Sum(e => e.Length));
+
+    /// <summary>The switcher that was replaced stays as SC2Switcher.previous, without Link to Switch: that is 155 MB and comes whole with every setup.</summary>
+    void KeepPrevious(FileSwap swap)
+    {
+        var was = Path.Combine(swap.Replaced, "SC2Switcher"); var prev = Path.Combine(Root, "SC2Switcher.previous");
+        try
+        {
+            if (!Directory.Exists(was)) return;
+            var link = Path.Combine(was, "Link to Switch");
+            if (Directory.Exists(link)) Directory.Delete(link, true);
+            if (Directory.Exists(prev)) Directory.Delete(prev, true);
+            Directory.Move(was, prev);
+            Say("Kept the previous switcher in " + prev);
+        }
+        catch (Exception ex) { Say("Couldn't keep a copy of the previous switcher: " + ex.Message); }
+        finally { swap.Forget(); }
     }
 
     /// <summary>
     /// 1.3 no longer scales windows, so the Magpie that came with 1.2 and earlier (SC2Switcher\magpie) is closed and
-    /// removed (it's still in SC2Switcher.previous). A Magpie you installed yourself, anywhere else, is left alone.
+    /// removed. A Magpie you installed yourself, anywhere else, is left alone.
     /// </summary>
     void RemoveBundledMagpie(string sw)
     {
@@ -266,14 +279,6 @@ sealed class Installer
             finally { p.Dispose(); }
         try { Directory.Delete(dir, true); Say("Removed the old window scaler (Magpie) that came with earlier versions."); }
         catch (Exception ex) { Say("Couldn't remove the old Magpie folder: " + ex.Message); }
-    }
-
-    /// <summary>skip: a folder directly inside that stays out of the copy. Link to Switch is 155 MB and comes whole with every setup.</summary>
-    static void CopyDir(string from, string to, string? skip = null)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
-        foreach (var d in Directory.GetDirectories(from)) if (!Path.GetFileName(d).Equals(skip, StringComparison.OrdinalIgnoreCase)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
     }
 
     // ---------------------------------------------------------------- settings
