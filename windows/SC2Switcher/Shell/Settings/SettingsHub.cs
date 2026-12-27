@@ -148,7 +148,7 @@ internal sealed partial class SettingsHub : ScreenForm
     }
 
     /// <summary>Asks for text with the controller keyboard.</summary>
-    void Ask(string prompt, string start, Action<string> done) { _kb.Open(prompt, start); _kbDone = done; Invalidate(); }
+    void Ask(string prompt, string start, Action<string> done, bool capital = true) { _kb.Open(prompt, start, capital); _kbDone = done; Invalidate(); }
 
     /// <summary>Applies a display change and asks to keep it; changes back by itself after 15 seconds.</summary>
     void KeepOrRevert(string text, Action revert) { _keepText = text; _keepUntil = Environment.TickCount64 + 15000; _revert = revert; Invalidate(); }

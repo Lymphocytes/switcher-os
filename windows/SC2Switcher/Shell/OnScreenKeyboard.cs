@@ -36,10 +36,11 @@ internal sealed class OnScreenKeyboard
 
     public OnScreenKeyboard(Action repaint) { _repaint = repaint; Build(); }
 
-    public void Open(string prompt, string text)
+    /// <param name="capital">Start an empty box with a capital letter (not for a password).</param>
+    public void Open(string prompt, string text, bool capital = true)
     {
         _prompt = prompt; _text = text; IsOpen = true;
-        _symbols = false; _caps = false; _shift = text.Length == 0 && !Live; // capitalise the first letter like a phone, for our own boxes
+        _symbols = false; _caps = false; _shift = capital && text.Length == 0 && !Live; _shiftAt = 0; // capitalise the first letter like a phone, for our own boxes
         Build();
         _row = Live ? 2 : 1; _col = 0;
     }
@@ -136,7 +137,9 @@ internal sealed class OnScreenKeyboard
     /// <summary>A letter from a real keyboard goes straight into the text, exactly as typed.</summary>
     public void Type(char c) { if (!IsOpen || Live) return; _text += c; if (_shift && !_caps) { _shift = false; Build(); } _repaint(); }
     /// <summary>Backspace on a real keyboard.</summary>
-    public void Erase() { if (!IsOpen || Live) return; if (_text.Length > 0) _text = _text[..^1]; _repaint(); }
+    public void Erase() { if (!IsOpen || Live) return; DropLast(); _repaint(); }
+    /// <summary>Takes away the last character; an emoji is two chars and goes whole.</summary>
+    void DropLast() { if (_text.Length > 0) _text = _text[..^(_text.Length > 1 && char.IsSurrogatePair(_text[^2], _text[^1]) ? 2 : 1)]; }
 
     string? Press(string o)
     {
@@ -144,8 +147,8 @@ internal sealed class OnScreenKeyboard
         {
             case "{shift}":
                 long now = Environment.TickCount64;
-                if (_caps) { _caps = false; _shift = false; }
-                else if (_shift && now - _shiftAt < 600) { _caps = true; _shift = false; }
+                if (_caps) { _caps = false; _shift = false; now = 0; }
+                else if (now - _shiftAt < 600) { _caps = true; _shift = false; } // also when the box started with a capital, where the first press turned it off
                 else _shift = !_shift;
                 _shiftAt = now;
                 Build();
@@ -157,7 +160,7 @@ internal sealed class OnScreenKeyboard
             case "{voice}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.VoiceTyping(); return "";
             case "{tab}": if (Live) Input.Combo(0x09); break;
             case "{bksp}":
-                if (_text.Length > 0) _text = _text[..^1];
+                DropLast();
                 if (Live) Input.Combo(0x08);
                 break;
             case "{enter}":
@@ -168,7 +171,8 @@ internal sealed class OnScreenKeyboard
             default:
                 _text += o;
                 if (Live) Input.TypeText(o);
-                if (_shift && !_caps) { _shift = false; Build(); }
+                _shiftAt = 0;
+                if (_shift && !_caps && o != " ") { _shift = false; Build(); } // a capital can still follow a space
                 break;
         }
         _repaint();
@@ -254,6 +258,7 @@ internal sealed class ControllerKeyboard : Form, INavigable, IOverlayNav
     public event Action? Closed;
 
     public bool NavOpen => Visible;
+    public bool HoldX => true;
 
     public ControllerKeyboard(Engine engine)
     {
