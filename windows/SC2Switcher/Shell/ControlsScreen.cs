@@ -12,6 +12,7 @@ internal sealed class ControlsScreen : ScreenForm
     readonly Action<Profile, Action> _openSettings;
     Game? _game;
     string? _exe;
+    bool _looking; // for the game's program
     Image? _logo;
     Layer? _back, _start; // the game's art, darkened for the controls and as it is while it starts
     int _artFor;
@@ -29,9 +30,9 @@ internal sealed class ControlsScreen : ScreenForm
     {
         StopLoading();
         _game = g;
-        _exe = null;
+        _exe = null; _looking = true;
         LoadArt(g);
-        Task.Run(g.FindExe).ContinueWith(t => Later(() => { if (_game == g) { _exe = t.IsCompletedSuccessfully ? t.Result : null; Invalidate(); } }));
+        Task.Run(g.FindExe).ContinueWith(t => Later(() => { if (_game == g) { _exe = t.IsCompletedSuccessfully ? t.Result : null; _looking = false; Invalidate(); } }));
         ShowScreen();
         if (g.Source == "Steam") SteamScreen.EnsureRunning(); // warm Steam up quietly while you look
     }
@@ -121,10 +122,16 @@ internal sealed class ControlsScreen : ScreenForm
 
     void OpenSettings()
     {
+        // Controls are kept by the game's program. Without it these would be the default controls, so every game would change.
+        if (ExeName == null)
+        {
+            Toast(_looking ? "Still finding this game's program. Try again in a moment" : "Start the game first, then change its controls from the Home button menu", 4000);
+            return;
+        }
         var cfg = _engine.Config;
         var p = Prof;
         // Give the game its own profile (a copy of the default) so changes only affect this game.
-        if (!OwnProfile && ExeName != null)
+        if (!OwnProfile)
         {
             cfg.SetAppMode(ExeName, _game!.Name, cfg.Default.Mode);
             cfg.Save();
