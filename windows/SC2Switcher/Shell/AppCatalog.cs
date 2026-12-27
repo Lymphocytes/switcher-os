@@ -152,7 +152,7 @@ internal static class AppCatalog
             if (hit != null) return hit.Name;
         }
         if (path != null)
-            try { var d = FileVersionInfo.GetVersionInfo(path).FileDescription; if (!string.IsNullOrWhiteSpace(d)) return d!; } catch { }
+            try { var d = FileVersionInfo.GetVersionInfo(path).FileDescription; if (!string.IsNullOrWhiteSpace(d)) return d.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? d[..^4] : d; /* Notepad calls itself "Notepad.exe" */ } catch { }
         return process;
     }
 
