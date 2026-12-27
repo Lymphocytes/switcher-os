@@ -13,6 +13,9 @@ internal sealed class ExplorerGuard
     readonly System.Windows.Forms.Timer _t = new() { Interval = 350 };
     readonly HashSet<IntPtr> _seen = new(), _unsure = new();
 
+    readonly HashSet<IntPtr> _old = new(); // folders that were open already when game mode began
+    bool _entering = true;
+
     public ExplorerGuard(Engine engine)
     {
         _engine = engine;
@@ -27,12 +30,14 @@ internal sealed class ExplorerGuard
 
     void Check()
     {
-        if (!_engine.InGameMode || ShellMode.OpenFiles == null) { _seen.Clear(); return; }
+        if (!_engine.InGameMode || ShellMode.OpenFiles == null) { _seen.Clear(); _old.Clear(); _entering = true; return; }
         var found = new List<IntPtr>();
         foreach (var cls in new[] { "CabinetWClass", "ExploreWClass" })
             for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero && found.Count < 100;)
                 if (IsWindowVisible(h)) found.Add(h);
         _seen.IntersectWith(found); _unsure.IntersectWith(found);
+        if (_entering) { _old.UnionWith(found); _entering = false; }
+        _old.IntersectWith(found);
         foreach (var h in found)
         {
             if (_seen.Contains(h)) continue;
@@ -41,6 +46,7 @@ internal sealed class ExplorerGuard
             _unsure.Remove(h); _seen.Add(h);
             if (ExplorerPageRule.ControlPanel(path)) continue;
             PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
+            if (_old.Contains(h)) continue; // left open on the desktop, nobody asks for it now: Home stays in front
             try { ShellMode.OpenFiles(path); } catch { }
         }
     }
