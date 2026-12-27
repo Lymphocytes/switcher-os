@@ -107,6 +107,8 @@ internal sealed class MainForm : Form
         Hub.Host.ConfirmNumbers = (name, n, ct) => { var t = new TaskCompletionSource<bool>(); Program.Ui(() => { Bring(); var v = new NumbersView(name, n, t); Put(v); ct.Register(() => Program.Ui(() => { t.TrySetResult(false); Close(v); })); }); return t.Task; };
         Pads.Pressed += (k, again) => { bool was = UI.Kit.Keys; UI.Kit.Keys = UI.Kit.Mouse = false; if (was) Invalidate(); _padAt = Environment.TickCount64; _padKey = k; Go(k, again); };
         Pads.Start();
+        // another resolution, or the TV went on: a full screen window fills the new one
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Program.Ui(() => { if (_max && WindowState == FormWindowState.Normal) { Bounds = Screen.FromRectangle(Bounds).Bounds; M.Clear(); Invalidate(); } });
         FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Away(); } };
         Follow();
     }
