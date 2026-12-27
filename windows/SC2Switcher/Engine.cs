@@ -106,7 +106,7 @@ internal sealed class Engine : IDisposable
     public bool FullscreenOverride { get; private set; }
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
-    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.Mode;
+    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
     public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
@@ -205,7 +205,7 @@ internal sealed class Engine : IDisposable
         if (exe == null || ownExe) return; // our own menu/library doesn't count
         ForegroundExe = exe;
         var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
-        bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && ReferenceEquals(p, Config.Default) && Win.ForegroundIsFullscreen();
+        bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
 

@@ -174,7 +174,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 l.Add(new Row
                 {
                     Glyph = game ? Theme.GlyphGame : "\uE737", Title = t.Name + " ›",
-                    SubF = () => (game ? "" : "Full screen, side by side, minimize. ") + AppSummary(atExe),
+                    SubF = () => (game ? "" : "Full screen, side by side, minimize. ") + AppSummary(atExe, game),
                     Run = () => Page("app"),
                 });
             l.Add(new Row { Glyph = Theme.GlyphKeyboard, Title = "Keyboard", Sub = "Type into " + t.Name, Run = () => { HideMenu(); OpenKeyboard(); } });
@@ -298,13 +298,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
-    string AppModeText(string exe) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.Default.Mode) + ")")
+    string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
         + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Switch profiles automatically is off");
 
-    string AppSummary(string exe)
+    string AppSummary(string exe, bool game)
     {
         var c = _engine.Config;
-        var p = new List<string> { "Controller: " + AppModeText(exe) };
+        var p = new List<string> { "Controller: " + AppModeText(exe, game) };
         if (Config.Has(c.AppsNoFullScreen, exe)) p.Add("stays windowed");
         if (Config.Has(c.AppsNoKeyboard, exe)) p.Add("no pop-up keyboard");
         if (Config.Has(c.AppsKeepRunning, exe)) p.Add("keeps running");
@@ -355,20 +355,19 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row { Glyph = "\uE921", Title = "Minimize", Sub = "It stays open in Recent Apps", Run = () => { HideMenu(); SC2Switcher.Shell.WinTools.Minimize(t.Hwnd); } });
         }
         l.Add(H(game ? t.Name : "Settings for " + t.Name));
-        l.Add(new Row { Glyph = ModeGlyph(c.AppMode(exe) ?? c.Default.Mode), TextGlyph = IsTextGlyph(c.AppMode(exe) ?? c.Default.Mode), Title = "Controller mode", SubF = () => AppModeText(exe),
+        l.Add(new Row { Glyph = ModeGlyph(c.ModeFor(exe, game)), TextGlyph = IsTextGlyph(c.ModeFor(exe, game)), Title = "Controller mode", SubF = () => AppModeText(exe, game),
             Run = () => CycleMode(1), ALabel = "Next", Adjust = CycleMode });
         l.Add(new Row { Glyph = "\uE7FC", Title = "Sticks, triggers, gyro and buttons", Sub = "Its own copy of your controller settings",
             Run = () =>
             {
-                if (c.AppMode(exe) == null) { c.SetAppMode(exe, t.Name, c.Default.Mode); c.Save(); _engine.ProfilesEdited(); }
-                var prof = c.ProfileFor(exe);
+                var prof = c.OwnProfile(exe, t.Name); c.Save(); _engine.ProfilesEdited();
                 HideMenu(); OpenProfile(prof);
             } });
         if (game)
         {
-            var mp = c.AppMode(exe) != null ? c.ProfileFor(exe) : null;
-            bool mpOn = mp?.MultiplePlayers == true;
-            var mode = c.AppMode(exe) ?? c.Default.Mode;
+            var mp = c.ProfileFor(exe);
+            bool mpOn = !ReferenceEquals(mp, c.Default) && mp.MultiplePlayers;
+            var mode = c.ModeFor(exe, game);
             l.Add(new Row
             {
                 Glyph = "\uE716", Title = "Multiple players", Chip = mpOn ? "ON" : "OFF", ALabel = mpOn ? "Turn off" : "Turn on",
