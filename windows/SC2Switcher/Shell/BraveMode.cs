@@ -13,7 +13,7 @@ namespace SC2Switcher.Shell;
 /// Clicking a text box brings up the controller keyboard.
 /// Active whenever Brave is in front (unless that app is set to Keyboard &amp; mouse or Off).
 /// </summary>
-internal sealed class BraveMode : INavigable, IWantsSticks
+internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys, IRawKeys // raw keys: a real keyboard types in the browser as usual
 {
     readonly Engine _engine;
     readonly System.Windows.Forms.Timer _watch = new() { Interval = 200 };
@@ -21,7 +21,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks
     readonly BrowserCursor _cursor = new();
     readonly BrowserMenu _menu = new();
     readonly BrowserHints _hints = new();
-    bool _holdA; // A closed the menu: don't let that same press click the page
+    bool _holdA; // A or X was used somewhere else (a menu, the keyboard, resizing): don't let that same press click the page
     bool _active, _aDown, _xDown;
     double _px, _py, _wheelY, _wheelX;
     long _last;
@@ -29,6 +29,10 @@ internal sealed class BraveMode : INavigable, IWantsSticks
     string? _pendingText; // what the keyboard is typing into: "address" or "field"
 
     public bool NavOpen => _active;
+    volatile IntPtr _browserFront; // the browser window that was in front at the last check
+    public bool AppInFront => _browserFront != IntPtr.Zero && Win.GetForegroundWindow() == _browserFront;
+    /// <summary>Only picking in the browser's menu makes a sound of ours; a click on a page doesn't.</summary>
+    public bool Does(NavKey k) => k == NavKey.A && _menu.IsOpen;
 
     public BraveMode(Engine engine)
     {
@@ -266,6 +270,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks
     {
         if (!PipOpen) return;
         PlacePipCore();
+        if (_active) _cursor.Raise(); // the browser just went on top of everything, the round pointer too
         if (_pipAdjust) PipHint.Move(PipRect());
     }
 
@@ -427,7 +432,9 @@ internal sealed class BraveMode : INavigable, IWantsSticks
             var h = BraveWindow();
             if (h != IntPtr.Zero && (GetWindowLongPtr(h, -20).ToInt64() & 0x8) != 0) _pipHwnd = h;
         }
+        var fgw = Win.GetForegroundWindow();
         bool front = BraveInFront();
+        _browserFront = front ? fgw : IntPtr.Zero;
         if (front && !PipInFront && Environment.TickCount64 < _wantFullscreenUntil && !Win.ForegroundIsFullscreen())
         {
             _wantFullscreenUntil = 0;
@@ -447,6 +454,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks
                 if (!pr.Contains(p)) { _px = pr.Left + pr.Width / 2; _py = pr.Top + pr.Height / 2; SetCursorPos((int)_px, (int)_py); }
             }
             _last = Environment.TickCount64;
+            _holdA = true; // the press that opened the browser or closed a menu isn't a click on the page
             _engine.PushNav(this);
             _cursor.ShowAt((int)_px, (int)_py);
             _tick.Start();
@@ -455,6 +463,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks
         else
         {
             if (_aDown) { Input.MouseButton(0, false); _aDown = false; }
+            if (_xDown) { Input.MouseButton(1, false); _xDown = false; }
             _engine.PopNav(this);
             _tick.Stop();
             _cursor.Hide();
@@ -470,10 +479,10 @@ internal sealed class BraveMode : INavigable, IWantsSticks
         double dt = Math.Clamp((now - _last) / 1000.0, 0.001, 0.05);
         _last = now;
         var s = _engine.LastState;
-        if (KbVisible) return;
+        if (KbVisible || !_engine.HasButtons(this)) { _holdA = true; return; } // the keyboard, the controller menu or a pop-up has the controller: nothing reaches the page behind it
         if (_menu.IsOpen) { _holdA = true; return; } // the menu has the controller
-        if (_holdA) { if (s.Has(TritonButtons.A) || s.RightTrigger > 20000) return; _holdA = false; }
-        if (_pipAdjust) { if (!PipInFront) SetAdjust(false); return; } // resizing: buttons go to Nav, no cursor or clicks
+        if (_holdA) { if (s.Has(TritonButtons.A) || s.Has(TritonButtons.X) || s.RightTrigger > 20000) return; _holdA = false; }
+        if (_pipAdjust) { _holdA = true; if (!PipInFront) SetAdjust(false); return; } // resizing: buttons go to Nav, no cursor or clicks
 
         // Link and text detection from the system cursor shape (Brave sets a hand over links, an I-beam over text).
         var shape = CurrentCursor();
