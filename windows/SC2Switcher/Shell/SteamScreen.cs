@@ -82,7 +82,7 @@ internal sealed class SteamScreen : ScreenForm
             if (_l.Plays) _tabs.Add(new() { Title = "Recent", Glyph = "\uE823", Kind = TabKind.Grid });
             _tabs.Add(new() { Title = "Downloads", Glyph = "\uE896", Kind = TabKind.Downloads });
             _tabs.Add(new() { Title = "Store", Glyph = "\uE719", Kind = TabKind.Link, Text = "Browse and buy games in the web browser, with the controller cursor.",
-                A = () => { CloseScreen(); ShellMode.Launch(_l.Store); }, ALabel = "Open in the web browser" });
+                A = () => { CloseScreen(); ShellMode.Web(_l.Store); }, ALabel = "Open in the web browser" });
             _tabs.Add(new() { Title = _l.Name, Glyph = _l.Glyph, Kind = TabKind.Link, Text = $"{_l.Name}'s own window, for everything else: friends, account and settings. Keyboard & mouse mode works best there.",
                 A = () => { CloseScreen(); _l.Open(); }, ALabel = "Open " + _l.Name });
             return;
@@ -93,7 +93,7 @@ internal sealed class SteamScreen : ScreenForm
             new() { Title = "Recent", Glyph = "\uE823", Kind = TabKind.Grid },
             new() { Title = "Downloads", Glyph = "\uE896", Kind = TabKind.Downloads },
             new() { Title = "Store", Glyph = "\uE719", Kind = TabKind.Link, Text = "Browse and buy games. The web browser version works with the controller cursor; Steam's own opens the Steam window.",
-                A = () => { CloseScreen(); ShellMode.Launch("https://store.steampowered.com/"); }, ALabel = "Open in the web browser",
+                A = () => { CloseScreen(); ShellMode.Web("https://store.steampowered.com/"); }, ALabel = "Open in the web browser",
                 Y = () => { CloseScreen(); Steam("steam://store"); }, YLabel = "Open in Steam" },
             new() { Title = "Friends", Glyph = "\uE716", Kind = TabKind.Link, Text = "Your friends list and chat, in Steam's friends window.",
                 A = () => { CloseScreen(); Steam("steam://open/friends"); }, ALabel = "Open friends" },
@@ -132,7 +132,7 @@ internal sealed class SteamScreen : ScreenForm
                 {
                     (_games, _play) = t.Result;
                     _games = WithPlay(_games, _play);
-                    if (_page != null) { var np = _games.FirstOrDefault(g => g.Key == _page.Key); if (np != null) _page = np; }
+                    if (_page != null) { var np = _games.FirstOrDefault(g => g.Key == _page.Key); if (np != null) { bool same = Ready(np) == Ready(_page) && Here(np) == Here(_page); _page = np; if (!same) ActsAgain(); } }
                     _sel = Math.Clamp(_sel, 0, Math.Max(0, Count - 1));
                     Invalidate();
                 });
@@ -222,13 +222,8 @@ internal sealed class SteamScreen : ScreenForm
     {
         try
         {
-            var root = Path.Combine(SteamDir ?? "", "userdata");
-            if (!Directory.Exists(root)) return null;
-            foreach (var u in Directory.GetDirectories(root))
-            {
-                var d = Path.Combine(u, "760", "remote", g.SteamAppId ?? "", "screenshots");
-                if (Directory.Exists(d)) return d;
-            }
+            // only the signed-in account's own
+            if (UserDir() is { } u && Path.Combine(u, "760", "remote", g.SteamAppId ?? "", "screenshots") is var d && Directory.Exists(d)) return d;
         }
         catch { }
         return null;
@@ -300,6 +295,16 @@ internal sealed class SteamScreen : ScreenForm
         return (hero, logo);
     }
 
+    /// <summary>The download or update finished (or began) while the page is open: the list changes, what was picked stays picked.</summary>
+    void ActsAgain()
+    {
+        var was = _act < _acts.Count ? _acts[_act].Glyph : "";
+        bool armed = _armed != null;
+        BuildActs();
+        _act = Math.Max(0, _acts.FindIndex(a => a.Glyph == was));
+        _armed = armed && _acts[_act].Danger ? _acts[_act] : null;
+    }
+
     void BuildActs()
     {
         var g = _page!; var id = g.SteamAppId ?? "";
@@ -312,7 +317,7 @@ internal sealed class SteamScreen : ScreenForm
             _acts.Add(new Act { Title = "Game files", Glyph = "\uE8B7", Hue = Hue.Blue, Sub = "Open the install folder in Files", Run = () => { CloseScreen(); ShellMode.OpenFiles?.Invoke(g.InstallDir); } });
         if (ScreenshotsDir(g) is { } shots)
             _acts.Add(new Act { Title = "Screenshots", Glyph = "\uE91B", Hue = Hue.Pink, Sub = "Your Steam screenshots of this game", Run = () => { CloseScreen(); ShellMode.OpenFiles?.Invoke(shots); } });
-        _acts.Add(new Act { Title = "Store page", Glyph = "\uE719", Hue = Hue.Teal, Sub = "News, DLC and reviews in the web browser", Run = () => { CloseScreen(); ShellMode.Launch("https://store.steampowered.com/app/" + id); } });
+        _acts.Add(new Act { Title = "Store page", Glyph = "\uE719", Hue = Hue.Teal, Sub = "News, DLC and reviews in the web browser", Run = () => { CloseScreen(); ShellMode.Web("https://store.steampowered.com/app/" + id); } });
         _acts.Add(new Act { Title = "Achievements", Glyph = "\uE734", Hue = Hue.Amber, Sub = "In Steam", Run = () => { CloseScreen(); Steam("steam://url/SteamIDAchievementsPage/" + id); } });
         _acts.Add(new Act { Title = "Check game files", Glyph = "\uE9D5", Hue = Hue.Violet, Sub = "Steam repairs anything missing or broken", Run = () => { Steam("steam://validate/" + id); Toast("Steam is checking " + g.Name); } });
         _acts.Add(new Act { Title = "Game properties in Steam", Glyph = "\uE713", Hue = Hue.Grey, Sub = "Launch options, betas, cloud saves", Run = () => { CloseScreen(); Steam("steam://gameproperties/" + id); } });
@@ -325,7 +330,7 @@ internal sealed class SteamScreen : ScreenForm
         if (!ready) _acts.Add(new Act { Title = "See the download", Glyph = "\uE896", Hue = Hue.Green, Sub = "In " + _l.Name, Run = () => { CloseScreen(); _l.Open(); } });
         if (g.InstallDir != null && Directory.Exists(g.InstallDir))
             _acts.Add(new Act { Title = "Game files", Glyph = "\uE8B7", Hue = Hue.Blue, Sub = "Open the install folder in Files", Run = () => { CloseScreen(); ShellMode.OpenFiles?.Invoke(g.InstallDir); } });
-        _acts.Add(new Act { Title = "Find it in the store", Glyph = "\uE719", Hue = Hue.Teal, Sub = "News, add-ons and reviews in the web browser", Run = () => { CloseScreen(); ShellMode.Launch(string.Format(_l.Search, Uri.EscapeDataString(g.Name))); } });
+        _acts.Add(new Act { Title = "Find it in the store", Glyph = "\uE719", Hue = Hue.Teal, Sub = "News, add-ons and reviews in the web browser", Run = () => { CloseScreen(); ShellMode.Web(string.Format(_l.Search, Uri.EscapeDataString(g.Name))); } });
         if (_l.Repair is { } fix) _acts.Add(new Act { Title = "Check game files", Glyph = "\uE9D5", Hue = Hue.Violet, Sub = _l.Name + " repairs anything missing or broken", Run = () => { ShellMode.Launch(fix(g)); Toast($"{_l.Name} is checking {g.Name}"); } });
         _acts.Add(new Act { Title = "Open " + _l.Name, Glyph = _l.Glyph, Hue = Hue.Grey, Sub = "Its own window, for everything else", Run = () => { CloseScreen(); _l.Open(); } });
         if (_l.Uninstall is { } un) _acts.Add(new Act { Title = "Uninstall", Glyph = "\uE74D", Hue = Hue.Red, Sub = _l.Name + " asks once more", Danger = true, Run = () => { CloseScreen(); ShellMode.Launch(un(g)); } });
@@ -369,7 +374,7 @@ internal sealed class SteamScreen : ScreenForm
             case NavKey.B: CloseScreen(); return;
             case NavKey.Left: if (grid) _sel = Math.Max(0, _sel - 1); break;
             case NavKey.Right: if (grid) _sel = Math.Min(Math.Max(0, n - 1), _sel + 1); break;
-            case NavKey.Up: _sel = grid ? Math.Max(0, _sel - 5) : Kit.Step(_sel, -1, n); break;
+            case NavKey.Up: _sel = grid ? (_sel >= 5 ? _sel - 5 : _sel) : Kit.Step(_sel, -1, n); break;
             case NavKey.Down: _sel = grid ? Math.Min(Math.Max(0, n - 1), _sel + 5) : Kit.Step(_sel, 1, n); break;
             case NavKey.A:
                 _engine.Haptic();

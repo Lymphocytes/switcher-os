@@ -752,7 +752,7 @@ internal static class Downloads
             // Steam is read often, the others every 20 seconds until one of them is busy.
             foreach (var l in Launchers.All)
                 foreach (var g in Launchers.Games(l, l.Id == "Steam" || Active.Any(a => a.Source == l.Id) ? 3000 : 20000))
-                    if (l.Id == "Steam" ? g.BytesToDownload > 0 && g.BytesDownloaded < g.BytesToDownload && g.StateFlags != 4 : SteamScreen.Coming(g))
+                    if (SteamScreen.Coming(g) && (l.Id != "Steam" || g.BytesToDownload > 0 && g.BytesDownloaded < g.BytesToDownload)) // not paused, and not only waiting its turn
                         list.Add(new Dl(g.Name, g.BytesDownloaded, g.BytesToDownload, l.Id));
         }
         catch { }

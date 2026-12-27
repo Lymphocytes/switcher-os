@@ -37,7 +37,7 @@ internal sealed class ControlsScreen : ScreenForm
         if (g.Source == "Steam") SteamScreen.EnsureRunning(); // warm Steam up quietly while you look
     }
 
-    static Image? Read(string? path) { try { if (path != null && File.Exists(path)) using (var i = Image.FromFile(path)) return new Bitmap(i); } catch { } return null; }
+    static Image? Read(string? path) { try { if (Pictures.Have(path)) using (var i = Image.FromFile(path!)) return new Bitmap(i); } catch { } return null; }
 
     void DropArt() { _back?.Dispose(); _start?.Dispose(); _logo?.Dispose(); _back = _start = null; _logo = null; }
 
