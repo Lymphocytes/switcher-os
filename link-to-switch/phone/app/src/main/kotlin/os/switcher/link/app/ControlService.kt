@@ -73,9 +73,11 @@ class ControlService : AccessibilityService() {
     /** What the PC typed into the password box that has the focus: Android only shows dots for it. */
     private var secret: String? = null; private var secretIn: AccessibilityNodeInfo? = null
 
-    private fun type(text: String, erase: Int, enter: Boolean) {
+    private fun type(typed: String, erase: Int, enter: Boolean) {
         val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable } ?: run { Hub.send(msg("notype")); return }
         n.refresh() // what's in it now, not what it was a key ago
+        // Android 10 can't be asked to press Enter, but a new line can still go into a box that has several
+        val text = if (enter && Build.VERSION.SDK_INT < 30 && n.isMultiLine) typed + "\n" else typed
         if (text.isNotEmpty() || erase > 0) {
             val seen = if (n.isShowingHintText) "" else n.text?.toString()
             val was = if (n.isPassword) Typing.behind(seen, secret.takeIf { n == secretIn }) else seen.orEmpty()

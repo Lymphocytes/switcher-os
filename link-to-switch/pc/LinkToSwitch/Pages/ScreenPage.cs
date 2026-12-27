@@ -21,6 +21,8 @@ internal sealed class ScreenPage : Page
 
     public ScreenPage() { _tick.Tick += (_, _) => Sticks(); }
     public override void News(string what) { if (what == "all" && (Live || _asking) && _with is not { On: true }) Stop("The phone disconnected"); }
+    /// <summary>Control from the PC was allowed or taken back on the phone while its screen is on here.</summary>
+    void Allowed(string what) { if (what != "all" || !Live || _with is not { } p) return; bool c = p.Can.Contains("control"); if (c == _control) return; if (!c) LetGo(); _control = c; _shown = Environment.TickCount64; F.Invalidate(); }
 
     /// <summary>Opens this page and asks for the phone's screen straight away.</summary>
     public void Go() { F.Open<ScreenPage>(); Start(); }
@@ -28,7 +30,7 @@ internal sealed class ScreenPage : Page
     void Start(Phone? on)
     {
         if (on is not { S: { Alive: true } s } p || _asking || Live) return;
-        _with = p; _asking = true; _tap = !p.Can.Contains("control"); _why = ""; int run = ++_run; F.Invalidate();
+        if (_with != null) _with.Changed -= Allowed; p.Changed += Allowed; _with = p; _asking = true; _tap = !p.Can.Contains("control"); _why = ""; int run = ++_run; F.Invalidate();
         var (size, rate) = Settings.Now.Picture switch { 0 => (1920, 20_000_000), 1 => (1440, 10_000_000), _ => (960, 3_500_000) };
         Task.Run(async () =>
         {
@@ -89,6 +91,7 @@ internal sealed class ScreenPage : Page
         _r.Clear(); _r.Add(new RowLook { Glyph = "\uE7F4", Hue = Hue.Blue, Title = "Show it", Sub = "The phone asks first", Key = "go" }, Start);
         _r.Add(new RowLook { Glyph = "\uE71D", Hue = Hue.Teal, Title = "Open an app and show it", Sub = "Starts on the phone", Key = "app" }, () => F.Put(PickView.App(pkg => F.Try(async () => { await p.Ask("launch", new JsonObject { ["pkg"] = pkg }); Start(p); }))));
         _r.Add(new RowLook { Glyph = "\uE91B", Hue = Hue.Violet, Title = "Picture", Value = Settings.Now.Picture switch { 0 => "Sharpest", 1 => "Balanced", _ => "Light on the Wi-Fi" }, Key = "pic" }, () => { Settings.Now.Picture = (Settings.Now.Picture + 1) % 3; Settings.Save(); });
+        _r.Add(new RowLook { Glyph = "\uE962", Hue = Hue.Green, Title = "Pointer speed", Sub = "For the left stick", Value = Settings.Now.PointerSpeed switch { < 0.9f => "Slow", > 1.1f => "Fast", _ => "Normal" }, Key = "speed" }, () => { Settings.Now.PointerSpeed = Settings.Now.PointerSpeed switch { < 0.9f => 1, > 1.1f => 0.6f, _ => 1.6f }; Settings.Save(); });
         _r.Draw(g, u, new RectangleF(a.X, a.Y + 270 * u, 900 * u, a.Height - 270 * u), rowH: 100);
     }
     void DrawLive(Graphics g, float u, RectangleF a)
