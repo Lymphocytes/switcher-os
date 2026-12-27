@@ -20,15 +20,18 @@ sealed class Flow
 
     // ------------------------------------------------------------------ pages
 
+    /// <summary>Installing again is also how a broken Switcher OS is repaired, so on a PC that has it the row says so.</summary>
+    static string InstallTitle => Installer.PreviousVersion == null ? "Install on this PC" : "Repair or update this PC";
+
     public void Home() => _p.Show(new Screen
     {
         Title = "Switcher OS " + Version,
         Sub = "A controller-first Home for a gaming PC. Your controller works everywhere, and Windows stays underneath.",
         Rows =
         {
-            new Row { Title = "Install on this PC", Sub = "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are", Run = () => { if (Installer.OtherEditionInstalled) OtherEdition(); else BeforeInstall(); } },
+            new Row { Title = InstallTitle, Sub = Installer.PreviousVersion != null ? $"Installs {Version} over the Switcher OS that is here. Your settings, files and apps stay as they are" : "Adds Switcher OS to the Windows you're using. Your files, apps and accounts stay as they are", Run = () => { if (Installer.OtherEditionInstalled) OtherEdition(); else BeforeInstall(); } },
             new Row { Title = "Make an install drive", Sub = "Turns a USB stick into a Windows 11 + Switcher OS installer for a fresh PC, set up with the controller", Run = PickWindows },
-            new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet; nothing else here does", Run = CheckUpdates },
+            new Row { Title = "Check for updates", Sub = "Looks for a newer Switcher OS on GitHub. Needs internet", Run = CheckUpdates },
             new Row { Title = "Close", Run = () => _p.Close() },
         },
     });
@@ -103,7 +106,7 @@ sealed class Flow
 
     void Options() => _p.Show(new Screen
     {
-        Title = "Install on this PC", Lit = 1, Back = Home,
+        Title = InstallTitle, Lit = 1, Back = Home,
         Sub = "Installs to " + Program.Dest + ". Remove it any time in Settings > Apps; everything it changed is put back.",
         Rows =
         {
