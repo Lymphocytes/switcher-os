@@ -621,7 +621,9 @@ internal sealed class Engine : IDisposable
                                        TritonButtons.LeftGripTouch | TritonButtons.RightGripTouch |
                                        TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch);
             if (home && _homeDownAt < 0) { _homeDownAt = now; _homeOtherPressed = false; }
-            if (home && others != 0) _homeOtherPressed = true;
+            // A button pressed while Home is down makes it something else than a tap. One that was down before doesn't,
+            // and neither do the grips and triggers: a hand that reaches for Home squeezes them.
+            if (home && (others & ~_prevRaw & ~Squeezed) != 0) _homeOtherPressed = true;
             if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= ActiveProfile.HomeHoldMs) _guideHeld = true;
             // Home + Y: turn the controller off.
             TritonButtons used = 0;
@@ -632,22 +634,26 @@ internal sealed class Engine : IDisposable
             if (_homeEaten != 0) s.Buttons &= ~_homeEaten;
             if (!home && _homeDownAt >= 0)
             {
-                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < ActiveProfile.HomeHoldMs) homeTap = true;
+                // A slow press counts too when holding Home does nothing here, but not one of seconds: that turns some controllers off.
+                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? ActiveProfile.HomeHoldMs : SlowPressMs)) homeTap = true;
                 _homeDownAt = -1;
                 _guideHeld = false;
             }
 
+            var before = LastState;
             LastState = raw;
             var nav = TopNav();
             if (nav == null) CaptureButton(s, now);
             if (nav != null)
             {
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
-                HandleNav(nav, s, now);
+                HandleNav(nav, s, before, now);
+                _qamDownAt = -1;
                 _swallow = s.Buttons; // buttons a menu used stay ours until they're let go
             }
             else if (_output != null)
             {
+                _navWas = null;
                 _outputNeutral = false;
                 // e.g. A picks a mode in the ••• pop-up and the pop-up closes: that same press must not reach the app (or click)
                 var outState = s;
@@ -667,19 +673,23 @@ internal sealed class Engine : IDisposable
                 LastSelectWindow = TopNavType == null ? Win.GetForegroundWindow() : IntPtr.Zero;
                 LastSelectAt = now;
             }
+            _swallow &= s.Buttons;
             _prevButtons = s.Buttons;
         }
         if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
     }
 
     TritonButtons _swallow, _homeEaten, _prevRaw;
+    const TritonButtons Squeezed = TritonButtons.L4 | TritonButtons.L5 | TritonButtons.R4 | TritonButtons.R5 |
+                                   TritonButtons.LeftTriggerClick | TritonButtons.RightTriggerClick;
+    const int SlowPressMs = 3000;
     long _qamDownAt = -1;
     bool _qamHeldFired;
 
     /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
     void CaptureButton(TritonState s, long now)
     {
-        bool qam = s.Has(TritonButtons.QAM);
+        bool qam = s.Has(TritonButtons.QAM) && (_swallow & TritonButtons.QAM) == 0; // not a press that a menu used
         if (qam && _qamDownAt < 0) { _qamDownAt = now; _qamHeldFired = false; }
         if (qam && !_qamHeldFired && Config.CaptureButton && now - _qamDownAt >= 700)
         {
@@ -689,7 +699,7 @@ internal sealed class Engine : IDisposable
         }
         if (!qam && _qamDownAt >= 0)
         {
-            if (!_qamHeldFired && now - _qamDownAt < 700)
+            if (!_qamHeldFired && now - _qamDownAt < (Config.CaptureButton ? 700 : SlowPressMs))
             {
                 _ui.Post(_ => QamTapped?.Invoke(), null);
             }
@@ -744,7 +754,23 @@ internal sealed class Engine : IDisposable
 
     void KeySound(INavigable nav, NavKey k) { if (Config.UiSounds && (nav is not IKnowsKeys s || s.Does(k))) SC2Switcher.UI.UiSound.ForKey(k); }
 
-    void HandleNav(INavigable nav, TritonState s, long now)
+    /// <summary>The direction pressed on the D-pad or left stick. <paramref name="held"/> is the one pressed until now: a stick keeps it until it's
+    /// well on its way back, so a stick that trembles near the edge doesn't press it again and again.</summary>
+    static NavKey? Direction(in TritonState s, bool stick, NavKey? held)
+    {
+        if (s.Has(TritonButtons.DpadUp)) return NavKey.Up;
+        if (s.Has(TritonButtons.DpadDown)) return NavKey.Down;
+        if (s.Has(TritonButtons.DpadLeft)) return NavKey.Left;
+        if (s.Has(TritonButtons.DpadRight)) return NavKey.Right;
+        if (!stick) return null;
+        int pushed = held switch { NavKey.Up => s.LeftY, NavKey.Down => -s.LeftY, NavKey.Left => -s.LeftX, NavKey.Right => s.LeftX, _ => 0 };
+        if (pushed > 15000) return held;
+        return s.LeftY > 20000 ? NavKey.Up : s.LeftY < -20000 ? NavKey.Down : s.LeftX < -20000 ? NavKey.Left : s.LeftX > 20000 ? NavKey.Right : null;
+    }
+
+    INavigable? _navWas;
+
+    void HandleNav(INavigable nav, TritonState s, TritonState before, long now)
     {
         void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
         bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
@@ -761,11 +787,9 @@ internal sealed class Engine : IDisposable
 
         // Directions from D-pad or left stick, with key repeat.
         bool stick = nav is not IWantsSticks;
-        NavKey? dir = null;
-        if (s.Has(TritonButtons.DpadUp) || (stick && s.LeftY > 20000)) dir = NavKey.Up;
-        else if (s.Has(TritonButtons.DpadDown) || (stick && s.LeftY < -20000)) dir = NavKey.Down;
-        else if (s.Has(TritonButtons.DpadLeft) || (stick && s.LeftX < -20000)) dir = NavKey.Left;
-        else if (s.Has(TritonButtons.DpadRight) || (stick && s.LeftX > 20000)) dir = NavKey.Right;
+        // What was held before this menu opened isn't meant for it.
+        if (nav != _navWas) { _navWas = nav; _prevStickDir = Direction(before, stick, null); _repeatKey = null; }
+        var dir = Direction(s, stick, _prevStickDir);
 
         if (dir != _prevStickDir)
         {
