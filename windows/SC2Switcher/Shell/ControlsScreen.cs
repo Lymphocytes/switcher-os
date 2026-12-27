@@ -80,9 +80,9 @@ internal sealed class ControlsScreen : ScreenForm
         {
             _game = g; DropArt(); _exe = g.FindExe();
             var a = MakeArt(g, new Size(1920, 1080), Theme.L.Ink); _back = a?.Back; _start = a?.Start; _logo = Read(g.LogoPath);
-            var was = Prof.Mode; Prof.Mode = i == 0 ? Mode.KeyboardMouse : Mode.Xbox;
+            _shotMode = i == 0 ? Mode.KeyboardMouse : Mode.Xbox;
             Shot(Path.Combine(folder, $"controls-{++i}.png"));
-            Prof.Mode = was;
+            _shotMode = null;
             _loading = true; _loadStart = Environment.TickCount64 - 3000;
             Shot(Path.Combine(folder, $"loading-{i}.png"));
             _loading = false;
@@ -96,6 +96,9 @@ internal sealed class ControlsScreen : ScreenForm
 
     string? ExeName => _exe == null ? null : Path.GetFileNameWithoutExtension(_exe);
     Profile Prof => _engine.Config.ProfileFor(ExeName);
+    Mode? _shotMode;
+    /// <summary>The mode the game gets when it starts: games fill the screen.</summary>
+    Mode UsedMode => _shotMode ?? _engine.Config.ModeFor(ExeName, fullScreen: true);
     bool OwnProfile => !ReferenceEquals(Prof, _engine.Config.Default);
 
     public override void Nav(NavKey k)
@@ -133,9 +136,8 @@ internal sealed class ControlsScreen : ScreenForm
         // Give the game its own profile (a copy of the default) so changes only affect this game.
         if (!OwnProfile)
         {
-            cfg.SetAppMode(ExeName, _game!.Name, cfg.Default.Mode);
+            p = cfg.OwnProfile(ExeName, _game!.Name);
             cfg.Save();
-            p = cfg.ProfileFor(ExeName);
         }
         var game = _game!;
         CloseScreen();
@@ -161,7 +163,7 @@ internal sealed class ControlsScreen : ScreenForm
     /// <summary>What each part of the controller does in this game. Parts that do nothing are left out.</summary>
     List<(string Part, string Name, string Does)> Rows()
     {
-        var p = Prof; var m = p.Mode;
+        var p = Prof; var m = UsedMode;
         var list = new List<(string, string, string)>();
         if (m == Mode.Off) return list;
         bool kb = m == Mode.KeyboardMouse;
@@ -337,7 +339,7 @@ internal sealed class ControlsScreen : ScreenForm
         _back?.Put(g);
         var p = Prof;
         Kit.Header(g, u, Width, "Your controls", _engine);
-        string mode = p.Mode switch { Mode.KeyboardMouse => "keyboard & mouse", Mode.PlayStation => "a PlayStation controller", Mode.Off => "Steam Input", _ => "an Xbox controller" };
+        string mode = UsedMode switch { Mode.KeyboardMouse => "keyboard & mouse", Mode.PlayStation => "a PlayStation controller", Mode.Off => "Steam Input", _ => "an Xbox controller" };
         Theme.Line(g, $"{_game.Name} with {mode}{(OwnProfile ? ", in its own profile" : "")}", Theme.T(29 * u), Theme.L.Mist, new RectangleF(96 * u, 142 * u, Width - 192 * u, 44 * u));
 
         var rows = Rows();
@@ -381,7 +383,7 @@ internal sealed class ControlsScreen : ScreenForm
                 }
             }
         }
-        string foot = p.Mode == Mode.Off ? "Steam handles the controller in this mode. Its buttons are set in the game's own controller settings in Steam."
+        string foot = UsedMode == Mode.Off ? "Steam handles the controller in this mode. Its buttons are set in the game's own controller settings in Steam."
             : p.Gyro.Target != GyroTarget.Off ? $"Tilting the controller moves the {Pretty(p.Gyro.Target.ToString()).ToLowerInvariant()}{(p.Gyro.Activation == GyroActivation.Always ? "" : p.Gyro.Activation == GyroActivation.WhileHeld ? " while you hold the gyro button" : " once you've pressed the gyro button")}." : "";
         if (foot.Length > 0) Theme.Line(g, foot, Theme.T(27 * u), Theme.L.Mist, new RectangleF(200 * u, 892 * u, Width - 400 * u, 44 * u), 0);
         Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Play"), ("Dots", OwnProfile ? "Change controls" : "Change controls for this game"), ("B", "Cancel"));

@@ -179,7 +179,7 @@ internal sealed class ProfilesScreen : ScreenForm
             case 0: // Profile
                 G("This profile");
                 Add(Choice("Profile", "Each game's profile turns on by itself while that game is in front. This one is being changed now.", () => _profile, v => { _profile = v; _list.Reset(); }, Enumerable.Range(0, Cfg.Profiles.Count).ToArray(), i => Cfg.Profiles[i].Name, () => Rebuild()));
-                Add(Choice("Controller mode", "What games see while this profile is active.", () => p.Mode, v => p.Mode = v, Enum.GetValues<Mode>().Where(m => m != Mode.Desktop).ToArray(), ModeName, ch));
+                Add(Choice("Controller mode", p.FollowsDefaultMode ? "Follows the default mode, or the one for full-screen games, until you pick one here." : "What games see while this profile is active.", () => p.FollowsDefaultMode ? Cfg.Default.Mode : p.Mode, v => p.Mode = v, Enum.GetValues<Mode>().Where(m => m != Mode.Desktop).ToArray(), ModeName, ch));
                 Add(Act("Name", "Rename this profile, with the controller keyboard.", () => p.Name, Rename));
                 Add(new Row { Kind = Kind.Info, Label = "Applies to", Help = "This profile turns on automatically while one of these programs is in front.",
                     Value = () => _profile == 0 ? "Everything without its own profile" : string.Join(", ", p.Executables.Select(e => e + ".exe")) });
