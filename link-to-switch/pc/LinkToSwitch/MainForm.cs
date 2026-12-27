@@ -279,8 +279,7 @@ internal sealed class MainForm : Form
     void Paste()
     {
         if (Hub.Phone is not { On: true } p) { Toast("The phone isn't linked right now"); return; }
-        try { if (Clipboard.ContainsFileDropList()) { Hub.Give(p, Clipboard.GetFileDropList().Cast<string>()); return; } } catch { }
-        if (Clips.Text() is { Length: > 0 } t) Try(() => Clips.Send(p, t), "Copied to the phone"); else Toast("There's nothing copied");
+        if (!Clips.Give(p, this)) Toast("There's nothing copied");
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

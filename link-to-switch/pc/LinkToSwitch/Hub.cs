@@ -336,6 +336,26 @@ internal static class Clips
     }
     public static bool Put(Action a) { for (int i = 0; i < 5; i++) try { a(); return true; } catch (System.Runtime.InteropServices.ExternalException) { Thread.Sleep(30); } return false; }
 
+    /// <summary>Sends whatever is copied on this PC: files, text or a picture. False when there's nothing to send.</summary>
+    public static bool Give(Phone p, MainForm f)
+    {
+        try { if (Clipboard.ContainsFileDropList()) { Hub.Give(p, Clipboard.GetFileDropList().Cast<string>().ToList()); return true; } } catch { }
+        if (Text() is { Length: > 0 } t) { f.Try(() => Send(p, t), "Copied to the phone"); return true; }
+        if (Picture() is { } pic) { Hub.Give(p, new[] { pic }); return true; }
+        return false;
+    }
+    /// <summary>A copied picture as a file, so it can go to the phone like one.</summary>
+    static string? Picture()
+    {
+        try
+        {
+            using var png = Clipboard.GetData("PNG") as MemoryStream; using var i = png == null && Clipboard.ContainsImage() ? Clipboard.GetImage() : null; if (png == null && i == null) return null;
+            var dir = Path.Combine(Path.GetTempPath(), "Link to Switch"); Directory.CreateDirectory(dir);
+            foreach (var old in Directory.GetFiles(dir, "Copied *.png")) try { if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-1)) File.Delete(old); } catch { }
+            var to = Path.Combine(dir, $"Copied {DateTime.Now:yyyy-MM-dd HH.mm.ss}.png"); if (png != null) File.WriteAllBytes(to, png.ToArray()); else i!.Save(to, System.Drawing.Imaging.ImageFormat.Png); return to; // browsers and Snipping Tool copy a whole PNG too
+        }
+        catch (Exception e) { Program.Log("copied picture: " + e.Message); return null; }
+    }
     public static string? Text() { try { return Clipboard.ContainsText() ? Clipboard.GetText() : null; } catch { return null; } }
     /// <summary>Password managers mark what they copy; that never leaves the PC by itself.</summary>
     static bool Secret() { try { var d = Clipboard.GetDataObject(); return d == null || d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || d.GetDataPresent("Clipboard Viewer Ignore") || d.GetDataPresent("CanIncludeInClipboardHistory"); } catch { return true; } }
