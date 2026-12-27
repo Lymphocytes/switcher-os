@@ -168,5 +168,6 @@ namespace SC2Switcher.UI
 namespace SC2Switcher.Shell
 {
     static class Wallpaper { public const string FromTheme = "t"; }
+    static class BraveMode { public static bool IsBrowser(string exe) => false; }
     static class Capture { public static void ToggleRecording(Config c) { } }
 }
