@@ -231,10 +231,14 @@ public sealed class KeyboardMouseOutput : IOutput
         foreach (var c in Bindable)
         {
             if (!p.KeyMap.TryGetValue(c, out var key) || string.IsNullOrEmpty(key) || key == "None") continue;
-            bool pressed = Processor.IsPressed(s, c);
+            bool pressed = Processor.IsPressed(s, c)
+                || c == Control.LT && p.LeftTrigger.HairTrigger && Processor.ShapeTrigger(s.LeftTrigger, p.LeftTrigger) > 0
+                || c == Control.RT && p.RightTrigger.HairTrigger && Processor.ShapeTrigger(s.RightTrigger, p.RightTrigger) > 0;
             wanted[key] = (wanted.TryGetValue(key, out var w) && w) || pressed;
         }
         foreach (var (key, pressed) in wanted) Set(key, pressed);
+
+        Repeat();
 
         // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
         // Trackpad clicks come from the key map here, so don't also send them as mouse clicks.
@@ -261,11 +265,24 @@ public sealed class KeyboardMouseOutput : IOutput
         Pointer.Send(mdx + ix, mdy + iy, scroll);
     }
 
+    /// <summary>Keys for moving through text and lists go on while they're held, like on a keyboard. Windows only does that for real keyboards.</summary>
+    static readonly HashSet<string> Repeats = new() { "Up", "Down", "Left", "Right", "Back", "Delete", "PageUp", "PageDown" };
+    string? _repeatKey; long _repeatAt;
+
+    void Repeat()
+    {
+        if (_repeatKey == null || Environment.TickCount64 < _repeatAt) return;
+        _repeatAt = Environment.TickCount64 + 50;
+        if (Enum.TryParse<Keys>(_repeatKey, true, out var k)) Input.Key((ushort)k, true);
+    }
+
     void Set(string key, bool pressed)
     {
         _down.TryGetValue(key, out bool was);
         if (was == pressed) return;
         _down[key] = pressed;
+        if (pressed && Repeats.Contains(key)) { _repeatKey = key; _repeatAt = Environment.TickCount64 + 450; }
+        else if (key == _repeatKey) _repeatKey = null;
         switch (key)
         {
             case "MouseLeft": Input.MouseButton(0, pressed); break;

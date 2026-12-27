@@ -9,6 +9,7 @@
 | `kit/` | what setup puts on the PC besides the programs: the uninstaller, the cursor scripts, licences |
 | `ShakeCursor/` | builds the helper that makes the pointer grow when you shake the mouse |
 | `Tests/` | checks of the rules that can be tested without Windows |
+| `EngineTests/` | runs the real controller engine against a pretend Windows and controllers: modes, stuck keys, menus |
 
 Written in C# with .NET 8 and Windows Forms. The install drive's program is C.
 
@@ -18,6 +19,7 @@ You need Microsoft's [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8
 
 ```
 dotnet run --project Tests          # the checks
+dotnet run --project EngineTests    # the controller checks
 dotnet build SC2Switcher            # one program
 ./build.sh programs                 # all programs, in dist/kit/SC2Switcher
 ./build.sh                          # SwitcherOS-Setup.exe, in dist/
