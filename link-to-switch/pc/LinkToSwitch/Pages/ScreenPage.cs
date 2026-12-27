@@ -15,7 +15,7 @@ internal sealed class ScreenPage : Page
     public bool Live => _w != null;
     public override bool Whole => Live && F.Tab == Array.IndexOf(F.Pages, this);
     public override bool KeepsBumpers => Live;
-    bool Front => Whole && F.Top_ == null && !F.Typing;
+    bool Front => Whole && F.Top_ == null && !F.Typing && !F.CallTakes;
 
     public ScreenPage() { _tick.Tick += (_, _) => Sticks(); }
     public override void News(string what) { if (what == "all" && Live && P is not { On: true }) Stop("The phone disconnected"); if (what == "all") _asking = false; }
