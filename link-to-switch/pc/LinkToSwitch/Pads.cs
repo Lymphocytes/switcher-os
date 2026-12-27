@@ -59,9 +59,10 @@ internal static class Pads
             if (first) { was = b; first = false; continue; } // buttons already down when the window came up don't count
             uint down = b & ~was; was = b;
             Go(down, 0x1000, NavKey.A); Go(down, 0x2000, NavKey.B); Go(down, 0x4000, NavKey.X); Go(down, 0x8000, NavKey.Y); Go(down, 0x100, NavKey.LB); Go(down, 0x200, NavKey.RB);
-            Go(down, 0x10, NavKey.Menu); Go(down, 0x20, NavKey.View); Go(down, 1u << 16, NavKey.LT); Go(down, 1u << 17, NavKey.RT);
+            Go(down, 0x10, NavKey.Menu); Go(down, 0x20, NavKey.View);
             int d = H(1) ? 0 : H(2) ? 1 : H(4) ? 2 : H(8) ? 3 : -1;
             if (d < 0 && !SticksTaken) { float need = dir >= 0 ? 0.42f : 0.58f; if (Math.Max(Math.Abs(p.LX), Math.Abs(p.LY)) > need) d = Math.Abs(p.LX) > Math.Abs(p.LY) ? p.LX < 0 ? 2 : 3 : p.LY > 0 ? 0 : 1; }
+            if (d < 0) d = H(1 << 16) ? (int)NavKey.LT : H(1 << 17) ? (int)NavKey.RT : -1; // held triggers go on by themselves too
             if (d != dir) { dir = d; if (d >= 0) { next = t + 380; Send((NavKey)d, false); } }
             else if (d >= 0 && t >= next) { next = t + 85; Send((NavKey)d, true); }
         }
