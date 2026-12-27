@@ -128,6 +128,7 @@ sealed class Installer
         // The starter (SwitcherSignal.exe shell) goes first: it would otherwise start the switcher again, or bring the desktop back, halfway through.
         foreach (var name in new[] { "SwitcherSignal", "SC2Switcher", "SwitcherBrowser", "LinkToSwitch" })
             foreach (var p in Process.GetProcessesByName(name)) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
+        StopShake();
         // Windows parts that game mode turned off come back before the files are replaced (the installed program does it itself; older versions only unhide the controller here).
         try
         {
@@ -141,6 +142,23 @@ sealed class Installer
         catch (Exception e) { Say("Windows parts couldn't be put back first: " + e.Message); }
         foreach (var p in Process.GetProcessesByName("SC2Switcher")) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
         Say("Stopped the switcher (if it was running).");
+    }
+
+    const string ShakeTask = "Shake cursor to find it";   // the name shake-startup.ps1 gives it
+    bool _shakeWasRunning;
+    /// <summary>The shake-to-find helper runs from the program folder, and a running program can't be replaced. StartNow starts it again.</summary>
+    void StopShake()
+    {
+        var ours = Path.GetFullPath(Root).TrimEnd('\\') + "\\";
+        foreach (var p in Process.GetProcessesByName("ShakeCursor"))
+            using (p)
+                try
+                {
+                    if (!(p.MainModule?.FileName ?? "").StartsWith(ours, StringComparison.OrdinalIgnoreCase)) continue;   // a copy from somewhere else isn't in the way
+                    p.Kill(); p.WaitForExit(5000); _shakeWasRunning = true;
+                }
+                catch { }
+        if (_shakeWasRunning) SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);   // the pointer back to its normal size, in case it was stopped while it was large
     }
 
     /// <summary>Unpacks the program files. The old program folder is kept as SC2Switcher.previous for undo.</summary>
@@ -312,6 +330,8 @@ sealed class Installer
     static extern IntPtr FindWindow(string cls, string? title);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
     static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    static extern bool SystemParametersInfo(uint action, uint a, IntPtr b, uint flags);
 
     /// <summary>Asks Explorer to leave and waits until it has. It is never killed: Windows takes that for a crash and starts it again.
     /// False, and nothing ended, if there is no taskbar or it doesn't go.</summary>
@@ -418,7 +438,7 @@ sealed class Installer
         if (!File.Exists(Path.Combine(bc, "install-breeze.ps1"))) return;
         Say("Installing the Breeze cursor with shake-to-find (undo: payload\\breeze-cursor\\restore-original-cursors.ps1)...");
         RunPs(Path.Combine(bc, "install-breeze.ps1"));
-        RunPs(Path.Combine(bc, "shake-startup.ps1"));
+        RunPs(Path.Combine(bc, "shake-startup.ps1"), "-Enable");
     }
 
     public void StartAtSignIn()
@@ -536,6 +556,8 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
     {
         Run("schtasks.exe", $"/run /tn \"{Program.TaskName}\"");
         Say("Started the switcher.");
+        // Its own sign-in task starts it without administrator rights, as at every sign-in.
+        if (_shakeWasRunning) Say(Run("schtasks.exe", $"/run /tn \"{ShakeTask}\"") == 0 ? "Started the shake-to-find helper again." : "The shake-to-find helper starts again at the next sign-in.");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -551,7 +573,7 @@ if (Get-ScheduledTask -TaskName '{Program.TaskName}' -ErrorAction SilentlyContin
         catch (Exception ex) { Say($"Couldn't run {Path.GetFileName(exe)}: {ex.Message}"); return -1; }
     }
 
-    void RunPs(string file) => Run("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{file}\"");
+    void RunPs(string file, string args = "") => Run("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{file}\" {args}".TrimEnd());
 }
 
 /// <summary>Pictures of the pages, for checking the look without installing anything.</summary>

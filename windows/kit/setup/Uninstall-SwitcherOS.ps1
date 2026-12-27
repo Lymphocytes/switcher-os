@@ -17,6 +17,8 @@ Get-Process SC2Switcher -ErrorAction SilentlyContinue | Stop-Process -Force
 # The starter that stood in for the desktop in game mode: stop it and take it out of sign-in, so Windows starts its own desktop again.
 Get-Process SwitcherSignal -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-Process LinkToSwitch -ErrorAction SilentlyContinue | Stop-Process -Force
+# The shake-to-find helper runs from the program folder: stop it and take it out of sign-in.
+if (Get-ScheduledTask -TaskName 'Shake cursor to find it' -ErrorAction SilentlyContinue) { & "$root\payload\breeze-cursor\shake-startup.ps1" -Disable | Out-Null }
 Start-Sleep -Milliseconds 500
 foreach ($link in (Join-Path $root 'SC2Switcher\Link to Switch'), (Join-Path $root 'SC2Switcher.previous\Link to Switch')) {
     if ((Test-Path $link) -and -not ((Get-Item $link).Attributes -band [IO.FileAttributes]::ReparsePoint)) { Remove-Item $link -Recurse -Force -ErrorAction SilentlyContinue }
