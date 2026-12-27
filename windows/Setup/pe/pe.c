@@ -39,6 +39,9 @@ static void Log(const wchar_t *fmt, ...) {
 // ---------------------------------------------------------------- running Windows' own tools
 
 typedef void (*LineFn)(const char *line);
+static void LogTool(const char *line) { // what Windows' tools say. As wide text: the log is UTF-8, and plain text written to it is lost
+    wchar_t w[600]; if (!logf || strchr(line, '%')) return; if (MultiByteToWideChar(CP_OEMCP, 0, line, -1, w, 600)) fwprintf(logf, L"  %ls\n", w);
+}
 static int Run(const wchar_t *cmd, LineFn each) {
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE }; HANDLE r, w;
     if (!CreatePipe(&r, &w, &sa, 0)) return -1;
@@ -50,10 +53,10 @@ static int Run(const wchar_t *cmd, LineFn each) {
     CloseHandle(w);
     char line[600]; int n = 0; char c; DWORD got;
     while (ReadFile(r, &c, 1, &got, NULL) && got == 1) {
-        if (c == '\r' || c == '\n') { if (n) { line[n] = 0; if (each) each(line); if (logf && !strstr(line, "%")) { fprintf(logf, "  %s\n", line); } n = 0; } }
+        if (c == '\r' || c == '\n') { if (n) { line[n] = 0; if (each) each(line); LogTool(line); n = 0; } }
         else if (n < 598) line[n++] = c;
     }
-    if (n) { line[n] = 0; if (each) each(line); }
+    if (n) { line[n] = 0; if (each) each(line); LogTool(line); }
     WaitForSingleObject(pi.hProcess, INFINITE); DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(r); Log(L"  exit %lu", code);
     return (int)code;
@@ -87,14 +90,28 @@ static int DiskOfVolume(wchar_t letter) {
 
 static void Size(unsigned long long b, wchar_t *out) { double g = b / 1e9; if (g >= 1000) swprintf(out, 40, L"%.1f TB", g / 1000); else swprintf(out, 40, L"%.0f GB", g); }
 
+// The drives on each disk with their names, as Windows shows them: two disks of the same make and size look the same otherwise.
+static void WhatsOn(int disk, const int *diskOf, wchar_t *out, int room) {
+    int n = 0; out[0] = 0;
+    for (int i = 0; i < 26; i++) {
+        if (diskOf[i] != disk) continue;
+        wchar_t rootp[8], name[60] = L"", one[80]; swprintf(rootp, 8, L"%lc:\\", L'A' + i); GetVolumeInformationW(rootp, name, 60, NULL, NULL, NULL, NULL, 0);
+        swprintf(one, 80, L"%ls%lc:%ls%ls", n ? L", " : L"", L'A' + i, name[0] ? L" " : L"", name);
+        if ((int)(wcslen(out) + wcslen(one)) + 6 >= room) { wcscat(out, L", ..."); return; }
+        wcscat(out, one); n++;
+    }
+    if (!n) wcscpy(out, L"nothing Windows can read on it");
+}
+
 static void FindDisks(void) {
     nDisk = 0;
     if (demo) {
         const wchar_t *n[] = { L"Samsung SSD 990 PRO 1TB", L"WDC WD20EZAZ", L"Kingston DataTraveler" }; unsigned long long b[] = { 1000204886016ULL, 2000398934016ULL, 62008590336ULL };
-        for (int i = 0; i < 3; i++) { wcscpy(disks[i].name, n[i]); disks[i].bytes = b[i]; disks[i].id = i; disks[i].removable = i == 2; wchar_t s[40]; Size(b[i], s); swprintf(disks[i].sub, 200, L"%ls  ·  %ls", s, i == 0 ? L"NVMe SSD" : i == 1 ? L"Hard disk" : L"USB"); }
+        for (int i = 0; i < 3; i++) { wcscpy(disks[i].name, n[i]); disks[i].bytes = b[i]; disks[i].id = i; disks[i].removable = i == 2; wchar_t s[40]; Size(b[i], s); swprintf(disks[i].sub, 200, L"%ls  ·  %ls  ·  disk %d  ·  %ls", s, i == 0 ? L"NVMe SSD" : i == 1 ? L"Hard disk" : L"USB", i, i == 0 ? L"C: Windows" : i == 1 ? L"D: Games, E: Photos" : L"nothing Windows can read on it"); }
         nDisk = 3; return;
     }
-    int own = DiskOfVolume(root[0]);
+    int own = DiskOfVolume(root[0]), diskOf[26]; DWORD letters = GetLogicalDrives();
+    for (int i = 0; i < 26; i++) { wchar_t rp[8]; swprintf(rp, 8, L"%lc:\\", L'A' + i); diskOf[i] = (letters & (1u << i)) && (GetDriveTypeW(rp) == DRIVE_FIXED || GetDriveTypeW(rp) == DRIVE_REMOVABLE) ? DiskOfVolume(L'A' + i) : -1; }
     for (int d = 0; d < 32 && nDisk < MAXI; d++) {
         wchar_t p[40]; swprintf(p, 40, L"\\\\.\\PhysicalDrive%d", d);
         HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL); if (h == INVALID_HANDLE_VALUE) continue;
@@ -113,7 +130,7 @@ static void FindDisks(void) {
                 bus = sd->BusType == 17 /* NVMe */ ? L"NVMe SSD" : sd->BusType == BusTypeUsb ? L"USB" : sd->BusType == BusTypeSata ? L"SATA" : sd->BusType == BusTypeSd || sd->BusType == BusTypeMmc ? L"Card" : L"Disk";
             }
             if (!r->name[0]) swprintf(r->name, 160, L"Disk %d", d);
-            wchar_t s[40]; Size(r->bytes, s); swprintf(r->sub, 200, L"%ls  ·  %ls", s, bus);
+            wchar_t s[40]; Size(r->bytes, s); wchar_t on[110]; WhatsOn(d, diskOf, on, 110); swprintf(r->sub, 200, L"%ls  ·  %ls  ·  disk %d  ·  %ls", s, bus, d, on);
             if (r->bytes >= 30000000000ULL) nDisk++; // Windows 11 needs room; smaller disks aren't offered
         }
         CloseHandle(h);
@@ -253,7 +270,7 @@ static void Paint(HDC dc) {
     }
     Switches(dc, W - px(140) - px(46 * 4 + 14 * 3), px(96), page == P_WORK ? step : page == P_DONE ? 4 : page == P_ERROR ? 0 : page);
     Text(dc, fBig, TEXTC, x, px(90), W - px(560), px(96), title, DT_SINGLELINE | DT_VCENTER);
-    Text(dc, fText, MIST, x, px(196), W - px(280), px(96), sub, DT_WORDBREAK);
+    Text(dc, fText, MIST, x, px(196), W - px(620), px(116), sub, DT_WORDBREAK); // as wide as the title: the switches are to the right
     int top = px(320);
     if (page == P_WELCOME) {
         Row r[2]; memset(r, 0, sizeof r); wcscpy(r[0].name, L"Install Windows with Switcher OS"); wcscpy(r[0].sub, L"Erases one disk that you choose next"); wcscpy(r[1].name, L"Use Windows' own setup instead"); wcscpy(r[1].sub, L"The normal Windows pages, with a keyboard and mouse");
