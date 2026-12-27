@@ -386,6 +386,13 @@ internal sealed class BrowserForm : Form
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     static bool Down(int vk) => (GetKeyState(vk) & 0x8000) != 0;
 
+    /// <summary>Ctrl+T: a new tab, ready for you to type where to go.</summary>
+    async Task TypeInNewTab()
+    {
+        var t = await NewTab(Pages.Start);
+        if (!IsDisposed && Cur == t) BeginEdit();
+    }
+
     /// <summary>Browser shortcuts; the controller layer sends these. True when handled here.</summary>
     bool Shortcut(int vk)
     {
@@ -397,7 +404,7 @@ internal sealed class BrowserForm : Form
             {
                 case 0x41 when shift: ToggleOverview(); return true;                                     // Ctrl+Shift+A: tab switcher
                 case 0x54 when shift: if (_closed.Count > 0) _ = NewTab(_closed.Pop()); return true;   // Ctrl+Shift+T
-                case 0x54: _ = NewTab(Pages.Start); return true;                                         // Ctrl+T
+                case 0x54: _ = TypeInNewTab(); return true;                                              // Ctrl+T
                 case 0x57: case 0x73: if (t != null) CloseTab(t); return true;                           // Ctrl+W / Ctrl+F4
                 case 0x09: Step(shift ? -1 : 1); return true;  // Ctrl+Tab (LB/RB)
                 case 0x22: Step(1); return true;                // Ctrl+PgDn

@@ -54,6 +54,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
     /// <summary>Process names the browser controls (cursor, menu, picture in picture) work in.</summary>
     public static bool IsBrowser(string? name) => name != null && (name.Equals("brave", StringComparison.OrdinalIgnoreCase) || name.Equals("SwitcherBrowser", StringComparison.OrdinalIgnoreCase));
+    static bool OwnInFront => string.Equals(Win.ForegroundProcessName(), "SwitcherBrowser", StringComparison.OrdinalIgnoreCase);
     static IEnumerable<System.Diagnostics.Process> BrowserProcs() => System.Diagnostics.Process.GetProcessesByName("SwitcherBrowser").Concat(System.Diagnostics.Process.GetProcessesByName("brave"));
 
     public static string? BravePath()
@@ -467,7 +468,7 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
             _engine.PushNav(this);
             _cursor.ShowAt((int)_px, (int)_py);
             _tick.Start();
-            if (!PipInFront) _hints.Flash(Area());
+            if (!PipInFront) _hints.Flash(Area(), OwnInFront);
         }
         else
         {
@@ -540,20 +541,22 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
 
     /// <summary>
     /// After a click: ask Windows UI Automation what has keyboard focus in Brave now. If it's a text box
-    /// (or the address bar), bring up the controller keyboard. The pointer shape is only a fallback.
+    /// (or the address bar), bring up the controller keyboard. The pointer shape only decides when Windows can't tell:
+    /// the pointer is a text pointer over anything you can read, too.
     /// </summary>
     void CheckForTextBox(bool overText)
     {
         var ui = SynchronizationContext.Current;
         var t = new Thread(() =>
         {
-            bool edit = false;
-            foreach (var wait in new[] { 220, 450 })
+            bool? edit = null;
+            foreach (var wait in overText ? new[] { 220, 450, 900 } : new[] { 220, 450 })
             {
                 Thread.Sleep(wait);
-                if (Uia.FocusIsTextBox()) { edit = true; break; }
+                edit = Uia.FocusIsTextBox();
+                if (edit == true) break;
             }
-            if (edit || overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
+            if (edit ?? overText) ui?.Post(_ => { if (_active && !KbVisible) BeginInvokeKeyboard("field"); }, null);
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
@@ -602,8 +605,8 @@ internal sealed class BraveMode : INavigable, IWantsSticks, IAppNav, IKnowsKeys,
             case NavKey.Menu: OpenMenu(); return;
             case NavKey.View:
                 // Switcher Browser: ⧉ opens its full-screen tab switcher. Brave: show the controls.
-                if (string.Equals(Win.ForegroundProcessName(), "SwitcherBrowser", StringComparison.OrdinalIgnoreCase)) Input.Combo(0xA2, 0xA0, 0x41);
-                else _hints.Flash(Area());
+                if (OwnInFront) Input.Combo(0xA2, 0xA0, 0x41);
+                else _hints.Flash(Area(), OwnInFront);
                 return;
             case NavKey.B: Input.Combo(0xA4, 0x25); break;                 // Alt+Left: back
             case NavKey.LB: Input.Combo(0xA2, 0xA0, 0x09); break;          // Ctrl+Shift+Tab: previous tab
@@ -752,12 +755,12 @@ internal static class Uia
         catch { return (false, 0, ""); }
     }
 
-    public static bool FocusIsTextBox()
+    public static bool? FocusIsTextBox()
     {
         try
         {
             _uia ??= (IUIAutomation)new CUIAutomation();
-            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return false;
+            if (_uia.GetFocusedElement(out var el) != 0 || el == null) return null;
             try
             {
                 el.GetCurrentPropertyValue(30003, out var ct);                 // ControlType
@@ -766,10 +769,12 @@ internal static class Uia
                 el.GetCurrentPropertyValue(30043, out var hasValue);           // IsValuePatternAvailable
                 el.GetCurrentPropertyValue(30046, out var readOnly);           // ValueIsReadOnly
                 el.GetCurrentPropertyValue(30009, out var focusable);          // IsKeyboardFocusable
-                return hasValue is true && readOnly is false && focusable is true && type != 50000 /*Button*/ && type != 50005 /*Hyperlink*/;
+                if (type is 50000 /*Button*/ or 50005 /*Hyperlink*/) return false;
+                if (hasValue is true && readOnly is false && focusable is true) return true;
+                return type is 50030 /*Document: the page itself*/ or 50002 /*CheckBox*/ or 50006 /*Image*/ or 50007 /*ListItem*/ or 50011 /*MenuItem*/ or 50013 /*RadioButton*/ or 50019 /*TabItem*/ ? false : null;
             }
             finally { Marshal.ReleaseComObject(el); }
         }
-        catch { return false; }
+        catch { return null; }
     }
 }
