@@ -33,6 +33,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
         BackColor = Theme.L.Panel;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
         Text = "Controller mode";
+        _ = new StayInFront(this);
         _t.Tick += (_, _) => Step();
     }
 

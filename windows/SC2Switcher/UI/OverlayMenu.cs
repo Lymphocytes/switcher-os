@@ -81,6 +81,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
         KeyPreview = true;
         Text = "Steam Controller menu";
+        _ = new StayInFront(this);
         _anim.Tick += (_, _) => Animate();
         _clock.Tick += (_, _) =>
         {
