@@ -44,6 +44,13 @@ Is("news: a new game is ready to play", Say("b", "", false) == null && Say("b", 
 Is("news: an update is told once", Say("a", "1", false, true) == "Needs an update before you can play" && Say("a", "1", false, true) == null && Say("a", "2", true) == "Updated to the newest version" && Say("a", "2", true) == null);
 Is("news: checking files is not news", Say("a", "2", false) == null && Say("a", "2", true) == null);
 
+// a PC whose sign-in skips the desktop, though game mode shouldn't turn it off
+Is("desktop: back when Windows parts stay on", DesktopRule.BringBack(true, true, false, true));
+Is("desktop: back when only the desktop stays on", DesktopRule.BringBack(true, true, true, false));
+Is("desktop: stays away when game mode turns it off", !DesktopRule.BringBack(true, true, true, true));
+Is("desktop: left alone when Windows starts it itself", !DesktopRule.BringBack(true, false, false, true));
+Is("desktop: leaving game mode has its own way", !DesktopRule.BringBack(false, true, false, true));
+
 // Windows parts in game mode: whatever happens, exactly what was there comes back
 {
     var dir = Path.Combine(Path.GetTempPath(), "parts-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
