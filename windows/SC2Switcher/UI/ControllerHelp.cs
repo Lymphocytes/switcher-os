@@ -226,11 +226,11 @@ internal static class ControllerHelp
         if (_reportFile != null)
         {
             l.Add(H("Your report: " + _reportAbout));
-            l.Add(I("\uE8A5", "See everything in it", "Opens it in Notepad, exactly as it would be sent", Blue, () =>
-            { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
+            l.Add(I("\uE8A5", "See everything in it", "Read it here, exactly as it would be sent", Blue, () =>
+            ReadReport(engine, m)));
             l.Add(H("What happens to it"));
-            l.Add(I("\uE946", "Read with help from an AI", "Deleted from our mailbox within 90 days, or sooner if you take it back", Purple, () => { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
-            l.Add(I("\uE946", "Backups can last another 7 days", "Our private notes may keep what it said, and a short record of what helped", Purple, () => { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
+            l.Add(I("\uE946", "Read with help from an AI", "Deleted from our mailbox within 90 days, or sooner if you take it back", Purple, () => ReadReport(engine, m)));
+            l.Add(I("\uE946", "Backups can last another 7 days", "Our private notes may keep what it said, and a short record of what helped", Purple, () => ReadReport(engine, m)));
             l.Add(I("\uE724", "Send it", SendingOn ? "To the Switcher OS project, up to three a day" : "Not switched on yet in this version, it stays saved", SendingOn ? Green : Gray, () =>
             {
                 if (!SendingOn) { Say(m, "Sending isn't switched on yet in this version, so nothing was sent. The report stays saved on this PC.", warn: true); return; }
@@ -279,6 +279,15 @@ internal static class ControllerHelp
     }
 
     static string KindGlyph(string kind) => kind switch { "steam" => "\uE7FC", "xbox" => "\uE7FC", "playstation" => "\uE7FC", _ => "\uE765" };
+
+    /// <summary>The whole report, readable with the controller. It can't be changed there, so what's read is what goes.</summary>
+    static void ReadReport(Engine engine, HelpMenu m)
+    {
+        string text;
+        try { text = File.ReadAllText(Path.ChangeExtension(_reportFile!, ".txt")); }
+        catch (Exception e) { Say(m, "The report can't be opened: " + e.Message, warn: true); return; }
+        TextScreen.Read(engine, m, "Everything in the report", text);
+    }
 
     static string InstallId()
     {
@@ -386,6 +395,7 @@ internal static class ControllerHelp
         _reportFile = "x.json"; _problem = 1; _reportAbout = Problems[1].Text;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "The report is ready. Look at everything in it, then send it or delete it." })
             r.RenderTo(Path.Combine(folder, "help-report-ready.png"), 1);
+        TextScreen.RenderTo(engine, "Everything in the report", WhatHappens + "\n\n" + string.Join("\n", Enumerable.Range(1, 60).Select(i => "Line " + i)), Path.Combine(folder, "help-report-read.png"));
         _reportFile = null; _problem = -1;
         _pickPad = true; _problem = 1;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "More than one controller is connected. Which one is it about?" })
