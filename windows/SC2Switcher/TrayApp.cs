@@ -127,7 +127,9 @@ internal sealed class TrayApp : ApplicationContext
         // closed the last app and only the bare desktop is left: back to Home
         SC2Switcher.Shell.WindowFit.DesktopInFront += () =>
         {
-            if (ShellOn && !Home.IsInFront && !MenuOpen && !ScreenForm.AnyOpen) ShowHome();
+            if (!ShellOn || Home.IsInFront || MenuOpen) return;
+            // A screen of ours may still be showing while the hidden desktop gets the keys: Windows gives them to it when a game closes or Explorer starts.
+            if (!ScreenForm.BringFront()) ShowHome();
         };
         _front.Tick += (_, _) => _engine.CheckForeground();
         _fg.Tick += (_, _) => { Quiet.Check(MenuOpen); SC2Switcher.Shell.Perf.PerfOverlay.Tick(MenuOpen); SC2Switcher.Shell.Perf.SteamDisplay.Tick(); if (ShellOn) ShellMode.HideTaskbar(); };

@@ -179,11 +179,14 @@ internal static class WindowFit
         Foreground.Bring(h);
     }
 
+    /// <summary>The desktop itself, or in game mode the hidden taskbar, which Explorer puts in front when it starts.</summary>
+    static bool BareDesktop(string cls) => cls is "Progman" or "WorkerW" || cls == "Shell_TrayWnd" && _engine?.InGameMode == true;
+
     static void Consider(IntPtr h)
     {
         if (_engine == null || h == IntPtr.Zero || !IsWindow(h) || GetForegroundWindow() != h) return;
         var cls = ClassName(h);
-        if (cls is "Progman" or "WorkerW")
+        if (BareDesktop(cls))
         {
             // only when the bare desktop really stays in front: not for a moment while an app you just opened is starting
             // (then it's looked at again once that time is over: the app may have been closed already)
@@ -193,7 +196,7 @@ internal static class WindowFit
             {
                 t.Stop(); t.Dispose();
                 var f = GetForegroundWindow();
-                if (ClassName(f) is "Progman" or "WorkerW" && Environment.TickCount64 - ShellMode.LastLaunch >= 10_000) { Program.Trace("desktop in front: back to Home"); DesktopInFront?.Invoke(); }
+                if (BareDesktop(ClassName(f)) && Environment.TickCount64 - ShellMode.LastLaunch >= 10_000) { Program.Trace("desktop in front: back to Home"); DesktopInFront?.Invoke(); }
             };
             t.Start();
             return;

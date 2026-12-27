@@ -17,7 +17,16 @@ internal abstract class ScreenForm : Form, INavigable
     static readonly List<ScreenForm> _all = new();
     /// <summary>Closes every full-screen part that's open (going Home).</summary>
     public static void CloseAll() { foreach (var s in _all.Where(s => s.Visible).ToList()) s.CloseScreen(); }
-    public static bool AnyOpen => _all.Any(s => s.Visible);
+    /// <summary>Gives the screen on top of Home the keyboard again. False when there's only Home, or nothing.</summary>
+    public static bool BringFront()
+    {
+        var top = _all.Where(s => s.Visible && s is not IHome).MaxBy(s => s._opened);
+        if (top == null) return false;
+        SC2Switcher.Shell.Foreground.Bring(top.Handle);
+        top._engine.PushNav(top);
+        return true;
+    }
+    long _opened;
 
     /// <summary>The TV was turned on, or its resolution changed: what's open fills the new screen.</summary>
     static ScreenForm() => Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => { foreach (var s in _all.ToList()) s.Later(s.FillScreen); };
@@ -72,6 +81,7 @@ internal abstract class ScreenForm : Form, INavigable
     protected void OpenScreen()
     {
         SC2Switcher.Shell.Quiet.Wake();
+        _opened = Environment.TickCount64;
         FillScreen(); U = Kit.Unit(Size);
         if (!Visible) { M.Clear(); Show(); }
         SC2Switcher.Shell.Foreground.Bring(Handle);
