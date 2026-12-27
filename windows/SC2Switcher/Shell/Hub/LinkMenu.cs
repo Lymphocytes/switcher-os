@@ -160,6 +160,7 @@ internal sealed class AskKeyboard : Form, INavigable, IOverlayNav
 {
     static AskKeyboard? _one; readonly Engine _engine; readonly OnScreenKeyboard _kb; Action<string>? _done; float _u = 1;
     public bool NavOpen => Visible;
+    public bool HoldX => true;
     public static void Open(Engine engine, string prompt, string start, Action<string> done) { (_one ??= new AskKeyboard(engine)).Show_(prompt, start, done); }
     public static void Shut() => _one?.Finish(null);
 

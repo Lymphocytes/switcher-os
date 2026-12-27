@@ -168,6 +168,7 @@ internal abstract class ScreenForm : Form, INavigable
 
     /// <summary>The on-screen keyboard of this screen, if it has one: a real keyboard then types into it.</summary>
     protected virtual SC2Switcher.Shell.OnScreenKeyboard? Typing => null;
+    public virtual bool HoldX => Typing is { IsOpen: true };
 
     protected override void OnKeyPress(KeyPressEventArgs e)
     {

@@ -11,6 +11,8 @@ public interface INavigable
 {
     bool NavOpen { get; }
     void Nav(NavKey key);
+    /// <summary>Text is being typed here now: holding X keeps deleting. (Elsewhere X removes things, once per press.)</summary>
+    bool HoldX => false;
 }
 
 /// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
@@ -59,7 +61,7 @@ internal sealed class Engine : IDisposable
     // Navigation
     readonly List<INavigable> _navStack = new();
     NavKey? _repeatKey;
-    long _repeatAt;
+    long _repeatAt, _deleteAt;
     TritonButtons _prevButtons;
     NavKey? _prevStickDir;
 
@@ -882,7 +884,8 @@ internal sealed class Engine : IDisposable
         (nav as ITestsButtons)?.Test(ref s);
         if (Edge(TritonButtons.A)) Fire(NavKey.A);
         if (Edge(TritonButtons.B)) Fire(NavKey.B);
-        if (Edge(TritonButtons.X)) Fire(NavKey.X);
+        if (Edge(TritonButtons.X)) { Fire(NavKey.X); _deleteAt = now + 450; }
+        else if (s.Has(TritonButtons.X) && now >= _deleteAt && nav.HoldX) { Fire(NavKey.X, true); _deleteAt = now + 70; }
         if (Edge(TritonButtons.Y)) Fire(NavKey.Y);
         if (Edge(TritonButtons.LB)) Fire(NavKey.LB);
         if (Edge(TritonButtons.RB)) Fire(NavKey.RB);

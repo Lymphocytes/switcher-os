@@ -161,6 +161,8 @@ internal sealed class SearchScreen : ScreenForm
 
     // ------------------------------------------------------------------ input
 
+    public override bool HoldX => _kb.IsOpen;
+
     public override void Nav(NavKey k)
     {
         if (_kb.IsOpen)

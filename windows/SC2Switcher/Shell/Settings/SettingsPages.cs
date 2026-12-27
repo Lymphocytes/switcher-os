@@ -261,7 +261,7 @@ internal sealed partial class SettingsHub
                                 Run = () =>
                                 {
                                     if (net.Known || net.Auth.StartsWith("Open", StringComparison.OrdinalIgnoreCase)) Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, null));
-                                    else Ask($"Password for {net.Ssid}", "", pw => Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, pw)));
+                                    else Ask($"Password for {net.Ssid}", "", pw => Work($"Connecting to {net.Ssid}…", () => NetApi.Connect(net, pw)), capital: false);
                                 },
                             });
                             if (net.Known) l.Add(new Item { Title = "Forget this network", Sub = "You'll need the password again", Danger = true, Run = () => { NetApi.Forget(net.Ssid); Pop(); Toast($"Forgot {net.Ssid}"); } });
