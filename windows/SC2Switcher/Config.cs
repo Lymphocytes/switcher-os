@@ -325,6 +325,8 @@ public sealed class Config
     public string Browser { get; set; } = "Switcher";
     public string MusicFolder { get; set; } = "";
     public bool MusicShuffle { get; set; } = true;
+    /// <summary>What was already off ("WiFi", "Bluetooth") when Airplane mode was turned on from the menu: it stays off afterwards.</summary>
+    public List<string> OffBeforeAirplane { get; set; } = new();
     public bool HomeWeather { get; set; } = true;
     public bool WeatherFahrenheit { get; set; } = true;
     public string WeatherPlace { get; set; } = "";

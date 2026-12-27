@@ -529,6 +529,7 @@ internal static class Devices
             catch { }
             await Task.Delay(800);
             Poll();
+            QuickSettings.Refresh();
         });
     }
 }
