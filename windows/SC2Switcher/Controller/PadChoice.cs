@@ -24,8 +24,8 @@ internal static class PadChoice
         // It may once the one in charge has gone quiet (switched off); one that went quiet with a button held gets longer,
         // because some controllers only report when something changes.
         if (idle) return activeSilentMs > (activeIdle ? 3000 : 10000);
-        // While something is held on the one in charge, another one has to be pressed, not just held, or the two would keep swapping.
-        return activeIdle || pressed;
+        // Another one has to be pressed, not just held: two held ones would keep swapping, and one lying on its stick would keep taking over.
+        return pressed || activeSilentMs > (activeIdle ? 3000 : 10000);
     }
 
     /// <summary>The device instances that have to be hidden and restarted: only the ones that aren't hidden yet, or all of them when hiding was off.</summary>

@@ -54,7 +54,8 @@ internal static class Watcher
                     continue;
                 }
 
-                if (WaitForHomeRelease(devices, stop))
+                // A Steam Controller's puck is there also when the controller is off, so the other controllers are watched as well.
+                if (WaitForHomeRelease(devices, stop, OtherControllersOn()))
                 {
                     try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false }); } catch { }
                     // Give the app time to start before watching again.
@@ -67,13 +68,33 @@ internal static class Watcher
     }
 
     /// <summary>Reads controller reports until Home is pressed and released. False if stopped, the app started, or the device went away.</summary>
-    static bool WaitForHomeRelease(List<Hid.Device> devices, WaitHandle stop)
+    static bool WaitForHomeRelease(List<Hid.Device> devices, WaitHandle stop, bool others)
+    {
+        using var done = new ManualResetEvent(false);
+        var other = others ? Task.Run(() => WatchOthers(stop, done)) : Task.FromResult(false);
+        try { return WaitForSteamHome(devices, stop, other); }
+        finally { done.Set(); try { other.Wait(); } catch { } }
+    }
+
+    /// <summary>True once Home was pressed on a controller that isn't a Steam Controller.</summary>
+    static bool WatchOthers(WaitHandle stop, WaitHandle done)
+    {
+        while (!done.WaitOne(0) && !stop.WaitOne(0))
+        {
+            try { if (WaitOtherHome(stop, done)) return true; } catch { }
+            done.WaitOne(500);
+        }
+        return false;
+    }
+
+    static bool WaitForSteamHome(List<Hid.Device> devices, WaitHandle stop, Task<bool> other)
     {
         var buf = new byte[128];
         bool homeDown = false;
         long lastAppCheck = Environment.TickCount64;
         while (!stop.WaitOne(0))
         {
+            if (other is { IsCompletedSuccessfully: true, Result: true }) return true;
             foreach (var d in devices.ToList())
             {
                 int n;
@@ -97,7 +118,7 @@ internal static class Watcher
 
     static bool OtherControllersOn() { try { return Config.Load().OtherControllers; } catch { return true; } }
 
-    static bool WaitOtherHome(WaitHandle stop)
+    static bool WaitOtherHome(WaitHandle stop, WaitHandle? done = null)
     {
         var hid = Pads.OpenNew(_ => false);
         var xin = Enumerable.Range(0, 4).Where(i => XInputPad.Present((uint)i)).Select(i => new XInputPad(i)).ToList();
@@ -109,7 +130,7 @@ internal static class Watcher
         {
             foreach (var p in all) { p.StateReceived += On; p.Start(); }
             long end = Environment.TickCount64 + 4000;
-            while (!fire && Environment.TickCount64 < end && !stop.WaitOne(8))
+            while (!fire && Environment.TickCount64 < end && !stop.WaitOne(8) && done?.WaitOne(0) != true)
                 foreach (var p in xin) p.Poll();
         }
         finally { foreach (var p in all) p.Dispose(); }

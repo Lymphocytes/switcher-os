@@ -314,7 +314,7 @@ internal sealed class Engine : IDisposable
             var mode = Mode;
             bool hide = mode != Mode.Off && Config.CutOffSteam;
             UpdatePointer(mode);
-            if (mode == _appliedMode && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
+            if (mode == _appliedMode && OutputProblem == null && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
 
             IOutput? old;
             // Buttons held now were pressed in the app before, so the next one doesn't get them.
@@ -625,11 +625,11 @@ internal sealed class Engine : IDisposable
         // With more than one controller connected, the one in use drives everything (see PadChoice).
         lock (_lock)
         {
-            _last.TryGetValue(dev, out var was);
+            bool seen = _last.TryGetValue(dev, out var was);
             _last[dev] = s;
             if (_active != null && dev != _active)
             {
-                bool idle = Idle(s), pressed = !idle && (Idle(was) || (s.Buttons & ~was.Buttons & ~Touch) != 0);
+                bool idle = Idle(s), pressed = !idle && seen && (Idle(was) || (s.Buttons & ~was.Buttons & ~Touch) != 0);
                 bool activeIdle = !_last.TryGetValue(_active, out var held) || Idle(held);
                 if (!PadChoice.TakesOver(idle, pressed, activeIdle, (DateTime.UtcNow - _active.LastStateUtc).TotalMilliseconds)) return;
             }
@@ -641,10 +641,11 @@ internal sealed class Engine : IDisposable
     const TritonButtons Touch = TritonButtons.LeftStickTouch | TritonButtons.RightStickTouch | TritonButtons.LeftGripTouch |
                                 TritonButtons.RightGripTouch | TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch;
 
+    const int Drift = 12000; // a worn stick can rest a third of the way
     static bool Idle(in TritonState s)
     {
-        return (s.Buttons & ~Touch) == 0 && Math.Abs((int)s.LeftX) < 8000 && Math.Abs((int)s.LeftY) < 8000
-            && Math.Abs((int)s.RightX) < 8000 && Math.Abs((int)s.RightY) < 8000 && s.LeftTrigger < 4000 && s.RightTrigger < 4000;
+        return (s.Buttons & ~Touch) == 0 && Math.Abs((int)s.LeftX) < Drift && Math.Abs((int)s.LeftY) < Drift
+            && Math.Abs((int)s.RightX) < Drift && Math.Abs((int)s.RightY) < Drift && s.LeftTrigger < 4000 && s.RightTrigger < 4000;
     }
 
     /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
