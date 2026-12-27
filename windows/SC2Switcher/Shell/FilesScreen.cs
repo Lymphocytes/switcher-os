@@ -445,6 +445,13 @@ internal sealed class FilesScreen : ScreenForm
     void SetClip(List<string> items, bool cut)
     {
         _clip = items; _clipCut = cut;
+        ToClipboard(items, cut);
+        _picked.Clear();
+        Toast((cut ? "Cut " : "Copied ") + (items.Count == 1 ? System.IO.Path.GetFileName(items[0].TrimEnd('\\')) : $"{items.Count} items"));
+    }
+
+    static void ToClipboard(List<string> items, bool cut)
+    {
         try
         {
             var data = new DataObject();
@@ -454,8 +461,6 @@ internal sealed class FilesScreen : ScreenForm
             Clipboard.SetDataObject(data, true);
         }
         catch { }
-        _picked.Clear();
-        Toast((cut ? "Cut " : "Copied ") + (items.Count == 1 ? System.IO.Path.GetFileName(items[0].TrimEnd('\\')) : $"{items.Count} items"));
     }
 
     static List<string> ClipboardFiles()
@@ -471,11 +476,20 @@ internal sealed class FilesScreen : ScreenForm
         if (src.Count == 0) return;
         Busy(cut ? "Moving…" : "Copying…", () =>
         {
-            foreach (var s in src)
+            var left = new List<string>(src); // what still has to move, so trying again after a problem goes on from there
+            try { foreach (var s in src) { One(s); left.Remove(s); } }
+            catch (Exception e) when (cut && left.Count < src.Count)
+            {
+                throw new IOException($"{src.Count - left.Count} of {src.Count} moved. {e.Message} Paste again to move the rest.", e);
+            }
+            finally { if (cut) try { BeginInvoke(() => Moved(src, left)); } catch { } }
+            return cut ? "Moved" : "Pasted";
+
+            void One(string s)
             {
                 var name = System.IO.Path.GetFileName(s.TrimEnd('\\'));
-                bool sameFolder = string.Equals(System.IO.Path.GetDirectoryName(s.TrimEnd('\\')), dest.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-                if (cut && sameFolder) continue;
+                bool sameFolder = string.Equals(System.IO.Path.GetDirectoryName(s.TrimEnd('\\'))?.TrimEnd('\\'), dest.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                if (cut && sameFolder) return;
                 var target = Unique(dest, name);
                 bool dir = Directory.Exists(s);
                 if (cut && string.Equals(System.IO.Path.GetPathRoot(s), System.IO.Path.GetPathRoot(dest), StringComparison.OrdinalIgnoreCase))
@@ -489,9 +503,15 @@ internal sealed class FilesScreen : ScreenForm
                     if (cut) { if (dir) FileSystem.DeleteDirectory(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); else FileSystem.DeleteFile(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); }
                 }
             }
-            if (cut) _clip = new();
-            return cut ? "Moved" : "Pasted";
         });
+    }
+
+    /// <summary>After a move: only what didn't make it stays ready to paste, in Windows' clipboard too.</summary>
+    void Moved(List<string> src, List<string> left)
+    {
+        if (ReferenceEquals(_clip, src)) _clip = left;
+        if (!ClipboardFiles().SequenceEqual(src)) return; // something else was copied meanwhile
+        if (left.Count > 0) ToClipboard(left, true); else try { Clipboard.Clear(); } catch { }
     }
 
     static string Unique(string dir, string name)
