@@ -671,20 +671,19 @@ internal sealed class Engine : IDisposable
     /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
     void CaptureButton(TritonState s, long now)
     {
-        if (Away) return;
         bool qam = s.Has(TritonButtons.QAM);
         if (qam && _qamDownAt < 0) { _qamDownAt = now; _qamHeldFired = false; }
         if (qam && !_qamHeldFired && Config.CaptureButton && now - _qamDownAt >= 700)
         {
             _qamHeldFired = true;
             _active?.Tick();
-            ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
+            if (!Away) ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
         }
         if (!qam && _qamDownAt >= 0)
         {
             if (!_qamHeldFired && now - _qamDownAt < 700)
             {
-                _ui.Post(_ => QamTapped?.Invoke(), null);
+                _ui.Post(_ => { if (!Away) QamTapped?.Invoke(); }, null);
             }
             _qamDownAt = -1;
         }
