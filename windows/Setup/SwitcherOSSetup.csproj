@@ -24,6 +24,9 @@
     <AssemblyMetadata Include="Edition" Value="$(Edition)" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\SC2Switcher\Updating\*.cs" LinkBase="Updating" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="..\upgrade-payload.zip" LogicalName="payload.zip" />
     <EmbeddedResource Include="main-r.ttf" LogicalName="main-r.ttf" />
     <EmbeddedResource Include="main-b.ttf" LogicalName="main-b.ttf" />
