@@ -146,21 +146,29 @@ sealed class Flow
 
     void PickStick()
     {
-        var drives = DriveMaker.UsbDrives();
+        var drives = DriveMaker.UsbDrives().OrderBy(d => d.HardDrive).ToList();
+        long need = DriveMaker.Needs(_iso!.Bytes);
+        string gb = DriveMaker.Gb(need);
         var s = new Screen
         {
             Title = "Which USB stick?", Lit = 2, Back = PickWindows,
-            Sub = drives.Count > 0 ? "Everything on the stick you pick will be erased. It needs 8 GB or more." : "No USB stick found. Plug one in (8 GB or more), then look again.",
+            Sub = drives.Count > 0 ? $"Everything on the stick you pick will be erased. It needs room for {gb}." : $"No USB stick found. Plug one in with room for {gb}, then look again.",
         };
-        foreach (var d in drives) s.Rows.Add(new Row { Title = d.Name, Sub = d.Size + "  ·  USB", Run = () => { _usb = d; ConfirmStick(); } });
+        foreach (var d in drives)
+        {
+            // Shown all the same, so nobody wonders where the stick is; the page behind it says why it can't be used.
+            string? no = d.Holds(_iso.Path) ? "Your Windows file is on it. Copy the file to this PC first." : need > DriveMaker.Holds(d.Bytes) ? $"Too small: {gb} is needed." : null;
+            var what = d.Size + (d.HardDrive ? "  ·  external hard drive" : "  ·  USB stick") + (d.On.Length > 0 ? "  ·  " + d.On : "");
+            s.Rows.Add(new Row { Title = d.Name, Sub = no != null ? what + "  ·  " + no : what, Run = () => { if (no != null) Message("This one can't be used", d.Name + ": " + no, PickStick); else { _usb = d; ConfirmStick(); } } });
+        }
         s.Rows.Add(new Row { Title = "Look again", Run = PickStick });
         _p.Show(s);
     }
 
     void ConfirmStick() => _p.Show(new Screen
     {
-        Title = "Erase this stick?", Lit = 3, Back = PickStick,
-        Sub = $"{_usb!.Name} ({_usb.Size}) is erased completely and becomes the install drive, made from {_iso!.Name}. This takes 10 to 30 minutes.",
+        Title = _usb!.HardDrive ? "Erase this hard drive?" : "Erase this stick?", Lit = 3, Back = PickStick,
+        Sub = $"{_usb.Name} ({_usb.Size}{(_usb.On.Length > 0 ? ", " + _usb.On : "")}) is erased completely and becomes the install drive, made from {_iso!.Name}. This takes 10 to 30 minutes.",
         Rows =
         {
             new Row { Title = "Hold to erase the stick and make the drive", Hold = true, Run = () => Work(DriveMaker.Steps, s =>

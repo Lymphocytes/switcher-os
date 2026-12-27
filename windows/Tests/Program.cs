@@ -18,6 +18,10 @@ Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, fa
     const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
     Is("install drive: one stick is found", SwitcherOSSetup.DriveMaker.ReadDrives(one) is [{ Number: 2, Name: "Kingston DataTraveler", Bytes: 62008590336 }]);
     Is("install drive: two sticks are found", SwitcherOSSetup.DriveMaker.ReadDrives($"[{one},{two}]") is [{ Number: 2 }, { Number: 3 }]);
+    var ext = SwitcherOSSetup.DriveMaker.ReadDrives("{\"Number\":4,\"FriendlyName\":\"WD Elements\",\"Size\":2000398934016,\"On\":\"E: Backup, F:\",\"Media\":\"External hard disk media\"}")[0];
+    Is("install drive: an external hard drive is called that", ext is { HardDrive: true, On: "E: Backup, F:" });
+    Is("install drive: a Windows file on the drive itself is noticed", ext.Holds("f:\\win11.iso") && ext.Holds("E:\\a\\b.iso") && !ext.Holds("C:\\Users\\f\\win11.iso") && !ext.Holds(""));
+    Is("install drive: today's Windows 11 doesn't fit on 8 GB, but does on 16 GB", SwitcherOSSetup.DriveMaker.Needs(7_900_000_000) > SwitcherOSSetup.DriveMaker.Holds(8_000_000_000) && SwitcherOSSetup.DriveMaker.Needs(7_900_000_000) < SwitcherOSSetup.DriveMaker.Holds(15_500_000_000));
     Is("install drive: no stick, no crash", SwitcherOSSetup.DriveMaker.ReadDrives("") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("[]") is [] && SwitcherOSSetup.DriveMaker.ReadDrives("oops") is []);
 }
 
