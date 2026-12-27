@@ -243,6 +243,21 @@ internal static class WindowsParts
         Task.Run(() => Change(j => { if (off) { if (!KeptOn(p)) j.TurnOff(new[] { p }); } else j.PutBack(x => x.Id == p.Id); })).ContinueWith(_ => StartSkippedDesktop(cfg));
     }
 
+    static bool _skipSet;
+    /// <summary>The restart was cancelled: the setting goes back to nothing, as it was, while the desktop runs.</summary>
+    public static void KeepDesktopNextTime()
+    {
+        if (!_skipSet) return;
+        _skipSet = false;
+        if (Explorer.TrayThere) Explorer.NoStandIn();
+    }
+
+    /// <summary>Windows is closing: the next sign-in goes straight to Home, also if the desktop happens to be back for a Store app.</summary>
+    public static void SkipDesktopNextTime(Config cfg)
+    {
+        if (NextSignInRule.SkipDesktop(cfg.ShellMode, cfg.WindowsPartsOff, Chosen(cfg, All.First(p => p.Kind == "explorer")), Explorer.ShellValue)) { _skipSet = true; Explorer.StandIn(); Program.Trace("parts: the next sign-in goes straight to Home"); }
+    }
+
     public static void SetAll(Config cfg, bool off)
     {
         cfg.WindowsPartsOff = off; cfg.Save();
@@ -395,6 +410,16 @@ internal static class WindowsParts
         {
             using var k = Registry.CurrentUser.CreateSubKey(WinlogonKey);
             if (string.IsNullOrEmpty(v)) k.DeleteValue("Shell", false); else k.SetValue("Shell", v, RegistryValueKind.String);
+        }
+
+        /// <summary>The next sign-in starts our starter instead of the desktop. Nothing changes now.</summary>
+        public static void StandIn() { if (File.Exists(Stub)) SetShellValue(StubCommand); }
+        public static void NoStandIn() => SetShellValue(null);
+        /// <summary>The desktop is back to stay: the next sign-in starts it as usual. Not while Windows is closing, and never another program's setting.</summary>
+        public static void ForgetStandIn()
+        {
+            try { if (!SessionEnd.Now && ShellValue?.Contains("SwitcherSignal", StringComparison.OrdinalIgnoreCase) == true) NoStandIn(); }
+            catch (Exception e) { Program.Trace("parts: " + e.Message); }
         }
 
         public static bool Stop()

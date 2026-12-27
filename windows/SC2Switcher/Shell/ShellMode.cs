@@ -48,6 +48,7 @@ internal static class ShellMode
     {
         // No desktop running (game mode turned it off, or a Switcher OS install that never starts it): start it, as you.
         if (!WindowsParts.Explorer.TrayThere) WindowsParts.Explorer.Start(WindowsParts.Explorer.ShellValue);
+        else WindowsParts.Explorer.ForgetStandIn(); // left by a restart that was cancelled after Windows had closed the switcher
         try
         {
             foreach (var h in Taskbars()) ShowWindow(h, SW_SHOWNA);

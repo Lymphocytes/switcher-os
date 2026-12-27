@@ -6,6 +6,11 @@ using SC2Switcher.Shell;
 int failed = 0;
 void Is(string what, bool ok) { Console.WriteLine((ok ? "ok    " : "FAIL  ") + what); if (!ok) failed++; }
 
+// restarting while the desktop is only back for a Store app
+Is("next sign-in: straight to Home", NextSignInRule.SkipDesktop(true, true, true, null) && NextSignInRule.SkipDesktop(true, true, true, ""));
+Is("next sign-in: the desktop, when game mode leaves it on or is off", !NextSignInRule.SkipDesktop(false, true, true, null) && !NextSignInRule.SkipDesktop(true, false, true, null) && !NextSignInRule.SkipDesktop(true, true, false, null));
+Is("next sign-in: another program's setting stays", !NextSignInRule.SkipDesktop(true, true, true, "other.exe"));
+
 // hiding: only what's new is restarted
 string[] pads = { "HID\\XBOX", "USB\\XBOX" }; string[] puck = { "HID\\PUCK2", "HID\\PUCK3" };
 Is("plugging in the puck leaves the wired controllers alone", PadChoice.ToHide(pads.Concat(puck), pads, true).SequenceEqual(puck));

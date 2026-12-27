@@ -24,11 +24,16 @@ internal static class SessionEnd
     /// <summary>Hears Windows ask whether the session may end, and whether it then really does (someone can still cancel it).</summary>
     public sealed class Listener : NativeWindow, IDisposable
     {
+        /// <summary>Windows asks to end the session. The last safe moment to get ready: the switcher may be closed before it hears that it really ends.</summary>
+        public Action? Asked;
+        /// <summary>Someone cancelled: what was got ready is undone.</summary>
+        public Action? GoesOn;
+        static void Tell(Action? a) { try { a?.Invoke(); } catch (Exception e) { Program.Trace("session end: " + e.Message); } }
         public Listener() { Note(false); CreateHandle(new CreateParams { Caption = "SC2Switcher.SessionEnd" }); }
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x0011 /* WM_QUERYENDSESSION */) { Note(true); Program.Trace("Windows asks to end the session"); }
-            else if (m.Msg == 0x0016 /* WM_ENDSESSION */) { bool ends = m.WParam != IntPtr.Zero; Note(ends); Program.Trace(ends ? "the session ends" : "the session goes on after all"); }
+            if (m.Msg == 0x0011 /* WM_QUERYENDSESSION */) { Note(true); Program.Trace("Windows asks to end the session"); Tell(Asked); }
+            else if (m.Msg == 0x0016 /* WM_ENDSESSION */) { bool ends = m.WParam != IntPtr.Zero; Note(ends); Program.Trace(ends ? "the session ends" : "the session goes on after all"); if (!ends) Tell(GoesOn); }
             base.WndProc(ref m);
         }
         public void Dispose() => DestroyHandle();

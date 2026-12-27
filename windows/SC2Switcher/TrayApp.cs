@@ -160,6 +160,8 @@ internal sealed class TrayApp : ApplicationContext
             cfg.Save();
         }
         Program.Trace("ctor: windows built");
+        _sessionEnd.Asked = () => WindowsParts.SkipDesktopNextTime(cfg);
+        _sessionEnd.GoesOn = WindowsParts.KeepDesktopNextTime;
         if (!cfg.ShellMode || !cfg.WindowsPartsOff) WindowsParts.PutBack(); // a previous run that died in game mode: Windows parts back
         // A previous run that died may have left the taskbar hidden. In game mode it stays hidden, and so does the note of how you had it:
         // the taskbar may not be running yet, and reading it again would lose your choice.
