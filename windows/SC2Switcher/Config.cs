@@ -160,7 +160,7 @@ public sealed class Profile
             [Control.A] = "Enter", [Control.B] = "Escape", [Control.X] = "Combo:LControlKey+LWin+O", [Control.Y] = "Combo:LWin+Tab",
             [Control.LB] = "Combo:LMenu+Left", [Control.RB] = "Combo:LMenu+Right",
             [Control.LT] = "MouseRight", [Control.RT] = "MouseLeft", [Control.R3] = "MouseMiddle",
-            [Control.View] = "Combo:LMenu+Tab", [Control.Menu] = "LWin",
+            [Control.View] = "Tab", [Control.Menu] = "LWin",
             [Control.DpadUp] = "Up", [Control.DpadDown] = "Down", [Control.DpadLeft] = "Left", [Control.DpadRight] = "Right",
             [Control.L4] = "Combo:LControlKey+C", [Control.R4] = "Combo:LControlKey+V",
             [Control.L5] = "Combo:LControlKey+Z", [Control.R5] = "Back",
