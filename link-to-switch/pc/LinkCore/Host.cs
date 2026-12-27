@@ -89,7 +89,7 @@ public sealed class LinkHost : IDisposable
             switch (ch)
             {
                 case "data": c.ReceiveTimeout = 0; ps.DataLoop(w); break;
-                case "job": c.ReceiveTimeout = 60000; c.SendTimeout = 60000; if (ps.TakeJob(hello.Str("job"), w)) w = null; break; // its new owner closes it
+                case "job": c.ReceiveTimeout = ps.CanBeStill(hello.Str("job")) ? 0 : 60000; c.SendTimeout = 60000; if (ps.TakeJob(hello.Str("job"), w)) w = null; break; // its new owner closes it
                 case "put": c.ReceiveTimeout = 60000; if (Incoming != null) { Incoming(ps, hello, w); } break;
             }
         }
