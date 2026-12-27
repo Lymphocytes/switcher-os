@@ -147,13 +147,13 @@ static void FreeLetters(void) {
     if (n == 2) { letW = pick[0]; letS = pick[1]; }
 }
 
-static void CopyTree(const wchar_t *from, const wchar_t *to) {
+static void CopyTree(const wchar_t *from, const wchar_t *to, const wchar_t *skip) { // skip: a folder directly inside that stays behind
     CreateDirectoryW(to, NULL); wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, L"%ls\\*", from);
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd); if (h == INVALID_HANDLE_VALUE) return;
     do {
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || (skip && !_wcsicmp(fd.cFileName, skip))) continue;
         wchar_t a[MAX_PATH], b[MAX_PATH]; swprintf(a, MAX_PATH, L"%ls\\%ls", from, fd.cFileName); swprintf(b, MAX_PATH, L"%ls\\%ls", to, fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) CopyTree(a, b);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) CopyTree(a, b, NULL);
         else { CopyFileW(a, b, FALSE); SetFileAttributesW(b, FILE_ATTRIBUTE_NORMAL); }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -185,7 +185,7 @@ static DWORD WINAPI Work(LPVOID unused) {
     if (Run(cmd, NULL) != 0) { swprintf(cmd, 1200, L"bcdboot.exe %lc:\\Windows /s %lc: /f %ls", letW, letS, uefi ? L"UEFI" : L"BIOS"); if (Run(cmd, NULL) != 0) { Fail(L"Windows was copied, but couldn't be made startable."); return 1; } }
     // 4. Switcher OS and the answers to Windows' first-start questions
     step = 3; percent = 0; InvalidateRect(win, NULL, FALSE);
-    swprintf(p, MAX_PATH, L"%ls\\SwitcherOS", root); swprintf(q, MAX_PATH, L"%lc:\\SwitcherOS", letW); CopyTree(p, q);
+    swprintf(p, MAX_PATH, L"%ls\\SwitcherOS", root); swprintf(q, MAX_PATH, L"%lc:\\SwitcherOS", letW); CopyTree(p, q, L"pe"); // not these pages: a stick started later on this PC would find them on the disk first
     swprintf(q, MAX_PATH, L"%lc:\\Windows\\Panther", letW); CreateDirectoryW(q, NULL);
     swprintf(p, MAX_PATH, L"%ls\\SwitcherOS\\setup\\first-start.xml", root); swprintf(q, MAX_PATH, L"%lc:\\Windows\\Panther\\unattend.xml", letW);
     if (!CopyFileW(p, q, FALSE)) { Fail(L"Switcher OS couldn't be copied to the new Windows."); return 1; }
