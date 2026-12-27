@@ -199,6 +199,8 @@ internal static class ControllerHelp
     static int _problem = -1;
     static bool _pickPad;
     static string? _reportFile;
+    /// <summary>What the report in <see cref="_reportFile"/> is about. Kept with it, because the choice above can change while it's being made.</summary>
+    static string _reportAbout = "";
 
     public static void OpenReport(Engine engine)
     {
@@ -213,7 +215,7 @@ internal static class ControllerHelp
         var l = new List<HelpMenu.Item>();
         if (_reportFile != null)
         {
-            l.Add(H("Your report: " + Problems[_problem].Text));
+            l.Add(H("Your report: " + _reportAbout));
             l.Add(I("\uE8A5", "See everything in it", "Opens it in Notepad, exactly as it would be sent", Blue, () =>
             { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
             l.Add(H("What happens to it"));
@@ -354,6 +356,7 @@ internal static class ControllerHelp
             view.AppendLine("report:");
             view.Append(text);
             File.WriteAllText(Path.ChangeExtension(file, ".txt"), view.ToString());
+            _reportAbout = problem.Text;   // before the file: the screen looks for that first
             _reportFile = file;
             Program.Trace("report a problem: saved a report (" + problem.Code + ")");
             return "The report is ready. Look at everything in it, then send it or delete it.";
@@ -367,7 +370,7 @@ internal static class ControllerHelp
             f.RenderTo(Path.Combine(folder, "help-fix-controller.png"), 1, true);
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "Pick what's wrong. You see everything in the report before anything happens with it." })
             r.RenderTo(Path.Combine(folder, "help-report-a-problem.png"), 1);
-        _reportFile = "x.json"; _problem = 1;
+        _reportFile = "x.json"; _problem = 1; _reportAbout = Problems[1].Text;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "The report is ready. Look at everything in it, then send it or delete it." })
             r.RenderTo(Path.Combine(folder, "help-report-ready.png"), 1);
         _reportFile = null; _problem = -1;
