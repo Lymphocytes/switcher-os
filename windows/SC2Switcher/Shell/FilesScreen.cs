@@ -625,10 +625,15 @@ internal sealed class FilesScreen : ScreenForm
         Busy("Extracting…", () => { ZipFile.ExtractToDirectory(zip, dir); return "Extracted to " + System.IO.Path.GetFileName(dir); });
     }
 
+    static int _working;
+    /// <summary>Files is copying, moving, deleting or (un)zipping, also when another screen is in front.</summary>
+    public static bool Working => Volatile.Read(ref _working) > 0;
+
     void Busy(string what, Func<string> work)
     {
         _busy = what; Invalidate();
-        Task.Run(work).ContinueWith(t =>
+        Interlocked.Increment(ref _working);
+        Task.Run(() => { try { return work(); } finally { Interlocked.Decrement(ref _working); } }).ContinueWith(t =>
         {
             if (IsDisposed) return;
             BeginInvoke(() =>
