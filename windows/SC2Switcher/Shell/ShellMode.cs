@@ -217,9 +217,22 @@ internal static class ShellMode
     {
         try { var caps = new byte[256]; return GetPwrCapabilities(caps) && SleepRule.ModernStandby(caps); } catch { return false; }
     }
-    public static void Restart() => Run("shutdown.exe", "/r /t 0");
-    public static void ShutDown() => Run("shutdown.exe", "/s /hybrid /t 0");
-    public static void SignOut() => Run("shutdown.exe", "/l");
+    public static void Restart() => End("Restart", "/r /t 0");
+    public static void RestartAdvanced() => End("Restart", "/r /o /t 0");
+    public static void ShutDown() => End("Shut down", "/s /hybrid /t 0");
+    public static void SignOut() => End("Sign out", "/l");
+
+    /// <summary>
+    /// Set by the tray app: asks first if programs are still open, and returns true if it did. Windows' own warning can't be relied on:
+    /// it only comes while its desktop is running, and never for "shutdown /l".
+    /// </summary>
+    public static Func<string, Action, bool>? AskFirst;
+
+    static void End(string what, string args)
+    {
+        void Go() => Run("shutdown.exe", args);
+        if (AskFirst?.Invoke(what, Go) != true) Go();
+    }
 
     static void Run(string exe, string args)
     {

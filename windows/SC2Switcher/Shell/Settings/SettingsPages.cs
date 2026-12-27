@@ -860,7 +860,7 @@ internal sealed partial class SettingsHub
             Toggle("Clipboard history", () => Sys.RegBool(@"HKCU\Software\Microsoft\Clipboard", "EnableClipboardHistory", false), on => Sys.RegSetBool(@"HKCU\Software\Microsoft\Clipboard", "EnableClipboardHistory", on), "Win+V shows what you copied before"),
             Toggle("Snap windows", () => Sys.SpiGetBool(0x0082), on => { Sys.SpiSetUi(0x0083, on ? 1u : 0u); Sys.RegSet(@"HKCU\Control Panel\Desktop", "WindowArrangementActive", on ? "1" : "0", RegistryValueKind.String); }),
             Header("Recovery"),
-            new() { Title = "Restart to advanced startup", Sub = "Safe mode, system restore, startup repair", Danger = true, Run = () => Sys.Run("shutdown.exe", "/r /o /t 0") },
+            new() { Title = "Restart to advanced startup", Sub = "Safe mode, system restore, startup repair", Danger = true, Run = ShellMode.RestartAdvanced },
             Win("Reset this PC", "recovery"),
             Win("Troubleshoot", "troubleshoot"),
             Win("Remote Desktop", "remotedesktop"),
