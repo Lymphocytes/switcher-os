@@ -16,7 +16,7 @@ internal sealed class SettingsPage : Page
         _r.Add(new RowLook { Glyph = "\uED14", Hue = Hue.Blue, Key = "add", Title = "Add a phone", Sub = "Shows one code that brings the app and pairs it" }, F.Pair);
         _r.Head("On this PC");
         _r.Add(new RowLook { Glyph = "\uE7E8", Hue = Hue.Green, Key = "boot", Title = "Start with Windows", Sub = "Quietly, in the background", On = _boot }, () => { Startup.On = _boot != true; _boot = Startup.On; });
-        _r.Add(new RowLook { Glyph = "\uEA8F", Hue = Hue.Amber, Key = "pop", Title = "Show notifications as they come", Sub = "In the corner, also over games in borderless mode", On = s.Popups }, () => Set(() => s.Popups = !s.Popups));
+        _r.Add(new RowLook { Glyph = "\uEA8F", Hue = Hue.Amber, Key = "pop", Title = "Pop up notifications", Sub = "In the corner, also over games in borderless mode", On = s.Popups }, () => Set(() => s.Popups = !s.Popups));
         _r.Add(new RowLook { Glyph = "\uE767", Hue = Hue.Violet, Key = "snd", Title = "Button sounds", On = s.Sounds }, () => Set(() => s.Sounds = !s.Sounds));
         _r.Add(new RowLook { Glyph = "\uE740", Hue = Hue.Teal, Key = "full", Title = "Full screen", Sub = "F11 does the same", On = F.IsFull }, () => { F.Full(!F.IsFull); Set(() => s.FullScreen = F.IsFull); });
         var look = Theme.Looks.FirstOrDefault(l => l.Id == s.Look);
