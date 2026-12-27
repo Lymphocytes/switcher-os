@@ -131,6 +131,15 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     internal static (IntPtr, string, string)? FrontApp() => Describe(SC2Switcher.Native.Win.GetForegroundWindow());
 
+    /// <summary>What a controller mode pick is for, by name. Null when it's for everything without its own mode.</summary>
+    internal static string? ModeFor(Engine engine) => engine.ModeTarget is not { } exe ? null : exe.ToLowerInvariant() switch
+    {
+        "explorer" => "the Windows desktop and File Explorer",
+        "applicationframehost" => "Store apps", "wsaclient" => "Android apps", // Windows runs all of them in one program
+        _ => FrontApp()?.Item2 ?? exe,
+    };
+    internal static string ModeForText(string? name) => name != null ? "For " + name : "For apps that don't have their own mode";
+
     static (IntPtr, string, string)? Describe(IntPtr h)
     {
         if (h == IntPtr.Zero) return null;
@@ -192,7 +201,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         l.Add(new Row { Glyph = "\uE80F", Title = "Home", Sub = "Your games, apps and what's open", Run = () => { HideMenu(); _openLibrary(); } });
         if (!PipOpen()) l.Add(new Row { Glyph = "\uE774", Title = "Web browser", Sub = "In a corner, on top of your game", Run = () => { HideMenu(); OpenPip(); } });
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
-        l.Add(new Row { Glyph = ModeGlyph(_engine.Mode), TextGlyph = IsTextGlyph(_engine.Mode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.Mode), Run = () => Page("modes") });
+        l.Add(new Row { Glyph = ModeGlyph(_engine.PickedMode), TextGlyph = IsTextGlyph(_engine.PickedMode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.PickedMode), Run = () => Page("modes") });
         l.Add(new Row { Glyph = Theme.GlyphSettings, Title = "Controller settings", Sub = "Profiles, remapping, deadzones, gyro", Run = () => { HideMenu(); _openSettings(); } });
         l.Add(new Row { Glyph = Theme.GlyphPower, Title = "Power ›", Sub = "Sleep, restart, shut down, desktop mode", Run = () => Page("power") });
         return l;
@@ -200,9 +209,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
 
     List<Row> ModeRows()
     {
-        var prof = _engine.ActiveProfile;
+        string? name = ModeFor(_engine);
         var l = new List<Row> { new() { Glyph = "\uE72B", Title = "Back", Run = () => Page("main") } };
-        l.Add(H("Profile: " + _engine.ProfileLabel + ""));
+        l.Add(H(ModeForText(name)));
         foreach (var (m, sub) in new[]
         {
             (SC2Switcher.Mode.Xbox, "Works with almost every PC game"),
@@ -210,7 +219,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             (SC2Switcher.Mode.KeyboardMouse, "Each game gets its own keys"),
             (SC2Switcher.Mode.Off, "Windows and Steam see it as normal"),
         })
-            l.Add(new Row { Glyph = ModeGlyph(m), TextGlyph = IsTextGlyph(m), Title = ModeName(m), Sub = sub, Mode = m, Run = () => { _engine.SetMode(m); Rebuild(); } });
+            l.Add(new Row { Glyph = ModeGlyph(m), TextGlyph = IsTextGlyph(m), Title = ModeName(m), Sub = sub, Mode = m, Run = () => { _engine.SetMode(m, name); Rebuild(); } });
         return l;
     }
 
@@ -700,7 +709,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     {
         _page = p; _armed = null; _list.Reset();
         _rows = Build(); _lastBuild = Environment.TickCount64;
-        _sel = keep ? Math.Clamp(_sel, 0, Math.Max(0, _rows.Count - 1)) : FirstSel(p == "perf" ? _rows.FindIndex(r => r.Picked) : p == "modes" ? _rows.FindIndex(r => r.Mode == _engine.Mode) : p == "main" ? 0 : 1);
+        _sel = keep ? Math.Clamp(_sel, 0, Math.Max(0, _rows.Count - 1)) : FirstSel(p == "perf" ? _rows.FindIndex(r => r.Picked) : p == "modes" ? _rows.FindIndex(r => r.Mode == _engine.PickedMode) : p == "main" ? 0 : 1);
         Dirty();
     }
 
@@ -903,7 +912,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
                 Title = armed ? $"Press {Kit.Say("A")} again to {it.Title.ToLowerInvariant()}" : more ? it.Title[..^2] : it.Title,
                 Sub = it.SubF?.Invoke() ?? it.Sub, End = more ? "\uE76C" : null,
             };
-            if (it.Picked || it.Mode != null && it.Mode == _engine.Mode) r.End = "\uE73E";
+            if (it.Picked || it.Mode != null && it.Mode == _engine.PickedMode) r.End = "\uE73E";
             if (it.Chip is "ON" or "OFF") r.On = it.Chip == "ON";
             else if (it.Chip != null) r.Value = it.Chip == "CONNECTED" ? "Connected" : it.Chip;
             if (it.Level != null) { r.Level = it.Level(); if (!it.Card) { r.Value = r.Sub; r.Sub = ""; } }

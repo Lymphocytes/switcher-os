@@ -329,7 +329,7 @@ internal sealed class TrayApp : ApplicationContext
         var shell = new ToolStripMenuItem("Use as Windows shell (Home replaces taskbar && Start)", null, (_, _) => SetShellMode(!_engine.Config.ShellMode));
         m.Items.Add(shell);
         m.Items.Add(new ToolStripSeparator());
-        foreach (var mode in Enum.GetValues<Mode>())
+        foreach (var mode in new[] { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off })
         {
             var mm = mode;
             var item = new ToolStripMenuItem(ModeName(mode), null, (_, _) => _engine.SetMode(mm)) { Tag = mode };
@@ -343,7 +343,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             shell.Checked = _engine.Config.ShellMode;
             foreach (ToolStripItem i in m.Items)
-                if (i is ToolStripMenuItem t && t.Tag is Mode md) t.Checked = md == _engine.Mode;
+                if (i is ToolStripMenuItem t && t.Tag is Mode md) t.Checked = md == _engine.PickedMode;
         };
         return m;
     }
