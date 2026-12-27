@@ -134,7 +134,7 @@ namespace SC2Switcher.Controller
         public ushort Rumbling;
         public void Send(TritonState s) { LastStateUtc = DateTime.UtcNow; StateReceived(this, s); }
         public void Unplug() => Lost(this);
-        public void Start() { } public void RestoreLizard() { } public bool PowerOff() => true; public void Rumble(ushort l, ushort r) => Rumbling = l;
+        public void Start() { } public void RestoreLizard() { } public bool TurnedOff; public bool PowerOff() => TurnedOff = true; public void Rumble(ushort l, ushort r) => Rumbling = l;
         public void Tick(byte side = 1, ushort onUs = 1500) { } public Task PlayStartupChimeAsync(string v = null) => Task.CompletedTask; public void Dispose() { }
     }
     class TritonDevice : FakePad { public bool IsPuck; public TritonDevice(Hid.Info i) { } public static bool IsSteamController(ushort a, ushort b) => true; public static bool IsCandidate(Hid.Info i) => true; }
