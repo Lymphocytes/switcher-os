@@ -37,7 +37,7 @@ internal static class Program
             foreach (var n in SC2Switcher.Shell.Hub.Ticker.News.Take(3)) sb.AppendLine($"  news {n}");
             foreach (var d in SC2Switcher.Shell.Hub.Downloads.Active) sb.AppendLine($"  dl {d.Name} {d.Done}/{d.Total}");
             sb.AppendLine($"  phone installed {SC2Switcher.Shell.Hub.Phone.Installed} linked {SC2Switcher.Shell.Hub.Phone.Linked}");
-            sb.AppendLine($"  music folder {SC2Switcher.Shell.Hub.Music.Folder} tracks {SC2Switcher.Shell.Hub.Music.TrackCount}");
+            sb.AppendLine($"  music folder {SC2Switcher.Shell.Hub.Music.Folder} tracks {SC2Switcher.Shell.Hub.Music.Read()}");
             File.WriteAllText(args[hti + 1], sb.ToString());
             return 0;
         }

@@ -13,6 +13,19 @@ Is("plugging in a wired controller leaves the puck alone", PadChoice.ToHide(puck
 Is("nothing new, nothing restarted", PadChoice.ToHide(pads, pads.Select(x => x.ToLower()), true).Count == 0);
 Is("turning hiding on restarts everything once", PadChoice.ToHide(pads, pads, false).Count == 2);
 
+// the music player: what comes next
+{
+    var songs = Enumerable.Range(0, 6).Select(n => "song" + n).ToList(); var r = new Random(1); var o = new SongOrder();
+    var heard = new List<string> { o.First(songs, true, r)! }; for (int n = 0; n < 200; n++) heard.Add(o.Next(songs, true, r)!);
+    Is("music: shuffle never plays a song again within three", Enumerable.Range(1, 200).All(n => heard[n] != heard[n - 1] && (n < 2 || heard[n] != heard[n - 2])) && heard.Distinct().Count() == 6);
+    Is("music: Previous goes back through what was heard", o.Previous(songs, true) == heard[^2] && o.Previous(songs, true) == heard[^3]);
+    Is("music: and Next comes forward the same way", o.Next(songs, true, r) == heard[^2] && o.Next(songs, true, r) == heard[^1]);
+    o.Clear(); o.First(songs, false, r);
+    Is("music: in order, round the end both ways", o.Previous(songs, false) == "song5" && o.Next(songs, false, r) == "song0" && o.Next(songs, false, r) == "song1");
+    var two = new List<string> { "a", "b" }; o.Clear(); var t0 = o.First(two, true, r); Is("music: two songs take turns", o.Next(two, true, r) != t0 && o.Next(two, true, r) == t0);
+    var one = new List<string> { "a" }; o.Clear(); o.First(one, true, r); Is("music: one song repeats, none is nothing", o.Next(one, true, r) == "a" && o.Previous(one, true) == "a" && o.Next(new List<string>(), true, r) == null);
+}
+
 // setup: the USB sticks as Windows PowerShell lists them (one drive comes without a list around it)
 {
     const string one = "{\"Number\":2,\"FriendlyName\":\"Kingston DataTraveler \",\"Size\":62008590336}", two = "{\"Number\":3,\"FriendlyName\":\"SanDisk Ultra\",\"Size\":30752636928}";
