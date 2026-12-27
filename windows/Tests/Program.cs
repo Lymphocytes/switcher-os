@@ -52,6 +52,16 @@ var yaml = "\x01\x02version: 2.0\nroot:\n  name: Other\n  thumb_image: other.jpg
 Is("Ubisoft: the right game's pictures", LauncherFiles.Ubisoft(yaml, "110") == ("cover.jpg", "wide.jpg") && LauncherFiles.Ubisoft(yaml, "11").Cover == "other.jpg" && LauncherFiles.Ubisoft(yaml, "5") == (null, null));
 Is("EA: the real program, not the trial", LauncherFiles.EaPrograms("<launcher uid=\"1\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]X_Trial.exe</filePath><trial>1</trial></launcher><launcher uid=\"2\"><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\X\\Install Dir]bin/X.exe</filePath><trial>0</trial></launcher>").SequenceEqual(new[] { "bin\\X.exe" }));
 
+// Bluetooth devices with the same name
+{
+    (string Id, string Name, bool On)[] d = { ("Bluetooth#Bluetoothaa:bb-11:11", "Pad", false), ("Bluetooth#Bluetoothaa:bb-22:22", "Pad", true), ("Bluetooth#Bluetoothaa:bb-33:33", "Buds", false), ("BluetoothLE#BluetoothLEaa:bb-44:44", "Buds", true),
+        ("BluetoothLE#BluetoothLEaa:bb-66:66", "Xbox", true), ("BluetoothLE#BluetoothLEaa:bb-55:55", "Xbox", true) };
+    var s = SameNameRule.Sort(d, x => x.Id, x => x.Name, x => x.On);
+    Is("bluetooth: two of the same controller are two", s.Count(x => x.Dev.Name == "Pad") == 2 && s.Count(x => x.Dev.Name == "Xbox") == 2);
+    Is("bluetooth: numbered the same way every time", s.Single(x => x.Name == "Xbox (2)").Dev.Id.EndsWith("66:66") && s.Single(x => x.Name == "Pad").Dev.Id.EndsWith("11:11"));
+    Is("bluetooth: one headset seen two ways is one, the connected way", s.Single(x => x.Dev.Name == "Buds").Dev.On);
+}
+
 // game notifications
 var seen = new Dictionary<string, LauncherFiles.Seen>();
 string? Say(string k, string v, bool ready, bool waiting = false, bool first = false) => LauncherFiles.News(seen, k, k, v, null, ready, waiting, first);

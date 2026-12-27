@@ -24,6 +24,7 @@ internal sealed partial class SettingsHub : ScreenForm
         public bool Danger;                             // press A twice
         public bool External;                           // opens a Windows page
         public bool Async;                              // Set/Choose/Run is slow: run it in the background
+        public Func<bool, (string Title, string Sub, string Yes)?>? Sure; // a toggle that asks first, given what it would become
         public string? Busy;                            // message while an Async action runs
         public bool Mark, Plain;                               // the picked one in a list
         public Hue? Hue;
@@ -235,6 +236,7 @@ internal sealed partial class SettingsHub : ScreenForm
 
     public override void Nav(NavKey k)
     {
+        if (AskNav(k)) return;
         if (_kb.IsOpen)
         {
             var r = _kb.Nav(k);
@@ -303,8 +305,12 @@ internal sealed partial class SettingsHub : ScreenForm
             if (it.Set != null && it.Get != null)
             {
                 bool to = !it.Get();
-                if (it.Async) Work(it.Busy ?? "Working…", () => { it.Set(to); return null; });
-                else { it.Set(to); Reload(); }
+                void Go()
+                {
+                    if (it.Async) Work(it.Busy ?? "Working…", () => { it.Set(to); return null; });
+                    else { it.Set(to); Reload(); }
+                }
+                if (it.Sure?.Invoke(to) is { } q) Ask(q.Title, q.Sub, q.Yes, Go); else Go();
                 return;
             }
             if (it.Choose != null && it.Options != null)
