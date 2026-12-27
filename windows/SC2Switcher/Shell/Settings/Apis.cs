@@ -104,6 +104,16 @@ internal static class NetApi
     static (List<Wifi> List, string? Error) _nets = (new(), null);
     static long _scanned = -1, _read;
 
+    /// <summary>The same network as it is now, for a page that was opened earlier.</summary>
+    public static Wifi Latest(Wifi w) => _nets.List.FirstOrDefault(n => n.Ssid == w.Ssid) ?? w;
+
+    /// <summary>After connecting, disconnecting or forgetting: who is connected and which are saved, without waiting for the next look around.</summary>
+    static void Refresh()
+    {
+        var cur = Connected().Ssid; var known = Profiles();
+        lock (_scan) _nets = (_nets.List.Select(n => n with { Connected = n.Ssid == cur, Known = known.Contains(n.Ssid) }).ToList(), _nets.Error);
+    }
+
     public static void Rescan() { lock (_scan) _scanned = -1; }
 
     /// <summary>
@@ -178,7 +188,9 @@ internal static class NetApi
         catch { }
         return any;
     }
-    public static string Connect(Wifi w, string? password)
+    public static string Connect(Wifi w, string? password) { try { return Join(w, password); } finally { Refresh(); } }
+
+    static string Join(Wifi w, string? password)
     {
         if (!w.Known)
         {
@@ -202,12 +214,13 @@ internal static class NetApi
         Sys.Run("netsh.exe", $"wlan connect name=\"{w.Ssid}\" ssid=\"{w.Ssid}\"");
         for (int i = 0; i < 15; i++) { Thread.Sleep(1000); if (Connected().Ssid == w.Ssid) return $"Connected to {w.Ssid}"; }
         if (w.Known) return $"Couldn't connect to {w.Ssid}. If its password changed, forget the network first.";
-        Forget(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
+        DropProfile(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
         return $"Couldn't connect to {w.Ssid}. Check the password and try again.";
     }
 
-    public static void Disconnect() => Sys.Run("netsh.exe", "wlan disconnect");
-    public static void Forget(string ssid) => Sys.Run("netsh.exe", $"wlan delete profile name=\"{ssid}\"");
+    public static void Disconnect() { Sys.Run("netsh.exe", "wlan disconnect"); for (int i = 0; i < 10 && Connected().Ssid != null; i++) Thread.Sleep(300); Refresh(); }
+    public static void Forget(string ssid) { DropProfile(ssid); Refresh(); }
+    static void DropProfile(string ssid) => Sys.Run("netsh.exe", $"wlan delete profile name=\"{ssid}\"");
 }
 
 // ====================================================================== radios and Bluetooth (through WinRT in PowerShell)
