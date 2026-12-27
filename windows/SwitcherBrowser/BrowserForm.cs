@@ -178,6 +178,14 @@ internal sealed class BrowserForm : Form
                     e.Response = _env!.CreateWebResourceResponse(copy, 200, "OK", "Content-Type: font/ttf\r\nCache-Control: max-age=31536000");
                     return;
                 }
+                if (u.AbsolutePath.StartsWith("/icon/"))
+                {
+                    // only for our own pages: another site could learn from it where you've been
+                    if (t.PageHost != Pages.Host) { e.Response = _env!.CreateWebResourceResponse(null, 404, "Not found", ""); return; }
+                    var (data, type) = Pages.SiteIcon(u.AbsolutePath);
+                    e.Response = _env!.CreateWebResourceResponse(new MemoryStream(data), 200, "OK", "Content-Type: " + type + "\r\nCache-Control: no-store");
+                    return;
+                }
                 var html = Pages.Render(u.AbsolutePath, this) ?? "<h1>Not found</h1>";
                 e.Response = _env!.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 return;
@@ -236,10 +244,12 @@ internal sealed class BrowserForm : Form
         {
             try
             {
+                var site = Domain(w.Source); // the page can change while its icon is on the way
                 using var s = await w.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                 if (s == null) { t.Icon = null; return; }
                 var ms = new MemoryStream(); await s.CopyToAsync(ms); ms.Position = 0;
                 t.Icon = ms.Length > 0 ? Image.FromStream(ms) : null;
+                if (t.Icon != null && !t.Music && site != Pages.Host) Store.SaveIcon(site, ms.ToArray());
                 InvalidateBar();
             }
             catch { }
@@ -535,7 +545,7 @@ internal sealed class BrowserForm : Form
             case "closetab": if (int.TryParse(m[9..], out var xi)) { var list = Real.ToList(); if (xi < list.Count) { if (list[xi] == _overviewFrom) _overviewFrom = null; CloseTab(list[xi]); } if (_tabs.Contains(t)) Refresh(); } break;
             case "newtab": CloseOverview(null); _ = NewTab(Pages.Start); break;
             case "unbookmark": if (int.TryParse(m[11..], out var bi) && bi < Store.Bookmarks.Count) { Store.Bookmarks.RemoveAt(bi); Store.SaveBookmarks(); Refresh(); } break;
-            case "clearhistory": Store.History.Clear(); Store.SaveHistorySoon(); Toast("History cleared"); Refresh(); break;
+            case "clearhistory": Store.History.Clear(); Store.SaveHistorySoon(); Store.ClearIcons(); Toast("History cleared"); Refresh(); break;
             case "openfile": if (int.TryParse(m[9..], out var oi) && oi < Downloads.Count) Shell(Downloads[oi].Path); break;
             case "showfile": if (int.TryParse(m[9..], out var si) && si < Downloads.Count) { try { Process.Start("explorer.exe", "/select,\"" + Downloads[si].Path + "\""); } catch { } } break;
             case "canceldl": if (int.TryParse(m[9..], out var ci) && ci < Downloads.Count) { try { Downloads[ci].Op?.Cancel(); } catch { } Refresh(); } break;

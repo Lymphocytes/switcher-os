@@ -77,6 +77,16 @@ internal static class Store
         SaveHistorySoon();
     }
 
+    static string IconDir => Path.Combine(Dir, "icons");
+    /// <summary>Where a site's icon is kept; null for a name that can't be a file.</summary>
+    public static string? IconFile(string domain) => domain.Length is > 0 and < 200 && domain.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-') && !domain.StartsWith('.') ? Path.Combine(IconDir, domain.ToLowerInvariant() + ".png") : null;
+    public static void SaveIcon(string domain, byte[] png)
+    {
+        if (IconFile(domain) is not { } f || png.Length is 0 or > 300_000) return;
+        try { Directory.CreateDirectory(IconDir); if (!File.Exists(f) || new FileInfo(f).Length != png.Length) File.WriteAllBytes(f, png); } catch { }
+    }
+    public static void ClearIcons() { try { if (Directory.Exists(IconDir)) Directory.Delete(IconDir, true); } catch { } }
+
     public static bool IsBookmarked(string url) => Bookmarks.Any(b => b.Url == url);
 
     public static string SearchUrl(string q) => Prefs.Search switch
