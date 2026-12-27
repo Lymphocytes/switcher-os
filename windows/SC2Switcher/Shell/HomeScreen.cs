@@ -95,14 +95,14 @@ internal sealed class HomeScreen : ScreenForm, IHome
         OpenScreen();
         WindowState = FormWindowState.Normal;
         PlaceBanner();
-        ReloadGames();
+        GamesAgain();
         Follow();
         Backdrop.Prepare(Size, _engine.Config.HomeWallpaper); // for the screens opened from here
     }
 
     public bool IsInFront => Visible && Win.GetForegroundWindow() == Handle;
 
-    protected override void OnActivated(EventArgs e) { _hasNav = true; base.OnActivated(e); _banner.Awake = true; Invalidate(); }
+    protected override void OnActivated(EventArgs e) { _hasNav = true; base.OnActivated(e); _banner.Awake = true; GamesAgain(); Invalidate(); }
     protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _hasNav = false; _banner.Awake = false; _engine.PopNav(this); Invalidate(); }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -138,7 +138,8 @@ internal sealed class HomeScreen : ScreenForm, IHome
     void FillGames()
     {
         var r = Get("Games");
-        var keep = r.Sel < r.Tiles.Count ? r.Tiles[r.Sel].Game?.Name : null;
+        static string? Of(Game? g) => g == null ? null : g.Source + "|" + g.Key;
+        var keep = r.Sel < r.Tiles.Count ? Of(r.Tiles[r.Sel].Game) : null;
         bool first = r.Tiles.All(t => t.Game == null);
         r.Tiles.Clear();
         foreach (var g in _games.Take(24))
@@ -155,14 +156,13 @@ internal sealed class HomeScreen : ScreenForm, IHome
         r.Tiles.Add(new Tile { Title = "Add from apps", Sub = "Pick something from All apps", Glyph = Theme.GlyphAdd, Hue = Hue.Green, Run = _addGameFromApps });
         r.Tiles.Add(new Tile { Title = "Add a file", Sub = "Any program or shortcut", Glyph = "\uE8E5", Hue = Hue.Amber, Run = _addGameFromFile });
         // Stay on the same game when the list is read again; after the very first load, start on the newest one.
-        int at = keep == null ? -1 : r.Tiles.FindIndex(t => t.Game?.Name == keep);
+        int at = keep == null ? -1 : r.Tiles.FindIndex(t => Of(t.Game) == keep);
         r.Sel = at >= 0 ? at : first ? 0 : Math.Clamp(r.Sel, 0, r.Tiles.Count - 1);
     }
 
     void RemoveGame(Game g)
     {
-        _engine.Config.CustomGames.RemoveAll(c => string.Equals(c.Name, g.Name, StringComparison.OrdinalIgnoreCase));
-        _engine.Config.Save();
+        GameLibrary.Remove(_engine.Config, g);
         Toast($"Removed {g.Name} from Games");
         ReloadGames();
     }
@@ -245,8 +245,20 @@ internal sealed class HomeScreen : ScreenForm, IHome
         Toast($"Unpinned {p.Name}");
     }
 
+    long _gamesAt = -10_000;
+
+    /// <summary>Home is back in front: you may have just played something, so the order and the time played are read again.
+    /// Launchers write those down when the game ends, sometimes a few seconds later.</summary>
+    void GamesAgain()
+    {
+        if (_shelves.Count == 0 || Environment.TickCount64 - _gamesAt < 1000) return;
+        ReloadGames();
+        Task.Delay(8000).ContinueWith(_ => Later(() => { if (NavOpen && Environment.TickCount64 - _gamesAt > 7000) ReloadGames(); }));
+    }
+
     void ReloadGames()
     {
+        _gamesAt = Environment.TickCount64;
         Task.Run(() => (SteamScreen.WithPlay(GameLibrary.Load(_engine.Config)), FromLaunchers())).ContinueWith(t =>
         {
             if (!t.IsCompletedSuccessfully || IsDisposed) return;
@@ -362,7 +374,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
     int _fade;                          // counts the changes, so each fade is its own movement
     readonly System.Windows.Forms.Timer _settle = new() { Interval = 90 };
 
-    string WantKey => CurTile?.Game is { } g && (g.HeroPath != null || g.ImagePath != null) ? "game " + g.Name : "wall " + Wallpaper.Resolve(_engine.Config.HomeWallpaper);
+    string WantKey => CurTile?.Game is { } g && (g.HeroPath != null || g.ImagePath != null) ? "game " + g.Source + g.Key : "wall " + Wallpaper.Resolve(_engine.Config.HomeWallpaper);
 
     /// <summary>After the selection moved: bring in its picture once it stays put for a moment.</summary>
     void Follow()

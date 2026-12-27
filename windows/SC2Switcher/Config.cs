@@ -186,6 +186,8 @@ public sealed class CustomGame
     public string Path { get; set; } = "";
     public string Arguments { get; set; } = "";
     public string? Image { get; set; }
+    /// <summary>When it was added (unix time), so it shows up among the newest on Home.</summary>
+    public long Added { get; set; }
 }
 
 public sealed class PinnedApp
@@ -197,6 +199,8 @@ public sealed class PinnedApp
 public sealed class Config
 {
     public List<CustomGame> CustomGames { get; set; } = new();
+    /// <summary>When a game was last started from here (unix time), by "launcher|its key". Most launchers don't say it themselves.</summary>
+    public Dictionary<string, long> GamePlays { get; set; } = new();
     public bool ScanSteamLibrary { get; set; } = true;
     public bool ScanEpicLibrary { get; set; } = true;
     public bool ShowMenuOnStart { get; set; } = true;

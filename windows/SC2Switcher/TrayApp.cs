@@ -39,7 +39,7 @@ internal sealed class TrayApp : ApplicationContext
         new ThemePicker(_engine);
 
         _menu = new OverlayMenu(_engine, ShowHome, OpenSettings, ExitApp, () => _tasks!.Open());
-        _library = new LibraryForm(_engine, AddGame);
+        _library = new LibraryForm(_engine, AddGameFromFile);
         _settings = new ProfilesScreen(_engine);
         _tasks = new TaskManagerScreen(_engine);
         SC2Switcher.Shell.ControllerKeyboard.Instance = new SC2Switcher.Shell.ControllerKeyboard(_engine);
@@ -261,11 +261,14 @@ internal sealed class TrayApp : ApplicationContext
     void AddCustomGame(string name, string path, string? image)
     {
         var list = _engine.Config.CustomGames;
-        if (!list.Any(g => string.Equals(g.Path, path, StringComparison.OrdinalIgnoreCase)))
-            list.Add(new CustomGame { Name = name, Path = path, Image = image });
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var had = list.FirstOrDefault(g => string.Equals(g.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (had != null) had.Added = now; // back among the newest on Home
+        else list.Add(new CustomGame { Name = name, Path = path, Image = image, Added = now });
         _engine.Config.Save();
         Home.GamesChanged();
-        Home.ShowToast($"Added {name} to Games");
+        var said = had != null ? $"{had.Name} is already in Games" : $"Added {name} to Games";
+        if (_library.Visible) { _library.Reload(); _library.Say(said); } else Home.ShowToast(said);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder sb, int max);
@@ -369,16 +372,6 @@ internal sealed class TrayApp : ApplicationContext
     void OpenLibrary() => _library.Open();
 
     void OpenSettings() => _settings.Open();
-
-    void AddGame()
-    {
-        _files.OpenPicker("Add a game", new[] { ".exe", ".lnk", ".url" }, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), f =>
-        {
-            _engine.Config.CustomGames.Add(new CustomGame { Name = Path.GetFileNameWithoutExtension(f), Path = f });
-            _engine.Config.Save();
-            if (_library.Visible) _library.Reload();
-        });
-    }
 
     void ExitApp()
     {

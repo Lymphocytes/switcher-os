@@ -212,6 +212,7 @@ internal sealed class ControlsScreen : ScreenForm
         Invalidate();
         try { game.Launch(); } catch (Exception ex) { Program.Trace("loading: launch failed " + ex.Message); }
         Program.Trace("loading: " + game.Name);
+        GameLibrary.Played(_engine.Config, game);
         _loadTimer ??= new System.Windows.Forms.Timer { Interval = 480 }; // looks for the game about twice a second
         _loadTimer.Tick -= LoadTick; _loadTimer.Tick += LoadTick;
         _loadTimer.Start();
