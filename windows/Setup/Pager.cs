@@ -84,6 +84,17 @@ sealed class Pager : Form
     /// <summary>"Report a problem": there on every page (X on a controller, F1 on a keyboard, or a click on its hint).</summary>
     public Action? Report;
     public Screen Now => _s;
+    /// <summary>True while setup is changing things: closing the window then asks first.</summary>
+    public Func<bool>? Busy;
+    bool _leaving;
+    /// <summary>Closes the window without asking.</summary>
+    public void Leave() { _leaving = true; Close(); }
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_leaving && e.CloseReason == CloseReason.UserClosing && Busy?.Invoke() == true)
+            e.Cancel = MessageBox.Show(this, "Setup is still working. If you close it now, things are left half done.\n\nClose it anyway?", "Switcher OS Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes;
+        base.OnFormClosing(e);
+    }
     RectangleF _reportHint;
     public void Redraw() { if (IsHandleCreated) BeginInvoke(Invalidate); }
 

@@ -121,7 +121,25 @@ sealed class Installer
     public static string RealConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SC2Switcher");
     public string ConfigDir = RealConfigDir;
     public Installer(Action<string> say) { _say = say; }
-    public void Say(string s) { _say(s); try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
+    public void Say(string s) { _say(s); ToFile(s); }
+    void ToFile(string s) { try { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root, "setup.log"), $"{DateTime.Now:s} {s}\r\n"); } catch { } }
+
+    bool _wasRunning;
+    /// <summary>Setup stopped half-way: the reason goes into setup.log, where the help page sends people, and a switcher that was running comes back.</summary>
+    public void Stopped(Exception e)
+    {
+        ToFile("Stopped: " + e.Message);
+        if (!_wasRunning) return;
+        try { StartNow(); } catch { }
+    }
+
+    // A PC set up from the stick that didn't get through its first start: setup offers to finish it, with the choices that belong to such a PC.
+    static string UnfinishedFile => Path.Combine(Program.Dest, "first-start-unfinished.txt");
+    public static bool Unfinished
+    {
+        get { try { return File.Exists(UnfinishedFile); } catch { return false; } }
+        set { try { if (value) { Directory.CreateDirectory(Program.Dest); File.WriteAllText(UnfinishedFile, "Open SwitcherOS-Setup.exe to finish setting up this PC."); } else File.Delete(UnfinishedFile); } catch { } }
+    }
 
 
     /// <summary>What went wrong without stopping setup, in words for the last page. Everything is in the log too.</summary>
@@ -148,6 +166,7 @@ sealed class Installer
 
     public void StopSwitcher()
     {
+        try { var on = Process.GetProcessesByName("SC2Switcher"); _wasRunning = on.Length > 0; foreach (var p in on) p.Dispose(); } catch { }
         try { using var e = EventWaitHandle.OpenExisting(@"Global\SC2Switcher.WatcherStop"); e.Set(); } catch { }
         Thread.Sleep(800);
         // The starter (SwitcherSignal.exe shell) goes first: it would otherwise start the switcher again, or bring the desktop back, halfway through.
