@@ -37,7 +37,7 @@ internal sealed class ControllerFix
     public bool? HideFromSteam;
     public bool? XInput;
 
-    public static string Folder => Path.Combine(Config.Dir, "fixes");
+    public static string Folder { get; set; } = Path.Combine(Config.Dir, "fixes");
     static string UndoFile => Path.Combine(Folder, "undo.json");
 
     /// <summary>Reads and checks a fix file. Null and a reason when it isn't one we accept.</summary>
@@ -163,30 +163,49 @@ internal sealed class ControllerFix
         public bool HadButtons { get; set; }
         public bool? OldHide { get; set; }
         public bool? OldXInput { get; set; }
+        /// <summary>Not kept yet. If the switcher closes now, it goes back at the next start.</summary>
+        public bool Trying { get; set; }
+        /// <summary>The fix that was on before this one, and the settings as it had them.</summary>
+        public Earlier? Before { get; set; }
     }
 
-    public static bool CanUndo => System.IO.File.Exists(UndoFile);
-    public static string? UndoName { get { try { return JsonSerializer.Deserialize<Undo>(System.IO.File.ReadAllText(UndoFile))?.Name; } catch { return null; } } }
+    sealed class Earlier
+    {
+        public Undo Fix { get; set; } = new();
+        public Dictionary<string, string>? Buttons { get; set; }
+        public bool Hide { get; set; }
+        public bool XInput { get; set; }
+    }
 
-    /// <summary>Saves what it will change, then changes it. Only one fix is on at a time: an earlier one is undone first.</summary>
+    static Undo? ReadUndo() { try { return JsonSerializer.Deserialize<Undo>(System.IO.File.ReadAllText(UndoFile)); } catch { return null; } }
+    static void WriteUndo(Undo u) { Directory.CreateDirectory(Folder); System.IO.File.WriteAllText(UndoFile, JsonSerializer.Serialize(u)); }
+
+    public static bool CanUndo => System.IO.File.Exists(UndoFile);
+    public static string? UndoName => ReadUndo()?.Name;
+
+    /// <summary>Saves what it will change, then changes it. Only one fix is on at a time: an earlier one is undone first, and comes back if this one is undone.</summary>
     public void Apply(Engine engine)
     {
-        if (CanUndo) UndoLast(engine);
         var c = engine.Config;
+        Earlier? before = null;
+        if (ReadUndo() is { } on)
+        {
+            before = new Earlier { Fix = on, Buttons = on.Controller != null && c.PadMaps.TryGetValue(on.Controller, out var had) ? new(had) : null, Hide = c.CutOffSteam, XInput = c.XboxThroughXInput };
+            Revert(engine, on);
+        }
         bool model = Buttons != null || Deadzones != null || Ranges != null;
-        var u = new Undo { Name = Name, Controller = model ? Controller : null };
+        var u = new Undo { Name = Name, Controller = model ? Controller : null, Trying = true, Before = before };
         if (model) { u.HadButtons = c.PadMaps.TryGetValue(Controller, out var old); u.OldButtons = old == null ? null : new(old); }
         if (HideFromSteam != null) u.OldHide = c.CutOffSteam;
         if (XInput != null) u.OldXInput = c.XboxThroughXInput;
-        Directory.CreateDirectory(Folder);
-        System.IO.File.WriteAllText(UndoFile, JsonSerializer.Serialize(u));
+        WriteUndo(u);
         if (model)
         {
             // The model's entry: its buttons (from the fix, else the ones set up before), then dead zones and ranges as "dz.LS", "range.LX".
-            c.PadMaps.TryGetValue(Controller, out var before);
+            c.PadMaps.TryGetValue(Controller, out var saved);
             var m = new Dictionary<string, string>();
-            foreach (var (k, v) in Buttons ?? before?.Where(x => !x.Key.Contains('.')).ToDictionary(x => x.Key, x => x.Value) ?? new()) m[k] = v;
-            if (before != null) foreach (var (k, v) in before.Where(x => x.Key.Contains('.'))) m[k] = v;
+            foreach (var (k, v) in Buttons ?? saved?.Where(x => !x.Key.Contains('.')).ToDictionary(x => x.Key, x => x.Value) ?? new()) m[k] = v;
+            if (saved != null) foreach (var (k, v) in saved.Where(x => x.Key.Contains('.'))) m[k] = v;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             foreach (var (k, v) in Deadzones ?? new()) m["dz." + k] = v.ToString("0.000", inv);
             foreach (var (k, v) in Ranges ?? new()) m["range." + k] = v.ToString("0.000", inv);
@@ -198,24 +217,61 @@ internal sealed class ControllerFix
         if (XInput is { } x && x != c.XboxThroughXInput) engine.SetXboxThroughXInput(x);
     }
 
-    /// <summary>Puts back what the last fix changed.</summary>
+    /// <summary>"It works": the fix stays on, also after a restart.</summary>
+    public static void Keep() { if (ReadUndo() is { } u) { u.Trying = false; WriteUndo(u); } }
+
+    /// <summary>At the start: a fix that was still being tried when the switcher closed goes back.</summary>
+    public static void EndLeftTrial(Engine engine) { if (ReadUndo() is { Trying: true }) UndoLast(engine); }
+
+    /// <summary>The buttons of a model were set up again: undoing a fix from before that keeps them.</summary>
+    public static void ButtonsSetUp(string model, Dictionary<string, string> map)
+    {
+        if (ReadUndo() is not { } first) return;
+        for (var u = first; u != null; u = u.Before?.Fix)
+        {
+            if (u.Controller == model) { u.OldButtons = SetupInput.Saved(ButtonsOf(map), u.OldButtons); u.HadButtons = true; }
+            if (u.Before is { Fix.Controller: { } earlier } b && earlier == model) b.Buttons = SetupInput.Saved(ButtonsOf(map), b.Buttons);
+        }
+        WriteUndo(first);
+    }
+    static Dictionary<string, string> ButtonsOf(Dictionary<string, string> map) => map.Where(x => !x.Key.Contains('.')).ToDictionary(x => x.Key, x => x.Value);
+
+    /// <summary>Puts back what the last fix changed, and the fix that was on before it.</summary>
     public static string? UndoLast(Engine engine)
     {
-        Undo? u;
-        try { u = JsonSerializer.Deserialize<Undo>(System.IO.File.ReadAllText(UndoFile)); } catch { u = null; }
+        var u = ReadUndo();
         try { System.IO.File.Delete(UndoFile); } catch { }
         if (u == null) return null;
-        var c = engine.Config;
-        if (u.Controller != null && Model.IsMatch(u.Controller))
+        Revert(engine, u);
+        if (u.Before is { } b)
         {
-            var maps = new Dictionary<string, Dictionary<string, string>>(c.PadMaps);
-            if (u.HadButtons && u.OldButtons != null) maps[u.Controller] = u.OldButtons; else maps.Remove(u.Controller);
-            c.PadMaps = maps;
-            c.Save();
+            if (b.Fix.Controller is { } model && Model.IsMatch(model)) SetMap(engine.Config, model, b.Buttons);
+            Switches(engine, b.Hide, b.XInput);
+            b.Fix.Trying = false;
+            WriteUndo(b.Fix);
         }
-        if (u.OldHide is { } h && h != c.CutOffSteam) engine.SetCutOffSteam(h);
-        if (u.OldXInput is { } x && x != c.XboxThroughXInput) engine.SetXboxThroughXInput(x);
         Program.Trace("fix controller: undid \"" + u.Name + "\"");
         return u.Name;
+    }
+
+    static void Revert(Engine engine, Undo u)
+    {
+        if (u.Controller != null && Model.IsMatch(u.Controller)) SetMap(engine.Config, u.Controller, u.HadButtons ? u.OldButtons : null);
+        Switches(engine, u.OldHide, u.OldXInput);
+    }
+
+    static void SetMap(Config c, string model, Dictionary<string, string>? map)
+    {
+        var maps = new Dictionary<string, Dictionary<string, string>>(c.PadMaps);
+        if (map != null) maps[model] = map; else maps.Remove(model);
+        c.PadMaps = maps;
+        c.Save();
+    }
+
+    static void Switches(Engine engine, bool? hide, bool? xinput)
+    {
+        var c = engine.Config;
+        if (hide is { } h && h != c.CutOffSteam) engine.SetCutOffSteam(h);
+        if (xinput is { } x && x != c.XboxThroughXInput) engine.SetXboxThroughXInput(x);
     }
 }
