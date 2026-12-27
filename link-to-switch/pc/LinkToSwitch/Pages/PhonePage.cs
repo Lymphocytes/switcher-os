@@ -28,7 +28,7 @@ internal sealed class PhonePage : Page
         var ring = p.Facts.Str("ringer", "on");
         r.Add(new RowLook { Glyph = ring == "silent" ? "\uE74F" : "\uE767", Hue = Hue.Green, Key = "ringer", Title = "Ringer", Value = ring switch { "silent" => "Silent", "vibrate" => "Vibrate", _ => "On" } }, () => Do("ringer", new JsonObject { ["to"] = ring switch { "on" => "vibrate", "vibrate" => "silent", _ => "on" } }));
         r.Add(new RowLook { Glyph = "\uE77F", Hue = Hue.Amber, Key = "clip", Title = "Copy my clipboard to it", Sub = "What you copied on this PC" }, () => { if (Clips.Text() is { Length: > 0 } t) F.Try(() => Clips.Send(p, t), "Copied to the phone"); else F.Toast("There's no text on the clipboard"); });
-        if (Hub.Phones.Count > 1) r.Add(new RowLook { Glyph = "\uE8AB", Hue = Hue.Grey, Key = "other", Title = "Switch phones", Sub = $"{Hub.Phones.Count} are paired" }, () => F.Choose("Which phone?", "", Hub.Phones.Select(x => ("\uE8EA", x.Name + (x.On ? "" : " (not linked)"), x.On ? Hue.Green : Hue.Grey, (Action)(() => { Settings.Now.Phone = x.Device.Id; Settings.Save(); F.Follow(); }))).ToArray()));
+        if (Hub.Phones.Count > 1) r.Add(new RowLook { Glyph = "\uE8AB", Hue = Hue.Grey, Key = "other", Title = "Switch phones", Sub = $"{Hub.Phones.Count} are paired" }, () => F.Choose("Which phone?", "", Hub.Phones.Select(x => ("\uE8EA", x.Name + (x.On ? "" : " (not linked)"), x.On ? Hue.Green : Hue.Grey, (Action)(() => { Settings.Now.Phone = x.Device.Id; Settings.Save(); F.Follow(); if (!x.On) F.Toast(x.Name + " is used as soon as it's linked again"); }))).ToArray()));
     }
 
     public override void Draw(Graphics g, float u, RectangleF a)

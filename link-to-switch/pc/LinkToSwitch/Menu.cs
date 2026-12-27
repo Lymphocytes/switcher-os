@@ -42,8 +42,9 @@ internal sealed class MenuTalk
     {
         Interlocked.Increment(ref Open);
         void Mark() { Later(); }
+        void Front(IntPtr window) => Out(new() { ["front"] = window.ToInt64() });
         void Paired(Device d) { if (_page != "pair") return; Say("Paired with " + d.Name); Out(new() { ["goto"] = "main" }); }
-        Program.Ui(() => { Hub.Changed += Mark; Hub.Say += Say; Hub.Paired += Paired; });
+        Program.Ui(() => { Hub.Changed += Mark; Hub.Say += Say; Hub.Paired += Paired; Hub.Front += Front; });
         try
         {
             using var r = new StreamReader(_p, new UTF8Encoding(false), false, 4096, true);
@@ -54,7 +55,7 @@ internal sealed class MenuTalk
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or System.Text.Json.JsonException) { }
-        finally { Interlocked.Decrement(ref Open); _gone = true; Program.Ui(() => { Hub.Changed -= Mark; Hub.Say -= Say; Hub.Paired -= Paired; Hear(null); Page(""); }); try { _p.Dispose(); } catch { } }
+        finally { Interlocked.Decrement(ref Open); _gone = true; Program.Ui(() => { Hub.Changed -= Mark; Hub.Say -= Say; Hub.Paired -= Paired; Hub.Front -= Front; Hear(null); Page(""); }); try { _p.Dispose(); } catch { } }
     }
     void Out(JsonObject o)
     {
@@ -395,7 +396,7 @@ internal sealed class MenuTalk
 
     void PhoneList()
     {
-        foreach (var p in Hub.Phones) Add(new MRow { Id = p.Device.Id, Glyph = "\uE8EA", Hue = p.On ? "Green" : "Grey", Title = p.Name, Sub = p.On ? "Linked" : "Not linked, last seen " + Ago(p.Device.LastSeen.ToLocalTime()), End = ReferenceEquals(p, Hub.Phone) ? "In use" : "", AL = "Use this one", A = () => { Settings.Now.Phone = p.Device.Id; Settings.Save(); Tray.Main?.Follow(); } });
+        foreach (var p in Hub.Phones) Add(new MRow { Id = p.Device.Id, Glyph = "\uE8EA", Hue = p.On ? "Green" : "Grey", Title = p.Name, Sub = p.On ? "Linked" : "Not linked, last seen " + Ago(p.Device.LastSeen.ToLocalTime()), End = ReferenceEquals(p, Hub.Phone) ? "In use" : "", AL = "Use this one", A = () => { Settings.Now.Phone = p.Device.Id; Settings.Save(); Tray.Main?.Follow(); if (!p.On) Say(p.Name + " is used as soon as it's linked again"); } });
         Add(new MRow { Id = "add", Glyph = "\uED14", Hue = "Blue", Title = "Add a phone", Sub = "One code brings the app and pairs it", Go = "pair" });
     }
     void Options()
@@ -414,13 +415,16 @@ internal sealed class MenuTalk
     {
         if (Firewall.Allowed == false) { Add(new MRow { Id = "wall", Glyph = "\uE72E", Hue = "Red", Title = "First let phones in", Sub = "Press this and say yes to Windows. Then the code appears here", Long = true, A = Wall }); return; }
         if (Addresses.Local().Count == 0) { Add(Inf("net", "This PC isn't on a network", "Connect it to the same Wi-Fi as the phone")); return; }
+        // the code stays good for as long as this page is open
+        if (!_fresh) { _fresh = true; Task.Delay(60_000).ContinueWith(_ => Program.Ui(() => { _fresh = false; if (_page == "pair") Send(false); })); }
         var url = Hub.Code().Url(Hub.PageUrl); if (url != _qrFor) { _qr = Code(url); _qrFor = url; }
         Add(new MRow { Id = "qr", Title = "", Info = true, Pic = _qr, PicH = 450 });
         Add(Inf("how", "Point the phone's camera at the code", "It brings the app and pairs it. Already have the app? Tap Scan the code in it."));
+        Add(Inf("num", "No camera? Use the numbers", "In the app, choose Pair without the camera. Both screens then show the same six numbers."));
         if (Hub.OwnPage) Add(Inf("type", "Or type this in the phone's browser", Hub.PageUrl.TrimEnd('/')[7..]));
         if (Addresses.HasVpn()) Add(Inf("vpn", "A VPN is on", "If the phone can't find this PC, allow local network access in the VPN's settings, or pause it."));
     }
-    Bitmap? _qr; string _qrFor = "";
+    Bitmap? _qr; string _qrFor = ""; bool _fresh;
     static Bitmap Code(string url)
     {
         using var q = new QRCoder.QRCodeGenerator().CreateQrCode(url, QRCoder.QRCodeGenerator.ECCLevel.L, true); var m = q.ModuleMatrix; int n = m.Count, k = Math.Max(1, 880 / n); var b = new Bitmap(n * k, n * k);

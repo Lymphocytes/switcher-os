@@ -71,6 +71,9 @@ internal static class Hub
     public static event Action<bool>? AppDownload;
     public static event Action<Phone>? Hey;
     public static event Action<Phone, JsonObject>? Other;
+    /// <summary>This program's window has a question, so a menu that's open makes way for it.</summary>
+    public static event Action<IntPtr>? Front;
+    public static void ToFront(IntPtr window) => Front?.Invoke(window);
     public static void Touch() => Changed?.Invoke();
     public static void Tell(string s) => Say?.Invoke(s);
 
@@ -189,7 +192,7 @@ internal static class Hub
     }
 
     public static void TellLook() { foreach (var p in Phones) p.Send("look", ("name", Looks.WireName), ("colors", Looks.WireColors)); }
-    public static void Forget(Phone p) { var id = p.Device.Id; Phones.Remove(p); Task.Run(() => Host.Forget(id)); Touch(); }
+    public static void Forget(Phone p) { var id = p.Device.Id; if (p.S is { } s) Left(s); Phones.Remove(p); Task.Run(() => Host.Forget(id)); Touch(); }
 
     // ------------------------------------------------------------------ files
 
