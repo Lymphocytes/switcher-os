@@ -50,7 +50,7 @@ internal static class Sounds
     /// <summary>The phone turned its microphone or listening on or off, or picked where the PC's sound goes.</summary>
     public static void Got(Phone p, JsonObject m)
     {
-        if (m.Str("t") == "output") { if (Settings.Now.PhonesControl) Output(m.Str("id")); return; }
+        if (m.Str("t") == "output") { if (Settings.Now.PhonesControl) Output(m.Str("id")); else Input_.Refused(p); return; }
         var e = All.FirstOrDefault(x => x.P == p); if (e == null) return; e.Hear = m.Flag("hear"); bool was = e.Mic; e.Mic = m.Flag("mic"); if (!e.Mic) { e.Voice.Clear(); e.Level = 0; e.In = 0; }
         if (was != e.Mic) Hub.Tell(p.Name + (e.Mic ? " joined the voice chat" : " left the voice chat")); Again();
     }

@@ -90,7 +90,7 @@ internal static class Hub
 
     public static void Start(int port)
     {
-        Firewall.Read(); _dev = new Devices(Path.Combine(Program.Folder, "link"), Lock, Unlock);
+        Task.Run(Tidy); Firewall.Read(); _dev = new Devices(Path.Combine(Program.Folder, "link"), Lock, Unlock);
         Addresses.Closed = Addresses.Only == null && (Firewall.Allowed == false || _dev.All.Count == 0); // nothing on the network before there is a phone, or one is being added
         foreach (var d in _dev.All) Phones.Add(new Phone(d));
         Open(port);
@@ -255,13 +255,21 @@ internal static class Hub
         }
         finally { if (part != null) try { File.Delete(part); } catch { } Program.Ui(Touch); }
     }
+    /// <summary>Throws away files that were still arriving when the program or the PC stopped.</summary>
+    static void Tidy()
+    {
+        foreach (var dir in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Link to Switch"), Settings.Now.Files })
+            try { if (Directory.Exists(dir)) foreach (var f in Directory.GetFiles(dir, ".*.part")) if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(f)[1..], "N", out _) && File.GetLastWriteTimeUtc(f) < Started) File.Delete(f); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+    static readonly DateTime Started = DateTime.UtcNow;
     static long Room(string dir) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))!).AvailableFreeSpace; } catch { return long.MaxValue; } }
 
     /// <summary>Sends files to the phone's Downloads, one after the other.</summary>
     public static void Give(Phone p, IEnumerable<string> paths)
     {
         if (p.S is not { Alive: true } s) { Tell("The phone isn't linked right now"); return; }
-        var list = paths.Where(File.Exists).Select(x => new Moving { Name = Path.GetFileName(x), Path = x, ToPhone = true, Size = new FileInfo(x).Length }).ToList();
+        var all = paths.ToList(); int left = all.Count(Directory.Exists); var list = all.Where(File.Exists).Select(x => new Moving { Name = Path.GetFileName(x), Path = x, ToPhone = true, Size = new FileInfo(x).Length }).ToList();
         if (list.Count == 0) { Tell("Only files can be sent, not folders"); return; }
         foreach (var f in list) Files.Insert(0, f);
         while (Files.Count > 60) Files.RemoveAt(60);
@@ -293,7 +301,8 @@ internal static class Hub
                 catch (Exception e) { f.State = 2; f.Why = why = e is TimeoutException ? "The phone didn't answer" : e.Message; }
                 Program.Ui(Touch);
             }
-            Program.Ui(() => Tell(ok == list.Count ? ok == 1 ? "Sent: " + list[0].Name : $"{ok} files sent" : ok == 0 ? "Not sent. " + why : $"{ok} of {list.Count} files sent"));
+            var skip = left > 0 ? ". Folders can't be sent" : "";
+            Program.Ui(() => Tell(ok == list.Count ? ok == 1 ? "Sent: " + list[0].Name + skip : $"{ok} files sent" + skip : ok == 0 ? "Not sent. " + why : $"{ok} of {list.Count} files sent" + skip));
         });
     }
 }
@@ -318,12 +327,12 @@ internal static class Texting
 /// <summary>The clipboard, both ways.</summary>
 internal static class Clips
 {
-    static string _last = "";
+    static string _last = ""; static long _lastAt; static uint _seen;
     public static void FromPhone(string t, Phone p)
     {
         if (t.Length == 0) return;
-        _last = t;
-        if (Put(() => Clipboard.SetText(t))) Hub.Tell("Copied from " + p.Name);
+        if (!Put(() => Clipboard.SetText(t))) return;
+        _last = t; _lastAt = Environment.TickCount64; _seen = Win.GetClipboardSequenceNumber(); Hub.Tell("Copied from " + p.Name);
     }
     public static bool Put(Action a) { for (int i = 0; i < 5; i++) try { a(); return true; } catch (System.Runtime.InteropServices.ExternalException) { Thread.Sleep(30); } return false; }
 
@@ -335,8 +344,9 @@ internal static class Clips
     public static void Changed()
     {
         if (!Settings.Now.SendClipboard || Hub.Phone is not { On: true } p) return;
-        if (Secret() || Text() is not { Length: > 0 and < 200_000 } t || t == _last) return;
-        _last = t; _ = Send(p, t);
+        uint n = Win.GetClipboardSequenceNumber(); if (n == _seen) return; // each copy once, also the same words copied again later
+        if (Secret() || Text() is not { Length: > 0 and < 200_000 } t || t == _last && Environment.TickCount64 - _lastAt < 1500) return;
+        _last = t; _lastAt = Environment.TickCount64; _seen = n; _ = Send(p, t);
     }
     public static async Task Send(Phone p, string t) { await p.Ask("clip", new JsonObject { ["text"] = t }); }
 }
