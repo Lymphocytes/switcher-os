@@ -187,7 +187,9 @@ internal sealed class BrowserMenu : LayeredWindow
 {
     public sealed record Btn(string Title, string Glyph, Hue Hue, Action Run);
 
-    const int Cols = 5;
+    /// <summary>In the corner: fewer, wider tiles that leave out what there's no room for.</summary>
+    bool Compact => Kit.Unit(_area.Size) < 0.55f * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size);
+    int Cols => Compact ? 3 : 5;
     Btn[] _items = Array.Empty<Btn>(); // the first one is the search box
     int _sel;
     string _page = "";
@@ -234,6 +236,7 @@ internal sealed class BrowserMenu : LayeredWindow
     {
         g.Clear(Color.FromArgb(242, Theme.L.Ink)); // the page still shows through a little
         Theme.Setup(g);
+        if (Compact) { PaintSmall(g); return; }
         float u = Kit.Unit(_area.Size), w = _area.Width;
         float right = Kit.Clock(g, u, w, null) - 40 * u;
         Theme.Line(g, _page.Length > 0 ? _page : "Web browser", Theme.H(72 * u), Theme.L.Text, new RectangleF(96 * u, 54 * u, right - 96 * u, 92 * u));
@@ -252,6 +255,26 @@ internal sealed class BrowserMenu : LayeredWindow
                 Theme.Line(g, _items[i].Title, Theme.T(31 * u, true), f > 0 ? Theme.L.Lit : Theme.L.Text, new RectangleF(r.X + 26 * u, r.Bottom - 66 * u, r.Width - 42 * u, 46 * u));
             }
         Kit.Prompts(g, u, 96 * u, _area.Height - 66 * u, ("A", "Select"), ("LB RB", "Switch tab"), ("B", "Close"));
+    }
+
+    void PaintSmall(Graphics g)
+    {
+        int rows = (_items.Length + 1) / 3;
+        float hu = 138 + rows * 116 + 22, u = Math.Min(_area.Width / 1133f, _area.Height / hu);
+        float x0 = (_area.Width - 1133 * u) / 2, y0 = (_area.Height - hu * u) / 2;
+        Kit.Field(g, new RectangleF(x0 + 40 * u, y0 + 30 * u, 1053 * u, 84 * u), u, "", _items[0].Title, _sel == 0 ? 1 : 0);
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 1; i < _items.Length; i++)
+            {
+                if ((i == _sel) != (pass == 1)) continue;
+                var r = new RectangleF(x0 + (40 + (i - 1) % 3 * 356) * u, y0 + (138 + (i - 1) / 3 * 116) * u, 341 * u, 102 * u);
+                if (pass > 0) r.Inflate(6 * u, 4 * u);
+                Theme.Fill(g, r, 16 * u * Theme.L.Corner, Theme.L.Tile);
+                if (pass > 0) Kit.Plate(g, r, u, _items[i].Hue);
+                float d = 42 * u, cy = r.Y + r.Height / 2;
+                Theme.Pic(g, _items[i].Glyph, d, pass > 0 ? Theme.L.Lit : Kit.OnTile(_items[i].Hue), new RectangleF(r.X + 22 * u, cy - d / 2, d, d));
+                Theme.Line(g, _items[i].Title, Theme.T(29 * u, true), pass > 0 ? Theme.L.Lit : Theme.L.Text, new RectangleF(r.X + 80 * u, cy - 23 * u, r.Width - 92 * u, 46 * u));
+            }
     }
 
     /// <summary>For previews: the menu over a picture, without showing anything on screen.</summary>

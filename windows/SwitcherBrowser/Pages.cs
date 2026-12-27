@@ -53,9 +53,15 @@ internal static class Pages
     /// <summary>"96u" is 96 units of a 1920 wide screen, whatever the page zoom.</summary>
     static string Units(string s) => Regex.Replace(s, @"(-?\d+(?:\.\d+)?)u\b", "calc(var(--u)*$1)");
 
+    /// <summary>The smallest size of the bar and the pages, next to their full-screen size.</summary>
+    public const float Small = 0.55f;
+
+    static int _dpi = 96;
     static string Css()
     {
         var L = Theme.L; float t = L.TextScale, c = L.Corner;
+        float least = Small * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size) * 96 / _dpi; // in the corner things shrink less than the window
+        string px(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
         string font(string f) => f == "SW Icons Fill" ? "icons-fill" : f == "SW Icons Regular" ? "icons-regular" : f == "SW Icons Light" ? "icons-light" : f == "SW Icons Bold" ? "icons-bold"
             : f switch { "SW Head" => "head", "SW Green" => "green", "SW Midnight" => "midnight", "SW Slate" => "slate", "SW Red" => "red", _ => "main" };
         string text = font(L.TextFont), head = font(L.HeadFont);
@@ -68,7 +74,7 @@ internal static class Pages
 <style>
  @font-face{font-family:T;src:url(/font/{{text}}-r.ttf)} @font-face{font-family:T;font-weight:700;src:url(/font/{{text}}-b.ttf)}
  @font-face{font-family:D;font-weight:700;src:url(/font/{{head}}-b.ttf)} @font-face{font-family:I;src:url(/font/{{font(L.IconFont)}}.ttf)}
- :root{color-scheme:dark;--u:calc(100vw/1920)} *{box-sizing:border-box;outline:none}
+ :root{color-scheme:dark;--u:max(calc(100vw/1920),min({{px(least)}},calc(100vw/1150)))} *{box-sizing:border-box;outline:none}
  ::-webkit-scrollbar{display:none}
  body{margin:0;padding:52u 96u 150u;min-height:100vh;color:{{Hex(L.Text)}};font:{{28 * t}}u T,sans-serif;background:radial-gradient(120vw 80vh at 20% -10%,{{Hex(L.Well)}},{{Hex(L.Ink)}} 60%) fixed {{Hex(L.Ink)}}}
  h1{font:700 {{72 * L.HeadScale}}u/92u D,sans-serif;margin:0 0 24u} h2{font:700 {{38 * L.HeadScale}}u/48u D,sans-serif;margin:44u 0 20u}
@@ -96,6 +102,7 @@ internal static class Pages
  .empty{color:{{Hex(L.Mist)}};font-size:{{32 * t}}u;padding:30u 0;max-width:1300u}
  .set{display:flex;align-items:center;justify-content:space-between;gap:40u;max-width:1728u;min-height:104u;font-size:{{31 * t}}u;font-weight:700} .set small{display:block;font-weight:400;font-size:{{24 * t}}u;margin-top:2u} .set>span:last-child{flex:none}
  .guide{position:fixed;left:0;right:0;bottom:0;padding:50u 94u 36u;background:linear-gradient(transparent,{{Hex(L.Ink)}} 34%);pointer-events:none;z-index:5} .guide img{display:block;height:56u}
+ @media(max-width:{{px(1920 * least - 1)}}){.grid{grid-template-columns:repeat(auto-fill,410u)} .nav,.set{flex-wrap:wrap} .set{gap:10u 40u;padding:14u 0} .set>span:last-child{flex:0 1 auto} .search{width:100%} .guide img{max-width:100%;object-fit:contain;object-position:left} }
  .start{padding-top:36u} .start h2{margin:22u 0 6u} .start .tile{height:204u}
 </style>
 <script>
@@ -114,6 +121,7 @@ internal static class Pages
     public static string? Render(string path, BrowserForm b)
     {
         path = path.Trim('/').ToLowerInvariant();
+        _dpi = b.DeviceDpi;
         return path switch
         {
             "" or "start" => StartPage(b),

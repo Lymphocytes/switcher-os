@@ -103,14 +103,17 @@ internal sealed class BrowserForm : Form
         Invalidate();
     }
 
-    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = Kit.Unit(ClientSize); if (_env != null) Relayout(); }
+    /// <summary>In the corner the bar shrinks less than the window, so you can still read it.</summary>
+    float BarScale() => Math.Max(Kit.Unit(ClientSize), Math.Min(Pages.Small * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size), ClientSize.Width / 1150f));
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); _s = BarScale(); if (_env != null) Relayout(); }
     protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); Relayout(); }
 
     // ------------------------------------------------------------------ start
 
     async Task Init()
     {
-        _s = Kit.Unit(ClientSize);
+        _s = BarScale();
         AdEngine.StartLoading();
         if (_shot == null) Import.FromBraveOnce();
         WarmPageScripts();
