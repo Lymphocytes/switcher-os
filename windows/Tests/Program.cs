@@ -129,6 +129,7 @@ Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, f
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
 Is("helper: a cancelled shutdown that closed the switcher starts it again", GoneRule.StartAgain(false, true, 1500, 9000) && GoneRule.StartAgain(false, true, -1, 60_000));
 Is("helper: Windows is still closing, or was a moment ago", !GoneRule.StartAgain(true, true, 0, 600_000) && !GoneRule.StartAgain(false, true, 500, 600_000) && !GoneRule.StartAgain(false, true, -1, 30_000));
+Is("helper: Windows gives up on closing by itself after a minute: started again, not put back", !GoneRule.PutBack(false, false, true, 62_000, 250) && !GoneRule.PutBack(false, false, true, 62_000, 1600) && GoneRule.StartAgain(false, true, 1600, 62_000));
 Is("helper: a crash or a normal exit doesn't start it again", !GoneRule.StartAgain(false, false, -1, 600_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 

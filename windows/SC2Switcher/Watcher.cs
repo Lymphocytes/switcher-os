@@ -40,7 +40,7 @@ internal static class Watcher
                 for (int i = 0; i < 20 && !MainRunning(); i++) stop.WaitOne(500);
                 continue; // if it didn't start, the next round puts Windows back
             }
-            if (!SC2Switcher.Shell.GoneRule.PutBack(false, flag, noted, now - goneSince)) { stop.WaitOne(250); continue; }
+            if (!SC2Switcher.Shell.GoneRule.PutBack(false, flag, noted, now - goneSince, endingAt < 0 ? -1 : now - endingAt)) { stop.WaitOne(250); continue; }
             SC2Switcher.Shell.SessionEnd.Note(false); // a shutdown that was cancelled
             if (SC2Switcher.Shell.WindowsParts.Pending) Program.Trace("helper: the switcher is gone and Windows isn't closing: putting Windows back");
             // The app is gone (exited, crashed or was killed). If it had hidden the taskbar for shell mode, bring it back.

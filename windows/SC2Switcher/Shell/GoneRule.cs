@@ -15,6 +15,6 @@ public static class GoneRule
 
     /// <param name="flag">Windows says the session is ending.</param>
     /// <param name="noted">The switcher noted that Windows asked it to close.</param>
-    public static bool PutBack(bool running, bool flag, bool noted, long goneMs) =>
-        !running && !flag && goneMs >= (noted ? CancelledMs : GraceMs);
+    public static bool PutBack(bool running, bool flag, bool noted, long goneMs, long calmMs = -1) =>
+        !running && !flag && goneMs >= (noted ? CancelledMs : GraceMs) && !(noted && calmMs >= 0 && calmMs < 2 * GraceMs); // starting it again goes first
 }
