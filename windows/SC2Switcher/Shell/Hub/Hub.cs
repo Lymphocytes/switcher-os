@@ -541,15 +541,16 @@ internal static class Weather
     public static string Conditions = "";
     public static string Glyph = "";
     public static string Place = "";
-    static DateTime _at = DateTime.MinValue;
+    static DateTime _next = DateTime.MinValue; static int _missed;
     static (double Lat, double Lon)? _loc;
 
     public static void Poll()
     {
-        if (DateTime.Now - _at < TimeSpan.FromMinutes(15) && Temp != null) return;
+        if (DateTime.Now < _next) return;
         var cfg = Hub.Engine?.Config;
         if (cfg != null && !cfg.HomeWeather) return;
-        _at = DateTime.Now;
+        _next = DateTime.Now.AddMinutes(Math.Min(15, 1 << Math.Min(_missed, 4))); // no answer: again in a minute, then less and less often
+        _missed++;
         try
         {
             _loc ??= Locate(cfg);
@@ -562,9 +563,10 @@ internal static class Weather
             int code = cur.GetProperty("weather_code").GetInt32();
             bool day = cur.GetProperty("is_day").GetInt32() == 1;
             (Conditions, Glyph) = Describe(code, day);
+            _next = DateTime.Now.AddMinutes(15); _missed = 0;
             Hub.Raise();
         }
-        catch (Exception e) { Program.Trace("weather: " + e.Message); _at = DateTime.Now - TimeSpan.FromMinutes(12); }
+        catch (Exception e) { Program.Trace("weather: " + e.Message); }
     }
 
     /// <summary>
@@ -616,7 +618,7 @@ internal static class Weather
         catch (Exception e) { Program.Trace("weather: location " + e.Message); return null; }
     }
 
-    public static void Relocate() { _loc = null; _at = DateTime.MinValue; Temp = null; Task.Run(Poll); }
+    public static void Relocate() { _loc = null; _next = DateTime.MinValue; _missed = 0; Temp = null; Task.Run(Poll); }
 
     static (string, string) Describe(int c, bool day) => c switch
     {
