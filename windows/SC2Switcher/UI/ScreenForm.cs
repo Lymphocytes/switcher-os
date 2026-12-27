@@ -19,6 +19,9 @@ internal abstract class ScreenForm : Form, INavigable
     public static void CloseAll() { foreach (var s in _all.Where(s => s.Visible).ToList()) s.CloseScreen(); }
     public static bool AnyOpen => _all.Any(s => s.Visible);
 
+    /// <summary>The TV was turned on, or its resolution changed: what's open fills the new screen.</summary>
+    static ScreenForm() => Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => { foreach (var s in _all.ToList()) s.Later(s.FillScreen); };
+
     protected ScreenForm(Engine engine, string title)
     {
         _engine = engine;
@@ -58,11 +61,18 @@ internal abstract class ScreenForm : Form, INavigable
         try { if (!IsDisposed && IsHandleCreated && Visible) BeginInvoke(a); } catch { }
     }
 
+    void FillScreen()
+    {
+        var b = Screen.PrimaryScreen!.Bounds;
+        if (Bounds == b) return;
+        Bounds = b; U = Kit.Unit(Size);
+        M.Clear(); Invalidate();
+    }
+
     protected void OpenScreen()
     {
         SC2Switcher.Shell.Quiet.Wake();
-        Bounds = Screen.PrimaryScreen!.Bounds;
-        U = Kit.Unit(Size);
+        FillScreen(); U = Kit.Unit(Size);
         if (!Visible) { M.Clear(); Show(); }
         SC2Switcher.Shell.Foreground.Bring(Handle);
         _engine.PushNav(this);
