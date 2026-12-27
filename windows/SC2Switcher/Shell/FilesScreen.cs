@@ -22,7 +22,7 @@ internal sealed class FilesScreen : ScreenForm
         public float Used = -1; // drives: fraction used
     }
     sealed class MenuItem { public string Title = "", Glyph = ""; public string? Sub, Value; public bool? On; public Hue Hue = Hue.Blue; public Action Run = () => { }; public bool Danger, Info; }
-    public sealed record BinEntry(string Name, string Path, long Size, string From, string When, bool IsDir);
+    public sealed record BinEntry(string Name, string Path, long Size, string From, string When, bool IsDir, DateTime Deleted);
     enum SortBy { Name, Date, Size, Type }
 
     readonly Action<string, string> _addGame;
@@ -44,7 +44,9 @@ internal sealed class FilesScreen : ScreenForm
     List<string> _clip = new(); bool _clipCut;
     List<MenuItem>? _menu; string _menuTitle = ""; int _menuSel;
     MenuItem? _armed; long _armedUntil;
-    string? _busy;
+    string? _busy;                        // the message while something goes on
+    readonly List<string> _jobs = new();  // copying, zipping and so on: their messages come back after a folder has loaded
+    string? _problem;                     // why a folder shows nothing
     FileSystemWatcher? _watch;
     int _loadGen;
 
@@ -74,10 +76,10 @@ internal sealed class FilesScreen : ScreenForm
         if (!Visible && _pickDone == null && _pickExts != null) { _pickExts = null; _pickTitle = null; }
         _places = Places();
         OpenScreen();
-        if (folder == RecycleBin) Go(RecycleBin, remember: false);
-        else if (folder != null && Directory.Exists(folder)) Go(folder, remember: false);
-        else if (folder == null && _entries.Count == 0) Go(null, remember: false);
-        else Invalidate();
+        if (folder != null && _pickTitle != null && !Directory.Exists(folder)) folder = null; // choosing a file: Home will do
+        // Asked for nothing in particular it shows where you were, read again: files come and go while it's closed.
+        if (folder == null && _search != null) { Reload(Cur?.Name); Watch(); }
+        else Go(folder ?? _path, remember: false, selectName: folder == null ? Cur?.Name : null);
     }
 
     public override void CloseScreen()
@@ -161,19 +163,30 @@ internal sealed class FilesScreen : ScreenForm
             AfterLoad(selectName);
             return;
         }
-        _busy = "Loading…";
-        Task.Run(() => path == RecycleBin ? Bin.List().Select(b => new Entry { Name = b.Name, Path = b.Path, IsDir = b.IsDir, Size = b.Size, Sub = b.When.Length > 0 ? "Deleted " + b.When : b.From }).ToList() : List(path, hidden, sort, desc)).ContinueWith(t =>
+        _busy = "Loading…"; _problem = null;
+        Task.Run(() => path == RecycleBin ? Binned(sort, desc) : List(path, hidden, sort, desc)).ContinueWith(t =>
         {
             if (gen != _loadGen || IsDisposed) return;
             BeginInvoke(() =>
             {
-                _busy = null;
-                if (t.IsFaulted) { Toast("Can't open this folder: " + t.Exception!.InnerException?.Message); _entries = new(); }
+                if (gen != _loadGen) return;
+                _busy = _jobs.LastOrDefault();
+                if (t.IsFaulted && path != RecycleBin && !Directory.Exists(path)) { Gone(path); return; }
+                if (t.IsFaulted) { _problem = t.Exception!.InnerException is UnauthorizedAccessException ? "Windows doesn't let you open this folder" : "This folder can't be read"; Toast("Can't open this folder: " + t.Exception!.InnerException?.Message); _entries = new(); }
                 else _entries = t.Result;
                 AfterLoad(selectName);
             });
         });
         Invalidate();
+    }
+
+    /// <summary>The folder that was open has been deleted, or its drive unplugged: on to the nearest one that's still there.</summary>
+    void Gone(string path)
+    {
+        var up = System.IO.Path.GetDirectoryName(path.TrimEnd('\\'));
+        while (up != null && !Directory.Exists(up)) up = System.IO.Path.GetDirectoryName(up);
+        Go(up, remember: false);
+        Toast("That folder isn't there any more");
     }
 
     void AfterLoad(string? selectName)
@@ -193,6 +206,7 @@ internal sealed class FilesScreen : ScreenForm
 
     static List<Entry> List(string path, bool hidden, SortBy sort, bool desc)
     {
+        using (var first = Directory.EnumerateFileSystemEntries(path).GetEnumerator()) first.MoveNext(); // says so when the folder is gone or not allowed; the lists below just stay empty
         var dir = new DirectoryInfo(path);
         var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
         var dirs = dir.EnumerateDirectories("*", opts).Select(d => new Entry { Name = d.Name, Path = d.FullName, IsDir = true, Modified = d.LastWriteTime, Sub = When(d.LastWriteTime) });
@@ -200,15 +214,26 @@ internal sealed class FilesScreen : ScreenForm
         return Sorted(dirs, sort, desc).Concat(Sorted(files, sort, desc)).ToList();
     }
 
+    static List<Entry> Binned(SortBy sort, bool desc, string? with = null)
+    {
+        var all = Bin.List().Where(b => with == null || b.Name.Contains(with, StringComparison.CurrentCultureIgnoreCase))
+            .Select(b => new Entry { Name = b.Name, Path = b.Path, IsDir = b.IsDir, Size = b.Size, Modified = b.Deleted, Sub = b.When.Length > 0 ? "Deleted " + b.When : b.From }).ToList();
+        return Sorted(all.Where(e => e.IsDir), sort, desc).Concat(Sorted(all.Where(e => !e.IsDir), sort, desc)).ToList();
+    }
+
     static string When(DateTime t)
     {
         int days = (DateTime.Today - t.Date).Days;
-        return days == 0 ? "Today" : days == 1 ? "Yesterday" : days is > 1 and < 7 ? t.ToString("dddd") : t.Year == DateTime.Today.Year ? t.ToString("MMMM d") : t.ToString("d MMM yyyy");
+        return days == 0 ? "Today" : days == 1 ? "Yesterday" : days is > 1 and < 7 ? t.ToString("dddd") : t.Year == DateTime.Today.Year ? t.ToString("d MMM") : t.ToString("d MMM yyyy");
     }
+
+    /// <summary>File Explorer's own order for names: "File 2" before "File 10".</summary>
+    static readonly IComparer<string> ByName = Comparer<string>.Create(StrCmpLogicalW);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
 
     static IEnumerable<Entry> Sorted(IEnumerable<Entry> e, SortBy sort, bool desc)
     {
-        var cmp = StringComparer.CurrentCultureIgnoreCase;
+        var cmp = ByName;
         IOrderedEnumerable<Entry> o = sort switch
         {
             SortBy.Date => e.OrderBy(x => x.Modified),
@@ -235,9 +260,12 @@ internal sealed class FilesScreen : ScreenForm
                 try { BeginInvoke(async () => { await Task.Delay(300); if (_search == null) { IconCache.ForgetFolder(_path ?? ""); Reload(_entries.ElementAtOrDefault(_sel)?.Name); } }); } catch { }
             };
             _watch.Created += h; _watch.Deleted += h; _watch.Changed += h; _watch.Renamed += (s, e) => h(s, e);
+            _watch.Error += (_, _) => Later(() => { if (_search == null) Reload(Cur?.Name); }); // the folder itself went away
         }
         catch { }
     }
+
+    const int MostHits = 500;
 
     void Search(string text)
     {
@@ -255,6 +283,7 @@ internal sealed class FilesScreen : ScreenForm
         bool hidden = _hidden; var sort = _sort; bool desc = _desc;
         Task.Run(() =>
         {
+            if (root == RecycleBin) return Binned(sort, desc, text);
             var opts = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
             var hits = new List<Entry>();
             foreach (var p in Directory.EnumerateFileSystemEntries(root, "*" + text + "*", opts))
@@ -263,7 +292,7 @@ internal sealed class FilesScreen : ScreenForm
                 var hit = new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" };
                 try { hit.Modified = File.GetLastWriteTime(p); if (!isDir) hit.Size = new FileInfo(p).Length; } catch { } // for Sort by
                 hits.Add(hit);
-                if (hits.Count >= 500 || gen != _loadGen) break;
+                if (hits.Count >= MostHits || gen != _loadGen) break;
             }
             return Sorted(hits.Where(h => h.IsDir), sort, desc).Concat(Sorted(hits.Where(h => !h.IsDir), sort, desc)).ToList();
         }).ContinueWith(t =>
@@ -272,7 +301,7 @@ internal sealed class FilesScreen : ScreenForm
             BeginInvoke(() =>
             {
                 if (gen != _loadGen) return; // another folder was opened meanwhile
-                _busy = null; _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
+                _busy = _jobs.LastOrDefault(); _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
                 // names repeat across folders: stay where the cursor was if that still fits, before looking for the name elsewhere
                 int at = Math.Clamp(_sel, 0, Math.Max(0, _entries.Count - 1));
                 int named = selectName == null || Cur?.Name == selectName ? -1 : _entries.FindIndex(e => e.Name.Equals(selectName, StringComparison.OrdinalIgnoreCase));
@@ -310,7 +339,7 @@ internal sealed class FilesScreen : ScreenForm
             case NavKey.Y: if (Cur is { IsPlace: false } y) { if (!_picked.Remove(y.Path)) _picked.Add(y.Path); if (_sel + 1 < n) _sel++; } break;
             case NavKey.X: ShowActions(); break;
             case NavKey.Menu: ShowViewMenu(); break;
-            case NavKey.View: AskText(_path == null ? "Search your files" : "Search in " + System.IO.Path.GetFileName(_path.TrimEnd('\\')), "", Search); break;
+            case NavKey.View: AskSearch(); break;
             case NavKey.QAM: UpFolder(); break;
             case NavKey.B: Back(); break;
         }
@@ -327,8 +356,11 @@ internal sealed class FilesScreen : ScreenForm
             case NavKey.A: var p = _places[_side]; Go(p.Path == "" ? null : p.Path); break;
             case NavKey.B: CloseScreen(); break;
             case NavKey.Menu: ShowViewMenu(); break;
+            case NavKey.View: AskSearch(); break;
         }
     }
+
+    void AskSearch() => AskText(_path == null ? "Search your files" : InBin ? "Search the Recycle Bin" : "Search in " + System.IO.Path.GetFileName(_path.TrimEnd('\\')), "", text => { _inSide = false; Search(text); });
 
     /// <summary>B: undo a selection or search, else go back to the folder you were in before, else close.
     /// Opened straight into a folder (an app or game asked for it), the first B closes it.</summary>
@@ -389,8 +421,8 @@ internal sealed class FilesScreen : ScreenForm
         var items = new List<MenuItem>();
         if (InBin)
         {
-            if (t.Count > 0) items.Add(new MenuItem { Title = "Restore", Glyph = "\uE7A7", Hue = Hue.Green, Run = () => Busy("Restoring…", () => { int n = Bin.Restore(t); return $"Restored {n} item{(n == 1 ? "" : "s")}"; }) });
-            if (t.Count > 0) items.Add(new MenuItem { Title = "Delete forever", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Deleting…", () => { int n = Bin.Delete(t); return $"Deleted {n} item{(n == 1 ? "" : "s")}"; }) });
+            if (t.Count > 0) items.Add(new MenuItem { Title = "Restore", Glyph = "\uE7A7", Hue = Hue.Green, Run = () => { _picked.Clear(); Busy("Restoring…", () => Said("Restored", Bin.Restore(t), t.Count)); } });
+            if (t.Count > 0) items.Add(new MenuItem { Title = "Delete forever", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => BinDelete(t) });
             if (_entries.Count > 0) items.Add(new MenuItem { Title = "Empty Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Emptying…", () => { Bin.Empty(); return "Recycle Bin emptied"; }) });
             if (t.Count > 0) items.Add(new MenuItem { Title = "Select all", Glyph = "\uE8B3", Hue = Hue.Blue, Run = () => { foreach (var e in _entries) _picked.Add(e.Path); } });
             _menu = items; _menuTitle = t.Count == 1 ? _entries.Find(e => e.Path == t[0])?.Name ?? "Recycle Bin" : t.Count > 1 ? $"{t.Count} items" : "Recycle Bin"; _menuSel = 0;
@@ -425,6 +457,10 @@ internal sealed class FilesScreen : ScreenForm
         if (items.Count == 0) return; // on Files' own Home there's nothing to do with a place but open it
         _menu = items; _menuTitle = label; _menuSel = 0;
     }
+
+    void BinDelete(List<string> items) { _picked.Clear(); Busy("Deleting…", () => Said("Deleted", Bin.Delete(items), items.Count)); }
+
+    static string Said(string did, int n, int of) => n == of ? $"{did} {n} item{(n == 1 ? "" : "s")}" : $"{did} {n} of {of}. Windows wouldn't let go of the rest";
 
     void ShowViewMenu()
     {
@@ -631,6 +667,7 @@ internal sealed class FilesScreen : ScreenForm
 
     void Busy(string what, Func<string> work)
     {
+        _jobs.Add(what);
         _busy = what; Invalidate();
         Interlocked.Increment(ref _working);
         Task.Run(() => { try { return work(); } finally { Interlocked.Decrement(ref _working); } }).ContinueWith(t =>
@@ -638,7 +675,7 @@ internal sealed class FilesScreen : ScreenForm
             if (IsDisposed) return;
             BeginInvoke(() =>
             {
-                _busy = null;
+                _jobs.Remove(what); _busy = _jobs.LastOrDefault();
                 Toast(t.IsFaulted ? "Couldn't finish: " + (t.Exception!.InnerException?.Message ?? "error") : t.Result);
                 if (_path != null) IconCache.ForgetFolder(_path);
                 Reload(Cur?.Name);
@@ -674,10 +711,10 @@ internal sealed class FilesScreen : ScreenForm
                 var size = items[^1];
                 Task.Run(() =>
                 {
-                    long bytes = 0; int files = 0, dirs = 0;
+                    long bytes = 0; int files = 0, dirs = 0; bool more = false;
                     var o = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = 0 };
-                    foreach (var f in d.EnumerateFileSystemInfos("*", o)) { if (f is FileInfo fi) { bytes += fi.Length; files++; } else dirs++; if (files > 300000 || !items.Contains(size)) break; }
-                    return $"{Human(bytes)}, {files:N0} files in {dirs:N0} folders";
+                    foreach (var f in d.EnumerateFileSystemInfos("*", o)) { if (f is FileInfo fi) { bytes += fi.Length; files++; } else dirs++; if (more = files >= 300000) break; }
+                    return (more ? "More than " : "") + $"{Human(bytes)}, {files:N0} files in {dirs:N0} folders";
                 }).ContinueWith(t => Later(() => { size.Sub = t.IsCompletedSuccessfully ? t.Result : "Couldn't read everything"; Invalidate(); }));
                 _menu = items; _menuTitle = title; _menuSel = 0;
             }
@@ -710,6 +747,14 @@ internal sealed class FilesScreen : ScreenForm
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (_kb.IsOpen || Asking) { base.OnKeyDown(e); return; }   // typing a name or answering a question: the shared rules (letters, Space, Backspace) apply, not Files' own keys
+        // In the Recycle Bin these would work on Windows' own files behind the items, and break Restore.
+        if (InBin && (e.KeyCode == Keys.F2 || e.Control && e.KeyCode is Keys.C or Keys.X or Keys.V)) return;
+        if (InBin && e.KeyCode == Keys.Delete)
+        {
+            var t = Targets();
+            if (t.Count > 0) Ask(t.Count == 1 ? "Delete it forever?" : $"Delete {t.Count} items forever?", "This can't be undone", "Delete forever", () => BinDelete(t));
+            return;
+        }
         if (e.Control && e.KeyCode == Keys.C && !_kb.IsOpen) { SetClip(Targets(), false); return; }
         if (e.Control && e.KeyCode == Keys.X && !_kb.IsOpen) { SetClip(Targets(), true); return; }
         if (e.Control && e.KeyCode == Keys.V && !_kb.IsOpen && _path != null) { Paste(); return; }
@@ -836,7 +881,7 @@ internal sealed class FilesScreen : ScreenForm
         var title = _search != null ? $"Results for {_search}" : InBin ? "Recycle Bin" : _path == null ? "Home" : System.IO.Path.GetFileName(_path.TrimEnd('\\')) is { Length: > 0 } n ? n : _path;
         var hf = Theme.H(46 * u); float tw = Math.Min(Theme.Width(g, title, hf) + 4 * u, w * 0.6f);
         Theme.Line(g, title, hf, Theme.L.Text, new RectangleF(x, 176 * u, tw, 58 * u));
-        string note = _busy ?? (_picked.Count > 0 ? $"{_picked.Count} selected" : _path == null ? "" : $"{_entries.Count} item{(_entries.Count == 1 ? "" : "s")}");
+        string note = _busy ?? (_picked.Count > 0 ? $"{_picked.Count} selected" : _path == null && _search == null ? "" : _search != null && !InBin && _entries.Count >= MostHits ? $"The first {MostHits} found. Search for more of the name to see the rest" : $"{_entries.Count} item{(_entries.Count == 1 ? "" : "s")}");
         if (_busy == null && _clip.Count > 0) note += (note.Length > 0 ? ", " : "") + $"{_clip.Count} {(_clipCut ? "cut" : "copied")} and ready to paste";
         Theme.Line(g, note, Theme.T(27 * u), Theme.L.Mist, new RectangleF(x + tw + 24 * u, 182 * u, w - tw - 24 * u, 52 * u));
 
@@ -847,7 +892,7 @@ internal sealed class FilesScreen : ScreenForm
         {
             _hits.Clear();
             var area = new RectangleF(x, 256 * u, w, Height - 480 * u);
-            if (_busy != null) Kit.Loading(g, u, area, _busy, M); else Kit.Empty(g, u, area, _search != null ? "Nothing found" : InBin ? "The Recycle Bin is empty" : "This folder is empty");
+            if (_busy != null) Kit.Loading(g, u, area, _busy, M); else Kit.Empty(g, u, area, _search != null ? "Nothing found" : InBin ? "The Recycle Bin is empty" : _problem ?? "This folder is empty");
         }
 
         if (!_kb.IsOpen)
@@ -926,32 +971,41 @@ internal static class Bin
             string from = ""; try { from = f.GetDetailsOf(it, 1); } catch { }
             string when = ""; try { when = f.GetDetailsOf(it, 2); } catch { }
             bool dir = false; try { dir = it.IsFolder; } catch { }
-            list.Add(new FilesScreen.BinEntry(name, path, size, from, when, dir));
+            DateTime deleted = default; try { if (it.ExtendedProperty("System.Recycle.DateDeleted") is DateTime d) deleted = d; } catch { }
+            list.Add(new FilesScreen.BinEntry(name, path, size, from, when, dir, deleted));
         }
         return list;
     });
 
-    static int Each(List<string> paths, string verb) => Sta(() =>
+    /// <summary>Puts items back where they came from; returns how many are really out of the bin.</summary>
+    public static int Restore(List<string> paths) => Sta(() =>
     {
-        int n = 0;
         dynamic f = Folder();
         var want = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
         var hits = new List<dynamic>();
         foreach (dynamic it in f.Items()) if (want.Contains((string)it.Path)) hits.Add(it);
         foreach (var it in hits)
         {
+            bool done = false;
             foreach (dynamic v in it.Verbs())
             {
                 string vn = ((string)v.Name).Replace("&", "");
-                if (verb == "restore" ? vn.StartsWith("Restore", StringComparison.OrdinalIgnoreCase) || vn.StartsWith("Undelete", StringComparison.OrdinalIgnoreCase)
-                                      : vn.Equals("Delete", StringComparison.OrdinalIgnoreCase))
-                { v.DoIt(); n++; break; }
+                if (vn.StartsWith("Restore", StringComparison.OrdinalIgnoreCase) || vn.StartsWith("Undelete", StringComparison.OrdinalIgnoreCase)) { v.DoIt(); done = true; break; }
             }
+            if (!done) it.InvokeVerb("undelete"); // the verb's own name, the same in every language
         }
-        return n;
+        return paths.Count(p => !File.Exists(p) && !Directory.Exists(p));
     });
 
-    public static int Restore(List<string> paths) => Each(paths, "restore");
+    /// <summary>Read-only files can't be deleted until they aren't.</summary>
+    static void Unlock(string path)
+    {
+        void One(FileSystemInfo f) { if ((f.Attributes & FileAttributes.ReadOnly) != 0) f.Attributes &= ~FileAttributes.ReadOnly; }
+        if (!Directory.Exists(path)) { One(new FileInfo(path)); return; }
+        var d = new DirectoryInfo(path); One(d);
+        if ((d.Attributes & FileAttributes.ReparsePoint) != 0) return; // a link: what it points to isn't being deleted
+        foreach (var f in d.EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })) One(f);
+    }
 
     /// <summary>Permanently removes items that are already in the Recycle Bin (their files live under $Recycle.Bin).</summary>
     public static int Delete(List<string> paths)
@@ -961,6 +1015,7 @@ internal static class Bin
         {
             try
             {
+                Unlock(p);
                 if (Directory.Exists(p)) Directory.Delete(p, true); else File.Delete(p);
                 // the matching $I info file
                 var dir = System.IO.Path.GetDirectoryName(p); var nm = System.IO.Path.GetFileName(p);
