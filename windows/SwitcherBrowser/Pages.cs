@@ -210,6 +210,31 @@ internal static class Pages
         return Page("History", sb.Append("</div>").Append(Guide(ListGuide)).ToString());
     }
 
+    /// <summary>Keeps the Downloads page up to date in place, so the button you picked stays picked.</summary>
+    const string Follow = """
+<script>
+ async function follow(){
+  let more=true;
+  try{
+   const n=new DOMParser().parseFromString(await (await fetch(location.href,{cache:'no-store'})).text(),'text/html');
+   const list=document.querySelector('.list'), fresh=[...n.querySelectorAll('.list>.row')], old=[...list.querySelectorAll('.row')], add=fresh.length-old.length;
+   if(add<0||!old.length){location.reload();return}
+   for(let i=add-1;i>=0;i--)list.insertAdjacentHTML('afterbegin',fresh[i].outerHTML);
+   old.forEach((o,i)=>{
+    const f=fresh[i+add];
+    if(o.dataset.s===f.dataset.s){const a=o.querySelector('.t'),b=f.querySelector('.t');if(a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML;return}
+    const had=o.contains(document.activeElement), next=o.nextElementSibling, box=o.parentElement;
+    o.outerHTML=f.outerHTML;
+    if(had&&window.__sb){const now=next?next.previousElementSibling:box.lastElementChild, k=now.querySelector('button')||document.querySelector('.nav .on');if(k)__sb.focus(k)}
+   });
+   more=!!n.querySelector('[data-s=running]');
+  }catch(e){}
+  if(more)setTimeout(follow,1500);
+ }
+ setTimeout(follow,1500);
+</script>
+""";
+
     static string DownloadsPage(BrowserForm b)
     {
         var sb = new StringBuilder("<h1>Downloads</h1>" + Nav("downloads") + "<div class='list'>");
@@ -219,7 +244,7 @@ internal static class Pages
             var d = b.Downloads[i];
             double frac = d.Total > 0 ? Math.Clamp(d.Received / (double)d.Total, 0, 1) : 0;
             string state = d.State switch { "done" => "Done, " + Size(d.Total > 0 ? d.Total : d.Received), "failed" => "Didn't finish", _ => $"{Size(d.Received)} of {(d.Total > 0 ? Size(d.Total) : "?")}" };
-            sb.Append($"<div class='row'><i>&#xE896;</i><span class='t'><b>{H(Path.GetFileName(d.Path))}</b><small>{H(state)}</small>");
+            sb.Append($"<div class='row' data-s='{d.State}'><i>&#xE896;</i><span class='t'><b>{H(Path.GetFileName(d.Path))}</b><small>{H(state)}</small>");
             if (d.State == "running") sb.Append($"<div class='bar'><i style='width:{frac * 100:0}%'></i></div>");
             sb.Append("</span>");
             if (d.State == "done") sb.Append($"<button onclick=\"send('openfile:{i}')\">Open</button><button onclick=\"send('showfile:{i}')\">Show in folder</button>");
@@ -227,7 +252,7 @@ internal static class Pages
             sb.Append("</div>");
         }
         sb.Append("</div>");
-        if (b.Downloads.Any(d => d.State == "running")) sb.Append("<script>setTimeout(()=>location.reload(),1500)</script>");
+        if (b.Downloads.Any(d => d.State == "running")) sb.Append(Follow);
         return Page("Downloads", sb.Append(Guide(ListGuide)).ToString());
     }
 
