@@ -41,7 +41,7 @@ internal sealed class FilesScreen : ScreenForm
     SortBy _sort = SortBy.Name;
     bool _desc, _hidden, _thumbs = true;
     string? _search;                      // showing search results for this text
-    List<string> _clip = new(); bool _clipCut;
+    List<string> _clip = new(); bool _clipCut; uint _clipSeq; // what Files itself copied or cut, good until something else is copied
     List<MenuItem>? _menu; string _menuTitle = ""; int _menuSel;
     MenuItem? _armed; long _armedUntil;
     string? _busy;                        // the message while something goes on
@@ -439,7 +439,7 @@ internal sealed class FilesScreen : ScreenForm
             items.Add(new MenuItem { Title = "Copy", Glyph = "\uE8C8", Hue = Hue.Blue, Run = () => SetClip(t, false) });
             items.Add(new MenuItem { Title = "Cut", Glyph = "\uE8C6", Hue = Hue.Amber, Run = () => SetClip(t, true) });
         }
-        if (_path != null && (_clip.Count > 0 || ClipboardFiles().Count > 0)) items.Add(new MenuItem { Title = $"Paste here", Glyph = "\uE77F", Hue = Hue.Pink, Run = Paste });
+        if (_path != null && Clip().Items.Count > 0) items.Add(new MenuItem { Title = $"Paste here", Glyph = "\uE77F", Hue = Hue.Pink, Run = Paste });
         if (one != null) items.Add(new MenuItem { Title = "Rename", Glyph = "\uE8AC", Hue = Hue.Teal, Run = () => Rename(one) });
         if (t.Count > 0)
         {
@@ -505,14 +505,35 @@ internal sealed class FilesScreen : ScreenForm
 
     void SetClip(List<string> items, bool cut)
     {
-        _clip = items; _clipCut = cut;
+        if (items.Count == 0) return;
         ToClipboard(items, cut);
         _picked.Clear();
         Toast((cut ? "Cut " : "Copied ") + (items.Count == 1 ? System.IO.Path.GetFileName(items[0].TrimEnd('\\')) : $"{items.Count} items"));
     }
 
-    static void ToClipboard(List<string> items, bool cut)
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+    /// <summary>What Paste would paste: ours, or whatever was copied or cut in another program since.</summary>
+    (List<string> Items, bool Cut) Clip()
     {
+        if (OursReady) return (_clip, _clipCut);
+        _clip = new();
+        try
+        {
+            var data = Clipboard.GetDataObject();
+            if (data?.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return (_clip, false);
+            var effect = new byte[4];
+            // File Explorer marks files that were cut with 2 (move) alone
+            bool cut = data.GetData("Preferred DropEffect") is MemoryStream m && m.Read(effect, 0, 4) == 4 && (BitConverter.ToInt32(effect) & 3) == 2;
+            return (files.ToList(), cut);
+        }
+        catch { return (_clip, false); }
+    }
+    bool OursReady => _clip.Count > 0 && GetClipboardSequenceNumber() == _clipSeq;
+
+    void ToClipboard(List<string> items, bool cut)
+    {
+        _clip = items; _clipCut = cut;
         try
         {
             var data = new DataObject();
@@ -522,17 +543,12 @@ internal sealed class FilesScreen : ScreenForm
             Clipboard.SetDataObject(data, true);
         }
         catch { }
-    }
-
-    static List<string> ClipboardFiles()
-    {
-        try { return Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList().Cast<string>().ToList() : new(); } catch { return new(); }
+        _clipSeq = GetClipboardSequenceNumber();
     }
 
     void Paste()
     {
-        var src = _clip.Count > 0 ? _clip : ClipboardFiles();
-        bool cut = _clip.Count > 0 && _clipCut;
+        var (src, cut) = Clip();
         var dest = _path!;
         if (src.Count == 0) return;
         Busy(cut ? "Moving…" : "Copying…", () =>
@@ -561,17 +577,33 @@ internal sealed class FilesScreen : ScreenForm
                 {
                     if (dir) FileSystem.CopyDirectory(s, target, UIOption.OnlyErrorDialogs);
                     else FileSystem.CopyFile(s, target, UIOption.OnlyErrorDialogs);
-                    if (cut) { if (dir) FileSystem.DeleteDirectory(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); else FileSystem.DeleteFile(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); }
+                    if (!cut) return;
+                    // To another drive: the original goes for good, as in File Explorer (in the bin it would still take its space),
+                    // but only once the copy is known to be complete.
+                    if (!SameContents(s, target)) throw new IOException($"Not all of {name} could be copied, so the original stays.");
+                    if (dir) FileSystem.DeleteDirectory(s, UIOption.OnlyErrorDialogs, RecycleOption.DeletePermanently); else FileSystem.DeleteFile(s, UIOption.OnlyErrorDialogs, RecycleOption.DeletePermanently);
                 }
             }
         });
     }
 
+    /// <summary>True when every file and folder of one is also in the other, at the same size.</summary>
+    static bool SameContents(string from, string to)
+    {
+        if (File.Exists(from)) return File.Exists(to) && new FileInfo(from).Length == new FileInfo(to).Length;
+        foreach (var e in new DirectoryInfo(from).EnumerateFileSystemInfos("*", System.IO.SearchOption.AllDirectories))
+        {
+            var there = System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(from, e.FullName));
+            if (e is FileInfo f ? !File.Exists(there) || new FileInfo(there).Length != f.Length : !Directory.Exists(there)) return false;
+        }
+        return Directory.Exists(to);
+    }
+
     /// <summary>After a move: only what didn't make it stays ready to paste, in Windows' clipboard too.</summary>
     void Moved(List<string> src, List<string> left)
     {
-        if (ReferenceEquals(_clip, src)) _clip = left;
-        if (!ClipboardFiles().SequenceEqual(src)) return; // something else was copied meanwhile
+        if (!Clip().Items.SequenceEqual(src)) return; // something else was copied meanwhile
+        _clip = new();
         if (left.Count > 0) ToClipboard(left, true); else try { Clipboard.Clear(); } catch { }
     }
 
@@ -875,6 +907,7 @@ internal sealed class FilesScreen : ScreenForm
 
     protected override void Draw(Graphics g, float u)
     {
+        if (_clip.Count > 0 && !OursReady) _clip = new(); // something else was copied since
         Kit.Header(g, u, Width, _pickTitle ?? "Files", _engine, InBin || _path == null ? null : _path);
         DrawPlaces(g, u);
         float x = 640 * u, w = Width - x - 96 * u;
