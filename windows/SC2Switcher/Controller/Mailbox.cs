@@ -60,9 +60,10 @@ internal static class Mailbox
         return r;
     }
 
-    /// <summary>Sends a saved report (report-*.json). The plain-words result.</summary>
-    public static string Send(string reportJsonFile)
+    /// <summary>Sends a saved report (report-*.json). The plain-words result, and whether the mailbox took it.</summary>
+    public static string Send(string reportJsonFile, out bool sent)
     {
+        sent = false;
         if (!On) return "Sending isn't switched on yet in this version, so nothing was sent. The report stays saved on this PC.";
         var body = System.IO.File.ReadAllText(reportJsonFile);
         using var doc = JsonDocument.Parse(body);
@@ -72,8 +73,8 @@ internal static class Mailbox
             using var r = Req(HttpMethod.Post, "/v1/reports");
             r.Content = new StringContent(body, Encoding.UTF8, "application/json");
             using var resp = Http.Send(r);
-            if (resp.StatusCode == (HttpStatusCode)429) return "Too many reports today. Please try again tomorrow. Nothing was sent.";
-            if (!resp.IsSuccessStatusCode) return $"The mailbox didn't take it ({(int)resp.StatusCode}). Nothing was sent.";
+            if (resp.StatusCode == (HttpStatusCode)429) return "Too many reports today, so this one wasn't sent. It stays here: try again tomorrow.";
+            if (!resp.IsSuccessStatusCode) return $"The mailbox didn't take it ({(int)resp.StatusCode}), so it wasn't sent. It stays here: try again later.";
             using var ans = JsonDocument.Parse(resp.Content.ReadAsStringAsync().Result);
             string id = ans.RootElement.GetProperty("id").GetString()!, ticket = ans.RootElement.GetProperty("ticket").GetString()!;
             if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[0-9a-f]{16}\z") || !System.Text.RegularExpressions.Regex.IsMatch(ticket, @"\A[0-9a-f]{64}\z")) return "The mailbox's answer wasn't valid.";
@@ -81,9 +82,14 @@ internal static class Mailbox
             l.Add(new Open { Id = id, Ticket = ticket, Controller = controller, SentUtc = DateTime.UtcNow, NextCheckUtc = DateTime.UtcNow.AddMinutes(5) });
             Save(l);
             Program.Trace("report a problem: sent report " + id);
+            sent = true;
             return "Sent. Your report number is " + id + ". A fix can arrive in Fix controller, usually within a few hours.";
         }
-        catch (Exception e) { return "It couldn't be sent (" + e.GetType().Name + "). The report stays saved."; }
+        catch (Exception e)
+        {
+            Program.Trace("report a problem: couldn't send (" + e.GetType().Name + ")");
+            return sent ? "Sent." : "It couldn't be sent. Check your internet connection and try again. The report stays here.";
+        }
     }
 
     /// <summary>Checks the open reports that are due. Saves a fix that's ready into fixes\ for Fix controller.</summary>
