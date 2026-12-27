@@ -155,7 +155,7 @@ internal sealed partial class SettingsHub : ScreenForm
 
     Page? Top => _stack.Count > 0 ? _stack[^1] : null;
 
-    void Push(Page p) { _stack.Add(p); _inItems = true; _list.Reset(); Load(p, keepSel: false); }
+    void Push(Page p) { _stack.Add(p); _inItems = true; _list.Reset(); Load(p, keepSel: p.Sel >= 0); }
 
     void Pop()
     {
@@ -200,10 +200,10 @@ internal sealed partial class SettingsHub : ScreenForm
         return p.Items.Count > 0 ? 0 : -1;
     }
 
-    /// <summary>A list of options to pick from, with a check on the current one.</summary>
+    /// <summary>A list of options to pick from, with a check on the current one. It opens on that one, so a second press changes nothing.</summary>
     Page Picker(string title, string[] options, int current, Action<int> choose, bool async = false, string? busy = null) => new()
     {
-        Title = title,
+        Title = title, Sel = current,
         Build = () => options.Select((o, i) => new Item
         {
             Title = o, Mark = i == current, Plain = true,
@@ -238,7 +238,7 @@ internal sealed partial class SettingsHub : ScreenForm
         if (_kb.IsOpen)
         {
             var r = _kb.Nav(k);
-            if (r != null) { var d = _kbDone; _kbDone = null; _kb.Close(); try { d?.Invoke(r); } catch (Exception ex) { Toast("Didn't work: " + ex.Message); } }
+            if (r != null) { _kb.Close(); Typed(r); }
             Invalidate(); return;
         }
         if (_keepText != null)
@@ -286,6 +286,9 @@ internal sealed partial class SettingsHub : ScreenForm
         Invalidate();
     }
 
+    /// <summary>Enter on the on-screen keyboard, from the controller, a real keyboard or the mouse.</summary>
+    void Typed(string text) { var d = _kbDone; _kbDone = null; try { d?.Invoke(text); } catch (Exception ex) { Toast("Didn't work: " + ex.Message); } }
+
     void Activate(Item it)
     {
         if (it.Danger)
@@ -326,7 +329,11 @@ internal sealed partial class SettingsHub : ScreenForm
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (_kb.IsOpen) { if (_kb.Click(e.Location)) Invalidate(); return; }
+        if (_kb.IsOpen)
+        {
+            if (_kb.Click(e.Location) && !_kb.IsOpen) Typed(_kb.Text);
+            Invalidate(); return;
+        }
         if (_keepText != null) return;
         foreach (var (r, i) in _catHits) if (r.Contains(e.Location)) { if (_cat != i) { _cat = i; CategoryChanged(); } _inItems = false; EnterCategory(); Invalidate(); return; }
         if (Top is { } p) foreach (var (r, i) in _hits) if (r.Contains(e.Location)) { _inItems = true; p.Sel = i; Activate(p.Items[i]); Invalidate(); return; }

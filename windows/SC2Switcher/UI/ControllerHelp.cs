@@ -34,11 +34,13 @@ internal static class ControllerHelp
     }
 
     /// <summary>Runs slow work off the screen's thread, then updates the menu.</summary>
-    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true)
+    static void Work(HelpMenu m, string busy, Func<string> work, bool good = true, Action? done = null)
     {
+        if (m.Busy) return;
+        m.Busy = true;
         Say(m, busy);
         Task.Run(() => { try { return work(); } catch (Exception e) { return "That didn't work: " + e.Message; } })
-            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => Say(m, t.Result, good: good)); });
+            .ContinueWith(t => { if (!m.IsDisposed) m.BeginInvoke(() => { m.Busy = false; Say(m, t.Result, good: good); done?.Invoke(); }); });
     }
 
     // ------------------------------------------------------------------ Fix controller
@@ -61,7 +63,7 @@ internal static class ControllerHelp
         var l = new List<HelpMenu.Item>();
         if (_trying != null)
         {
-            l.Add(H("Does it work now?"));
+            l.Add(H("Does it work now? With the controller, hold A to answer"));
             l.Add(I("\uE73E", "It works, keep it", "Keeps " + _trying.Name, Green, () => EndTrial(engine, m, keep: true)));
             l.Add(I("\uE7A7", "No, put it back", "Goes back to how it was", Red, () => EndTrial(engine, m, keep: false)));
             return l;
@@ -114,7 +116,13 @@ internal static class ControllerHelp
             {
                 if (_withdrawArmed != id) { _withdrawArmed = id; Say(m, "Press it again to take the report back. Anything else leaves it."); return; }
                 _withdrawArmed = null;
-                Work(m, "Taking it back\u2026", () => { Mailbox.Withdraw(id); return "Report " + id + " is taken back and deleted."; });
+                Say(m, "Taking it back\u2026");
+                Task.Run(() => Mailbox.Withdraw(id)).ContinueWith(t =>
+                {
+                    bool gone = t.IsCompletedSuccessfully && t.Result;
+                    if (!m.IsDisposed) m.BeginInvoke(() => Say(m, gone ? "Report " + id + " is taken back and deleted."
+                        : "The mailbox didn't confirm it, so report " + id + " may still be there. Check your internet connection and try again.", good: gone, warn: !gone));
+                });
             }));
         }
         var waiting = SignedFix.Waiting();
@@ -156,6 +164,7 @@ internal static class ControllerHelp
         };
         _trial.Start();
         Say(m, $"Trying it. Press some buttons. If you don't pick \"It works\" in {_trialLeft} s, it goes back by itself.");
+        m.SetTesting(HelpMenu.Testing.Holding);   // presses are for testing the fix: only holding A picks an answer
     }
 
     static void EndTrial(Engine engine, HelpMenu m, bool keep, bool timedOut = false)
@@ -164,6 +173,7 @@ internal static class ControllerHelp
         var keptFile = _trying?.File;
         var report = _trying?.Report;
         _trying = null;
+        if (!m.IsDisposed) m.SetTesting(HelpMenu.Testing.No);
         if (keep)
         {
             // Kept: the answer is used up (moved to fixes\used), and Undo stays until it's undone.
@@ -199,6 +209,8 @@ internal static class ControllerHelp
     static int _problem = -1;
     static bool _pickPad;
     static string? _reportFile;
+    /// <summary>What the report in <see cref="_reportFile"/> is about. Kept with it, because the choice above can change while it's being made.</summary>
+    static string _reportAbout = "";
 
     public static void OpenReport(Engine engine)
     {
@@ -213,7 +225,7 @@ internal static class ControllerHelp
         var l = new List<HelpMenu.Item>();
         if (_reportFile != null)
         {
-            l.Add(H("Your report: " + Problems[_problem].Text));
+            l.Add(H("Your report: " + _reportAbout));
             l.Add(I("\uE8A5", "See everything in it", "Opens it in Notepad, exactly as it would be sent", Blue, () =>
             { try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Path.ChangeExtension(_reportFile, ".txt") + "\"") { UseShellExecute = true }); } catch { } }));
             l.Add(H("What happens to it"));
@@ -308,9 +320,11 @@ internal static class ControllerHelp
         var file = Path.Combine(dir, "report-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
         var c = engine.Config;
         var tried = Tried.TakeLast(12).Select(t => Ascii(t).Length > 120 ? Ascii(t)[..120] : Ascii(t)).ToList();
+        if (!m.Busy) m.SetTesting(HelpMenu.Testing.Pressing);   // it asks for presses, so they mustn't pick anything here
         Work(m, "Making the report. Press a few buttons on the controller now\u2026", () =>
         {
             Directory.CreateDirectory(dir);
+            using var presses = new PressLog(engine);
             var raw = Path.Combine(dir, "part-" + Guid.NewGuid().ToString("N") + ".txt");
             using (var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--controller-report \"" + raw + "\"") { UseShellExecute = false, CreateNoWindow = true }))
                 if (p == null || !p.WaitForExit(30000)) { try { p?.Kill(); } catch { } return "The report couldn't be made."; }
@@ -320,8 +334,9 @@ internal static class ControllerHelp
                 body += "\nPressed when asked (" + pressed.Count + " of 21):\n" + string.Join("\n", pressed.Select(x => "  " + x.Key + " = " + x.Value)) + "\n";
             else if (pad is { Pad: GenericHidPad } && problem.Code is "wrong_buttons" or "sticks_or_triggers")
                 body += "\nPressed when asked: cancelled\n";
-            var text = Ascii(body);
-            if (text.Length > 12000) text = text[..12000];
+            // What was pressed goes last and is never what's cut off.
+            string text = Ascii(body), seen = Ascii(presses.ToString());
+            text = (text.Length > 12000 - seen.Length ? text[..(12000 - seen.Length)] : text) + seen;
             var payload = new Dictionary<string, object?>
             {
                 ["app_version"] = typeof(ControllerHelp).Assembly.GetName().Version?.ToString() ?? "0.0.0.0",
@@ -354,10 +369,11 @@ internal static class ControllerHelp
             view.AppendLine("report:");
             view.Append(text);
             File.WriteAllText(Path.ChangeExtension(file, ".txt"), view.ToString());
+            _reportAbout = problem.Text;   // before the file: the screen looks for that first
             _reportFile = file;
             Program.Trace("report a problem: saved a report (" + problem.Code + ")");
             return "The report is ready. Look at everything in it, then send it or delete it.";
-        });
+        }, done: () => m.SetTesting(HelpMenu.Testing.No));
     }
 
     /// <summary>For pictures of both menus.</summary>
@@ -367,7 +383,7 @@ internal static class ControllerHelp
             f.RenderTo(Path.Combine(folder, "help-fix-controller.png"), 1, true);
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "Pick what's wrong. You see everything in the report before anything happens with it." })
             r.RenderTo(Path.Combine(folder, "help-report-a-problem.png"), 1);
-        _reportFile = "x.json"; _problem = 1;
+        _reportFile = "x.json"; _problem = 1; _reportAbout = Problems[1].Text;
         using (var r = new HelpMenu(engine, "Report a problem", m => ReportItems(engine, m)) { Status = "The report is ready. Look at everything in it, then send it or delete it." })
             r.RenderTo(Path.Combine(folder, "help-report-ready.png"), 1);
         _reportFile = null; _problem = -1;

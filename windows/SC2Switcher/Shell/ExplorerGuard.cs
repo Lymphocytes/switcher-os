@@ -27,7 +27,7 @@ internal sealed class ExplorerGuard
 
     void Check()
     {
-        if (!_engine.Config.ShellMode || ShellMode.OpenFiles == null) { _seen.Clear(); return; }
+        if (!_engine.InGameMode || ShellMode.OpenFiles == null) { _seen.Clear(); return; }
         var found = new List<IntPtr>();
         foreach (var cls in new[] { "CabinetWClass", "ExploreWClass" })
             for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero && found.Count < 100;)

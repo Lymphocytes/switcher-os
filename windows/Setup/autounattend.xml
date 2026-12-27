@@ -3,6 +3,8 @@
   Switcher OS install stick. Windows' installer reads this file when the PC starts from the stick and, before it
   shows any page of its own, runs SwitcherOS\pe\SwitcherPE.exe: the controller pages that ask which Windows and
   which disk, and then install. Nothing here picks or erases a disk; only what you choose on those pages does.
+  Only a drive that also has Windows' installer on it (sources\boot.wim) counts: a PC set up from an older stick
+  has a copy of SwitcherOS\pe on its own disk, and that copy has no Windows to install.
   If you pick "Use Windows' own setup instead" there, the normal Windows pages carry on.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -16,7 +18,7 @@
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Description>Switcher OS controller pages</Description>
-          <Path>cmd.exe /c "for %d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %d:\SwitcherOS\pe\SwitcherPE.exe start /wait %d:\SwitcherOS\pe\SwitcherPE.exe"</Path>
+          <Path>cmd.exe /c "for %d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %d:\sources\boot.wim if exist %d:\SwitcherOS\pe\SwitcherPE.exe start /wait %d:\SwitcherOS\pe\SwitcherPE.exe"</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>

@@ -13,12 +13,19 @@ public interface INavigable
     void Nav(NavKey key);
 }
 
+/// <summary>Controls for a window of another program (the browser): they get the buttons while that window is in front, not one of ours.</summary>
+public interface IAppNav { bool AppInFront { get; } }
 /// <summary>A controller UI that reads the sticks itself (analog cursor): the left stick then isn't turned into D-pad presses.</summary>
 public interface IWantsSticks { }
 /// <summary>A screen that can say beforehand whether a key does anything there: no sound for one that doesn't.</summary>
 public interface IKnowsKeys { bool Does(NavKey key); }
 /// <summary>Pop-ups that float over everything (controller menu, keyboard, resize): a page that gets focus underneath doesn't take the controller from them.</summary>
 public interface IOverlayNav { }
+/// <summary>
+/// A screen that asks you to press buttons to see if they work. It gets every controller state first and leaves in it only what may
+/// still work the screen. TestingNow: Home then doesn't open the menu either.
+/// </summary>
+internal interface ITestsButtons { void Test(ref TritonState s); bool TestingNow { get; } }
 
 /// <summary>Owns the controller connection, the active mode/profile, and routes input to outputs or UI.</summary>
 internal sealed class Engine : IDisposable
@@ -100,13 +107,16 @@ internal sealed class Engine : IDisposable
     public string ControllerKind { get { lock (_lock) return _active?.Kind ?? ""; } }
     /// <summary>The controller in use is a real Xbox or PlayStation controller (not the Steam Controller or another kind).</summary>
     public bool ActiveIsXboxOrPlayStation { get { lock (_lock) return _active is XusbPad or XInputPad or SonyPad; } }
+    /// <summary>Whether the controller in use would stop working without Bluetooth. An Xbox controller only says it's wireless, so that counts too.</summary>
+    public bool ActiveNeedsBluetooth { get { lock (_lock) return _active is { } p && !(p is TritonDevice { IsPuck: true })
+        && (p.Connection is "Bluetooth" or "Wireless" || p.Path.Contains("00001812", StringComparison.OrdinalIgnoreCase)); } }
     public int Battery { get { lock (_lock) return _active?.Battery ?? -1; } }
     public bool Charging { get { lock (_lock) return _active?.Charging ?? false; } }
     /// <summary>Set when a full-screen game without its own profile is in front.</summary>
     public bool FullscreenOverride { get; private set; }
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
-    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.Mode;
+    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
     public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
@@ -147,11 +157,12 @@ internal sealed class Engine : IDisposable
         {
             var n = _navStack[i];
             if (!n.NavOpen) continue;
+            if (n is IAppNav a) { if (a.AppInFront) return n; continue; }
             if (n is IOverlayNav) return n; // the menu, keyboard and pop-ups sit on top of whatever is in front
             // A full-screen screen of ours only gets the buttons while one of our windows is in front. If you opened
             // something from it (a file, an app) and that is in front now, the buttons go to that app instead.
             ours ??= ForegroundIsOurs();
-            return ours.Value ? n : null;
+            if (ours.Value) return n;
         }
         return null;
     }
@@ -168,11 +179,26 @@ internal sealed class Engine : IDisposable
 
     // ------------------------------------------------------------------ mode & profiles
 
-    /// <summary>Set the mode for the active profile (remembered per game) and apply it.</summary>
-    public void SetMode(Mode m)
+    /// <summary>
+    /// The program a mode pick is for: the one in front. Null on our own screens, and while profiles aren't switched
+    /// automatically: a pick is then for everything that doesn't have its own mode.
+    /// </summary>
+    public string? ModeTarget => Config.AutoSwitchProfiles && Win.ForegroundProcessName() is { } exe && !IsOwn(exe) ? exe : null;
+    /// <summary>The mode that's on for <see cref="ModeTarget"/>.</summary>
+    public Mode PickedMode => ModeTarget == null ? Config.Default.Mode : Mode;
+    static bool IsOwn(string exe) => string.Equals(exe, Path.GetFileNameWithoutExtension(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Set the mode for the program in front only (remembered for it) and apply it. The name is for its new profile.</summary>
+    public void SetMode(Mode m, string? name = null)
     {
-        if (FullscreenOverride) Config.FullscreenGameMode = m;
-        else ActiveProfile.Mode = m;
+        CheckForeground(); // it may have come to the front a moment ago
+        if (ModeTarget is not { } exe) Config.Default.Mode = m;
+        else if (m != Mode)
+        {
+            Config.SetAppMode(exe, name ?? exe, m);
+            ActiveProfile = Config.ProfileFor(exe);
+            FullscreenOverride = BrowserOverride = false; // it has its own mode now
+        }
         Config.Save();
         // picked with A: switch once the button is let go, so the new mode (or Steam's own mouse mode) doesn't get the press
         ThreadPool.QueueUserWorkItem(_ =>
@@ -196,26 +222,27 @@ internal sealed class Engine : IDisposable
     public void CheckForeground()
     {
         var exe = Win.ForegroundProcessName();
-        bool ownExe = exe != null && string.Equals(exe, Environment.ProcessPath is { } pp ? Path.GetFileNameWithoutExtension(pp) : "", StringComparison.OrdinalIgnoreCase);
+        bool ownExe = exe != null && IsOwn(exe);
         bool browser = false;
         // Installers, setup dialogs and consoles are made for a mouse: use keyboard & mouse for them
         // unless you gave that app its own mode.
-        if (!browser && !ownExe && exe != null && ReferenceEquals(Config.ProfileFor(exe), Config.Default) && IsSetupApp(exe)) browser = true;
+        if (!browser && !ownExe && exe != null && Config.AutoSwitchProfiles && Config.AppMode(exe) == null && IsSetupApp(exe)) browser = true;
         if (browser != BrowserOverride) { BrowserOverride = browser; ApplyModeAsync(); }
         if (exe == null || ownExe) return; // our own menu/library doesn't count
         ForegroundExe = exe;
         var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
-        bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && ReferenceEquals(p, Config.Default) && Win.ForegroundIsFullscreen();
+        bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
         if (!ReferenceEquals(p, ActiveProfile) || fs != FullscreenOverride) { FullscreenOverride = fs; SetProfile(p); }
     }
 
-    static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "control", "cleanmgr", "magnify" };
-    static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "wizard", "amd-software", "radeonsoftware-setup" };
+    static readonly string[] SetupApps = { "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "WsaSettings", "msiexec", "mmc", "regedit", "rundll32", "DriverStoreExplorer", "SystemSettings", "SecHealthUI", "cleanmgr", "magnify" };
+    static readonly string[] SetupWords = { "setup", "install", "uninst", "updater", "amd-software", "radeonsoftware-setup" };
     static string? _setupExeCache; static bool _setupCache;
 
     /// <summary>Installers and the like: known tools, names with setup/install in them, or anything run from a temp or AMD extraction folder.</summary>
     static bool IsSetupApp(string exe)
     {
+        if (SC2Switcher.Shell.BraveMode.IsBrowser(exe)) return false; // ours is installed in C:\SwitcherOS too, and has controls of its own
         if (exe == _setupExeCache) return _setupCache;
         bool r = SetupApps.Contains(exe, StringComparer.OrdinalIgnoreCase) || SetupWords.Any(w => exe.Contains(w, StringComparison.OrdinalIgnoreCase));
         if (!r)
@@ -262,13 +289,18 @@ internal sealed class Engine : IDisposable
         return ok;
     }
 
+    /// <summary>Game mode is on, but you asked for the normal desktop until the next Home press (the "Windows desktop" tile).</summary>
+    public volatile bool DesktopBreak;
+    /// <summary>Game mode is on and in use: what only belongs in game mode asks this, not Config.ShellMode.</summary>
+    public bool InGameMode => Config.ShellMode && !DesktopBreak;
+
     public void UpdatePointer() => UpdatePointer(Mode);
     volatile bool _realMouse;
     void OnRealMouse() { KeysUsed(true); if (_realMouse) return; _realMouse = true; Program.Trace("pointer: a real mouse moved; showing it"); UpdatePointer(); }
     void UpdatePointer(Mode mode)
     {
         // Game mode only: on the normal Windows desktop the pointer always shows.
-        bool hide = Config.HidePointer && Config.ShellMode && mode != Mode.KeyboardMouse && mode != Mode.Off // Steam's own layout may use the mouse
+        bool hide = Config.HidePointer && InGameMode && mode != Mode.KeyboardMouse && mode != Mode.Off // Steam's own layout may use the mouse
                     && !_realMouse;   // a real mouse is being used: show the pointer until the controller is used again
         try { if (hide) PointerHider.Hide(); else PointerHider.Show(); } catch { }
     }
@@ -282,10 +314,13 @@ internal sealed class Engine : IDisposable
             var mode = Mode;
             bool hide = mode != Mode.Off && Config.CutOffSteam;
             UpdatePointer(mode);
-            if (mode == _appliedMode && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
+            if (mode == _appliedMode && OutputProblem == null && (hide == Cutoff.IsHiding || !Cutoff.Available)) { RaiseStatus(); return; }
 
             IOutput? old;
-            lock (_lock) { old = _output; _output = null; }
+            // Buttons held now were pressed in the app before, so the next one doesn't get them.
+            lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); }
+            if (old != null) old.Rumble -= OnRumble;
+            _rumbleLow = _rumbleHigh = 0;
             try { old?.Neutral(); old?.Dispose(); } catch { }
 
             var ids = AllInstanceIds();
@@ -437,12 +472,37 @@ internal sealed class Engine : IDisposable
         RaiseStatus();
     }
 
+    /// <summary>A controller is gone: nothing it held stays pressed.</summary>
+    void LetGo(IPad d)
+    {
+        _last.Remove(d);
+        if (_active != d) return;
+        _active = null;
+        try { _output?.Neutral(); _proc.ReleaseClicks(); } catch { }
+        _homeDownAt = _qamDownAt = -1; _guideHeld = false; _homeEaten = _swallow = _prevRaw = _prevButtons = 0;
+        LastState = default;
+    }
+
+    /// <summary>A wireless controller that turned off or went out of reach just stops reporting: its receiver is still there, so it isn't lost.</summary>
+    void LetGoOfQuiet()
+    {
+        bool any = false;
+        lock (_lock)
+            foreach (var d in _devices.Values)
+            {
+                if (d.WirelessConnected) continue;
+                if (_active == d) { LetGo(d); any = true; }
+                if (_extra.TryGetValue(d, out var x)) try { x.Direct(default); } catch { }
+            }
+        if (any) RaiseStatus();
+    }
+
     void OnLost(IPad d)
     {
         lock (_lock)
         {
-            _devices.Remove(d.Path); _last.Remove(d);
-            if (_active == d) { _active = null; _output?.Neutral(); }
+            _devices.Remove(d.Path);
+            LetGo(d);
             if (_extra.Remove(d, out var xo)) { try { xo.Dispose(); } catch { } Program.Trace("multiple controllers: a player left"); }
         }
         d.Dispose();
@@ -453,6 +513,8 @@ internal sealed class Engine : IDisposable
     // ------------------------------------------------------------------ input
 
     public SynchronizationContext Ui => _ui;
+    /// <summary>This one gets the buttons now, not the controller menu, a pop-up or an app.</summary>
+    public bool HasButtons(INavigable n) { lock (_lock) return ReferenceEquals(TopNav(), n); }
     public string TopNavName { get { lock (_lock) return TopNav()?.GetType().Name ?? "(none)"; } }
     /// <summary>Simulated input from <see cref="Simulator"/>.</summary>
     public void SimState(TritonState s) => OnStateCore(_active, s);
@@ -563,11 +625,11 @@ internal sealed class Engine : IDisposable
         // With more than one controller connected, the one in use drives everything (see PadChoice).
         lock (_lock)
         {
-            _last.TryGetValue(dev, out var was);
+            bool seen = _last.TryGetValue(dev, out var was);
             _last[dev] = s;
             if (_active != null && dev != _active)
             {
-                bool idle = Idle(s), pressed = !idle && (Idle(was) || (s.Buttons & ~was.Buttons & ~Touch) != 0);
+                bool idle = Idle(s), pressed = !idle && seen && (Idle(was) || (s.Buttons & ~was.Buttons & ~Touch) != 0);
                 bool activeIdle = !_last.TryGetValue(_active, out var held) || Idle(held);
                 if (!PadChoice.TakesOver(idle, pressed, activeIdle, (DateTime.UtcNow - _active.LastStateUtc).TotalMilliseconds)) return;
             }
@@ -579,17 +641,22 @@ internal sealed class Engine : IDisposable
     const TritonButtons Touch = TritonButtons.LeftStickTouch | TritonButtons.RightStickTouch | TritonButtons.LeftGripTouch |
                                 TritonButtons.RightGripTouch | TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch;
 
+    const int Drift = 12000; // a worn stick can rest a third of the way
     static bool Idle(in TritonState s)
     {
-        return (s.Buttons & ~Touch) == 0 && Math.Abs((int)s.LeftX) < 8000 && Math.Abs((int)s.LeftY) < 8000
-            && Math.Abs((int)s.RightX) < 8000 && Math.Abs((int)s.RightY) < 8000 && s.LeftTrigger < 4000 && s.RightTrigger < 4000;
+        return (s.Buttons & ~Touch) == 0 && Math.Abs((int)s.LeftX) < Drift && Math.Abs((int)s.LeftY) < Drift
+            && Math.Abs((int)s.RightX) < Drift && Math.Abs((int)s.RightY) < Drift && s.LeftTrigger < 4000 && s.RightTrigger < 4000;
     }
 
     /// <summary>Same as tapping Home on the controller (keyboard shortcut Ctrl+Alt+Home).</summary>
     public void HomeTapFromKeyboard() { LastActivityAt = Environment.TickCount64; _ui.Post(_ => HomeTapped?.Invoke(), null); }
 
+    /// <summary>Report a problem listens here to what's pressed while it makes a report (reader thread).</summary>
+    public event Action<IPad?, TritonState>? StateSeen;
+
     void OnStateCore(IPad? dev, TritonState s)
     {
+        try { StateSeen?.Invoke(dev, s); } catch { }
         bool homeTap = false;
         lock (_lock)
         {
@@ -606,7 +673,9 @@ internal sealed class Engine : IDisposable
                                        TritonButtons.LeftGripTouch | TritonButtons.RightGripTouch |
                                        TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch);
             if (home && _homeDownAt < 0) { _homeDownAt = now; _homeOtherPressed = false; }
-            if (home && others != 0) _homeOtherPressed = true;
+            // A button pressed while Home is down makes it something else than a tap. One that was down before doesn't,
+            // and neither do the grips and triggers: a hand that reaches for Home squeezes them.
+            if (home && (others & ~_prevRaw & ~Squeezed) != 0) _homeOtherPressed = true;
             if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= ActiveProfile.HomeHoldMs) _guideHeld = true;
             // Home + Y: turn the controller off.
             TritonButtons used = 0;
@@ -617,22 +686,27 @@ internal sealed class Engine : IDisposable
             if (_homeEaten != 0) s.Buttons &= ~_homeEaten;
             if (!home && _homeDownAt >= 0)
             {
-                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < ActiveProfile.HomeHoldMs) homeTap = true;
+                // A slow press counts too when holding Home does nothing here, but not one of seconds: that turns some controllers off.
+                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? ActiveProfile.HomeHoldMs : SlowPressMs)) homeTap = true;
                 _homeDownAt = -1;
                 _guideHeld = false;
             }
 
+            var before = LastState;
             LastState = raw;
             var nav = TopNav();
-            if (nav == null && !BrowserOverride) CaptureButton(s, now);
+            if (nav == null) CaptureButton(s, now);
             if (nav != null)
             {
+                if (nav is ITestsButtons { TestingNow: true }) homeTap = false;
                 if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
-                HandleNav(nav, s, now);
+                HandleNav(nav, s, before, now);
+                _qamDownAt = -1;
                 _swallow = s.Buttons; // buttons a menu used stay ours until they're let go
             }
             else if (_output != null)
             {
+                _navWas = null;
                 _outputNeutral = false;
                 // e.g. A picks a mode in the ••• pop-up and the pop-up closes: that same press must not reach the app (or click)
                 var outState = s;
@@ -652,19 +726,23 @@ internal sealed class Engine : IDisposable
                 LastSelectWindow = TopNavType == null ? Win.GetForegroundWindow() : IntPtr.Zero;
                 LastSelectAt = now;
             }
+            _swallow &= s.Buttons;
             _prevButtons = s.Buttons;
         }
         if (homeTap) _ui.Post(_ => HomeTapped?.Invoke(), null);
     }
 
     TritonButtons _swallow, _homeEaten, _prevRaw;
+    const TritonButtons Squeezed = TritonButtons.L4 | TritonButtons.L5 | TritonButtons.R4 | TritonButtons.R5 |
+                                   TritonButtons.LeftTriggerClick | TritonButtons.RightTriggerClick;
+    const int SlowPressMs = 3000;
     long _qamDownAt = -1;
     bool _qamHeldFired;
 
     /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
     void CaptureButton(TritonState s, long now)
     {
-        bool qam = s.Has(TritonButtons.QAM);
+        bool qam = s.Has(TritonButtons.QAM) && (_swallow & TritonButtons.QAM) == 0; // not a press that a menu used
         if (qam && _qamDownAt < 0) { _qamDownAt = now; _qamHeldFired = false; }
         if (qam && !_qamHeldFired && Config.CaptureButton && now - _qamDownAt >= 700)
         {
@@ -674,7 +752,7 @@ internal sealed class Engine : IDisposable
         }
         if (!qam && _qamDownAt >= 0)
         {
-            if (!_qamHeldFired && now - _qamDownAt < 700)
+            if (!_qamHeldFired && now - _qamDownAt < (Config.CaptureButton ? 700 : SlowPressMs))
             {
                 _ui.Post(_ => QamTapped?.Invoke(), null);
             }
@@ -729,11 +807,28 @@ internal sealed class Engine : IDisposable
 
     void KeySound(INavigable nav, NavKey k) { if (Config.UiSounds && (nav is not IKnowsKeys s || s.Does(k))) SC2Switcher.UI.UiSound.ForKey(k); }
 
-    void HandleNav(INavigable nav, TritonState s, long now)
+    /// <summary>The direction pressed on the D-pad or left stick. <paramref name="held"/> is the one pressed until now: a stick keeps it until it's
+    /// well on its way back, so a stick that trembles near the edge doesn't press it again and again.</summary>
+    static NavKey? Direction(in TritonState s, bool stick, NavKey? held)
+    {
+        if (s.Has(TritonButtons.DpadUp)) return NavKey.Up;
+        if (s.Has(TritonButtons.DpadDown)) return NavKey.Down;
+        if (s.Has(TritonButtons.DpadLeft)) return NavKey.Left;
+        if (s.Has(TritonButtons.DpadRight)) return NavKey.Right;
+        if (!stick) return null;
+        int pushed = held switch { NavKey.Up => s.LeftY, NavKey.Down => -s.LeftY, NavKey.Left => -s.LeftX, NavKey.Right => s.LeftX, _ => 0 };
+        if (pushed > 15000) return held;
+        return s.LeftY > 20000 ? NavKey.Up : s.LeftY < -20000 ? NavKey.Down : s.LeftX < -20000 ? NavKey.Left : s.LeftX > 20000 ? NavKey.Right : null;
+    }
+
+    INavigable? _navWas;
+
+    void HandleNav(INavigable nav, TritonState s, TritonState before, long now)
     {
         void Fire(NavKey k, bool held = false) { if (!(held && SC2Switcher.UI.ListStep.AtEnd)) KeySound(nav, k); _ui.Post(_ => { if (!nav.NavOpen) return; SC2Switcher.UI.ListStep.Repeating = held; try { nav.Nav(k); } finally { SC2Switcher.UI.ListStep.Repeating = false; } }, null); }
         bool Edge(TritonButtons b) => s.Has(b) && (_prevButtons & b) == 0;
 
+        (nav as ITestsButtons)?.Test(ref s);
         if (Edge(TritonButtons.A)) Fire(NavKey.A);
         if (Edge(TritonButtons.B)) Fire(NavKey.B);
         if (Edge(TritonButtons.X)) Fire(NavKey.X);
@@ -746,11 +841,9 @@ internal sealed class Engine : IDisposable
 
         // Directions from D-pad or left stick, with key repeat.
         bool stick = nav is not IWantsSticks;
-        NavKey? dir = null;
-        if (s.Has(TritonButtons.DpadUp) || (stick && s.LeftY > 20000)) dir = NavKey.Up;
-        else if (s.Has(TritonButtons.DpadDown) || (stick && s.LeftY < -20000)) dir = NavKey.Down;
-        else if (s.Has(TritonButtons.DpadLeft) || (stick && s.LeftX < -20000)) dir = NavKey.Left;
-        else if (s.Has(TritonButtons.DpadRight) || (stick && s.LeftX > 20000)) dir = NavKey.Right;
+        // What was held before this menu opened isn't meant for it.
+        if (nav != _navWas) { _navWas = nav; _prevStickDir = Direction(before, stick, null); _repeatKey = null; }
+        var dir = Direction(s, stick, _prevStickDir);
 
         if (dir != _prevStickDir)
         {
@@ -794,13 +887,16 @@ internal sealed class Engine : IDisposable
 
     void RumbleLoop()
     {
-        // The controller stops rumbling after ~50 ms on its own, so keep resending while active.
+        // The Steam Controller stops rumbling after ~50 ms on its own, so keep resending while active. Others go on until told to stop.
+        IPad? rumbling = null;
         while (!_stop)
         {
             Thread.Sleep(40);
+            LetGoOfQuiet();
             byte l = _rumbleLow, h = _rumbleHigh;
             IPad? d;
             lock (_lock) d = _active;
+            if (d != rumbling) { if (!_rumbleSentZero) try { rumbling?.Rumble(0, 0); } catch { } rumbling = d; }
             if (d == null) continue;
             if (l == 0 && h == 0)
             {

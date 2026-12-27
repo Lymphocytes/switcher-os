@@ -20,6 +20,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
     long _lastInput, _closeAt, _shownAt;
     readonly System.Windows.Forms.Timer _t = new() { Interval = 15 };
     public bool NavOpen => Visible;
+    string? _name; // the program the pick is for
 
     public ModePopup(Engine engine)
     {
@@ -33,6 +34,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
         BackColor = Theme.L.Panel;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
         Text = "Controller mode";
+        _ = new StayInFront(this);
         _t.Tick += (_, _) => Step();
     }
 
@@ -42,7 +44,9 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
     public void ShowPopup()
     {
         if (Visible) { Nav(NavKey.QAM); return; }
-        _sel = Math.Max(0, Array.IndexOf(Modes, _engine.Mode));
+        _engine.CheckForeground(); // it may have come to the front a moment ago
+        _name = OverlayMenu.ModeFor(_engine);
+        _sel = Math.Max(0, Array.IndexOf(Modes, _engine.PickedMode));
         _closing = false; M.Clear();
         var sb = Screen.PrimaryScreen!.Bounds; U = Kit.Unit(sb.Size);
         int w = (int)(1560 * U), h = (int)(740 * U);
@@ -76,7 +80,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
         {
             case NavKey.Left: _sel = (_sel + Modes.Length - 1) % Modes.Length; _engine.Haptic(); break;
             case NavKey.Right: case NavKey.QAM: _sel = (_sel + 1) % Modes.Length; _engine.Haptic(); break;
-            case NavKey.A: _engine.SetMode(Modes[_sel]); _engine.Haptic(); _closing = true; _closeAt = _lastInput + 320; break; // long enough to see the lever go down
+            case NavKey.A: _engine.SetMode(Modes[_sel], _name); _engine.Haptic(); _closing = true; _closeAt = _lastInput + 320; break; // long enough to see the lever go down
             case NavKey.Y:
                 if (_engine.Config.CaptureButton) { ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.SaveReplay(_engine.Config)); Close2(); return; }
                 break;
@@ -94,11 +98,13 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
         g.Clear(Theme.L.Panel);
         M.Begin();
         Theme.Line(g, "Controller mode", Theme.H(56 * u), Theme.L.Text, 60 * u, 72 * u);
+        float tw = Theme.Width(g, "Controller mode", Theme.H(56 * u));
+        Theme.Line(g, OverlayMenu.ModeForText(_name), Theme.T(30 * u), Theme.L.Mist, new RectangleF(96 * u + tw, 50 * u, Width - tw - 156 * u, 48 * u));
         var hues = new[] { Hue.Green, Hue.Blue, Hue.Amber, Hue.Violet };
         for (int i = 0; i < Modes.Length; i++)
         {
             float cx = (60 + 360 * i + 180) * u;
-            bool cur = Modes[i] == _engine.Mode;
+            bool cur = Modes[i] == _engine.PickedMode;
             float on = M.To("on" + i, cur ? 1 : 0, 300, true), f = M.To("pick" + i, i == _sel ? 1 : 0, 170);
             // the slot, lit when it's on, and its knob: up is off, down is on
             var slot = new RectangleF(cx - 30 * u, 150 * u, 60 * u, 300 * u);
@@ -123,7 +129,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
     {
         U = 1; M.Still = true;
         Size = new Size(1560, 740);
-        _sel = (Array.IndexOf(Modes, _engine.Mode) + 1) % Modes.Length;
+        _sel = (Array.IndexOf(Modes, _engine.PickedMode) + 1) % Modes.Length;
         using var bmp = new Bitmap(Width, Height);
         using (var g = Graphics.FromImage(bmp)) OnPaint(new PaintEventArgs(g, new Rectangle(0, 0, Width, Height)));
         bmp.Save(file); M.Still = false;

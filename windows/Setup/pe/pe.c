@@ -147,13 +147,13 @@ static void FreeLetters(void) {
     if (n == 2) { letW = pick[0]; letS = pick[1]; }
 }
 
-static void CopyTree(const wchar_t *from, const wchar_t *to) {
+static void CopyTree(const wchar_t *from, const wchar_t *to, const wchar_t *skip) { // skip: a folder directly inside that stays behind
     CreateDirectoryW(to, NULL); wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, L"%ls\\*", from);
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd); if (h == INVALID_HANDLE_VALUE) return;
     do {
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || (skip && !_wcsicmp(fd.cFileName, skip))) continue;
         wchar_t a[MAX_PATH], b[MAX_PATH]; swprintf(a, MAX_PATH, L"%ls\\%ls", from, fd.cFileName); swprintf(b, MAX_PATH, L"%ls\\%ls", to, fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) CopyTree(a, b);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) CopyTree(a, b, NULL);
         else { CopyFileW(a, b, FALSE); SetFileAttributesW(b, FILE_ATTRIBUTE_NORMAL); }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -185,7 +185,7 @@ static DWORD WINAPI Work(LPVOID unused) {
     if (Run(cmd, NULL) != 0) { swprintf(cmd, 1200, L"bcdboot.exe %lc:\\Windows /s %lc: /f %ls", letW, letS, uefi ? L"UEFI" : L"BIOS"); if (Run(cmd, NULL) != 0) { Fail(L"Windows was copied, but couldn't be made startable."); return 1; } }
     // 4. Switcher OS and the answers to Windows' first-start questions
     step = 3; percent = 0; InvalidateRect(win, NULL, FALSE);
-    swprintf(p, MAX_PATH, L"%ls\\SwitcherOS", root); swprintf(q, MAX_PATH, L"%lc:\\SwitcherOS", letW); CopyTree(p, q);
+    swprintf(p, MAX_PATH, L"%ls\\SwitcherOS", root); swprintf(q, MAX_PATH, L"%lc:\\SwitcherOS", letW); CopyTree(p, q, L"pe"); // not these pages: a stick started later on this PC would find them on the disk first
     swprintf(q, MAX_PATH, L"%lc:\\Windows\\Panther", letW); CreateDirectoryW(q, NULL);
     swprintf(p, MAX_PATH, L"%ls\\SwitcherOS\\setup\\first-start.xml", root); swprintf(q, MAX_PATH, L"%lc:\\Windows\\Panther\\unattend.xml", letW);
     if (!CopyFileW(p, q, FALSE)) { Fail(L"Switcher OS couldn't be copied to the new Windows."); return 1; }
@@ -315,25 +315,36 @@ static void Press(int k) {
 // Controllers: PlayStation, Switch Pro and most others as plain HID. Xbox ones only if this Windows has XInput of its own (Windows PE has none).
 typedef struct { WORD b; BYTE lt, rt; SHORT lx, ly, rx, ry; } XGP; typedef struct { DWORD n; XGP g; } XST;
 static DWORD (WINAPI *XGet)(DWORD, XST *);
-typedef struct { HANDLE h; OVERLAPPED ov; BYTE buf[128]; int len, kind, pending; void *prep; USHORT vid; } Pad;
-static Pad pads[8]; static int nPads = 0; static HMODULE hid;
+typedef struct { HANDLE h; OVERLAPPED ov; BYTE buf[128]; int len, kind, pending, rested, bits; void *prep; USHORT vid; wchar_t path[512]; } Pad;
+// h is NULL in a free slot. A pad never moves to another slot: Windows writes into its buf while a read is pending.
+// rested: it has been seen with its OK button up since it was plugged in. bits: its last known state.
+#define MAXPADS 8
+static Pad pads[MAXPADS]; static HMODULE hid;
 typedef struct { USHORT Usage, UsagePage, InLen, OutLen, FeatLen, r[17], nLink, nInBtn, nInVal, nInIdx, x[6]; } HCAPS;
 static BOOLEAN (WINAPI *HidD_GetPreparsedData)(HANDLE, void **); static LONG (WINAPI *HidP_GetCaps)(void *, HCAPS *);
 static LONG (WINAPI *HidP_GetUsages)(int, USHORT, USHORT, USHORT *, ULONG *, void *, char *, ULONG); static LONG (WINAPI *HidP_GetUsageValue)(int, USHORT, USHORT, USHORT, ULONG *, void *, char *, ULONG);
 static void (WINAPI *HidD_GetHidGuid)(GUID *); typedef struct { ULONG size; USHORT vid, pid, ver; } HATTR; static BOOLEAN (WINAPI *HidD_GetAttributes)(HANDLE, HATTR *);
 
+static void ClosePad(Pad *p) {
+    DWORD got; if (p->pending) { CancelIo(p->h); GetOverlappedResult(p->h, &p->ov, &got, TRUE); } // wait until Windows is done with buf
+    CloseHandle(p->h); CloseHandle(p->ov.hEvent); memset(p, 0, sizeof *p);
+}
+
+// Looks for controllers that were plugged in since the last time. The ones already open stay open: closing and opening them
+// again makes a button that is held look released for a moment and then pressed anew, which walked a held A up to the erase page and through it.
 static void OpenPads(void) {
-    for (int i = 0; i < nPads; i++) { CancelIo(pads[i].h); CloseHandle(pads[i].h); CloseHandle(pads[i].ov.hEvent); } nPads = 0;
     if (!hid) return; GUID g; HidD_GetHidGuid(&g);
     HDEVINFO set = SetupDiGetClassDevsW(&g, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE); if (set == INVALID_HANDLE_VALUE) return;
     SP_DEVICE_INTERFACE_DATA d = { sizeof d };
-    for (int i = 0; nPads < 8 && SetupDiEnumDeviceInterfaces(set, NULL, &g, i, &d); i++) {
+    for (int i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &g, i, &d); i++) {
         BYTE b[1024]; SP_DEVICE_INTERFACE_DETAIL_DATA_W *det = (void *)b; det->cbSize = sizeof *det;
         if (!SetupDiGetDeviceInterfaceDetailW(set, &d, det, sizeof b, NULL, NULL)) continue;
+        Pad *p = NULL; int open = 0; for (int j = 0; j < MAXPADS; j++) { if (!pads[j].h) { if (!p) p = &pads[j]; } else if (!_wcsicmp(pads[j].path, det->DevicePath)) open = 1; }
+        if (open) continue; if (!p) break;
         HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL); if (h == INVALID_HANDLE_VALUE) continue;
         void *prep; HCAPS c; HATTR a = { sizeof a };
         if (HidD_GetPreparsedData(h, &prep) && HidP_GetCaps(prep, &c) == 0x110000 && c.UsagePage == 1 && (c.Usage == 4 || c.Usage == 5) && c.InLen <= 128) {
-            Pad *p = &pads[nPads++]; memset(p, 0, sizeof *p); p->h = h; p->prep = prep; p->len = c.InLen; p->ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+            p->h = h; wcsncpy(p->path, det->DevicePath, 511); p->prep = prep; p->len = c.InLen; p->ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
             HidD_GetAttributes(h, &a); p->vid = a.vid; p->kind = a.vid == 0x054C ? 2 : a.vid == 0x057E ? 3 : 1;
         } else CloseHandle(h);
     }
@@ -342,34 +353,40 @@ static void OpenPads(void) {
 
 static int lastBits = 0, repeatAt = 0, heldOk = 0;
 static int armed = 0; // the erase page only counts a hold that STARTED on that page, never one carried over from choosing the disk
-static int ReadPads(void) { // bits: 1 up, 2 down, 4 ok, 8 back
-    int bits = 0;
-    if (XGet) for (DWORD i = 0; i < 4; i++) { XST s; if (XGet(i, &s) == 0) { if (s.g.b & 1 || s.g.ly > 16000) bits |= 1; if (s.g.b & 2 || s.g.ly < -16000) bits |= 2; if (s.g.b & 0x1000) bits |= 4; if (s.g.b & 0x2000) bits |= 8; if (bits) padKind = 1; } }
-    for (int i = 0; i < nPads; i++) {
-        Pad *p = &pads[i]; DWORD got = 0;
+static void ReadReport(Pad *p) { // takes the buttons out of the report that just came in
+    USHORT u[32]; ULONG n = 32, v = 8; int b = p->bits; // a report of another kind says nothing about the buttons: they stay as they were
+    if (HidP_GetUsages(0, 9, 0, u, &n, p->prep, (char *)p->buf, p->len) == 0x110000) {
+        int ok = p->kind == 2 ? 2 : p->kind == 3 ? 2 : 1, back = p->kind == 2 ? 3 : p->kind == 3 ? 1 : 2; b &= ~(4 | 8);
+        for (ULONG k = 0; k < n; k++) { if (u[k] == ok) b |= 4; if (u[k] == back) b |= 8; }
+        if (!(b & 4)) p->rested = 1;
+    }
+    if (HidP_GetUsageValue(0, 1, 0, 0x39, &v, p->prep, (char *)p->buf, p->len) == 0x110000) { b &= ~(1 | 2); if (v == 0 || v == 1 || v == 7) b |= 1; if (v >= 3 && v <= 5) b |= 2; }
+    p->bits = b;
+}
+
+static int ReadPads(void) { // bits: 1 up, 2 down, 4 ok, 8 back, 16 ok on a controller that was seen with ok up since it was plugged in
+    static int xRested[4]; int bits = 0;
+    if (XGet) for (DWORD i = 0; i < 4; i++) { XST s; if (XGet(i, &s) != 0) xRested[i] = 0; else { if (s.g.b & 1 || s.g.ly > 16000) bits |= 1; if (s.g.b & 2 || s.g.ly < -16000) bits |= 2; if (!(s.g.b & 0x1000)) xRested[i] = 1; else bits |= xRested[i] ? 4 | 16 : 4; if (s.g.b & 0x2000) bits |= 8; if (bits) padKind = 1; } }
+    for (int i = 0; i < MAXPADS; i++) {
+        Pad *p = &pads[i]; DWORD got = 0; int gone = 0; if (!p->h) continue;
         for (int guard = 0; guard < 8; guard++) {
-            if (!p->pending) { ResetEvent(p->ov.hEvent); if (ReadFile(p->h, p->buf, p->len, &got, &p->ov)) p->pending = 2; else if (GetLastError() == ERROR_IO_PENDING) p->pending = 1; else break; }
-            if (p->pending == 1) { if (!GetOverlappedResult(p->h, &p->ov, &got, FALSE)) break; }
-            p->pending = 0;
+            if (!p->pending) { ResetEvent(p->ov.hEvent); if (ReadFile(p->h, p->buf, p->len, &got, &p->ov)) p->pending = 2; else if (GetLastError() == ERROR_IO_PENDING) p->pending = 1; else { gone = 1; break; } }
+            if (p->pending == 1 && !GetOverlappedResult(p->h, &p->ov, &got, FALSE)) { if (GetLastError() != ERROR_IO_INCOMPLETE) { p->pending = 0; gone = 1; } break; }
+            p->pending = 0; ReadReport(p); // every report, not just the last: a release can be followed by one without buttons
         }
-        USHORT u[32]; ULONG n = 32, v = 8; int b = 0;
-        if (HidP_GetUsages(0, 9, 0, u, &n, p->prep, (char *)p->buf, p->len) == 0x110000) {
-            int ok = p->kind == 2 ? 2 : p->kind == 3 ? 2 : 1, back = p->kind == 2 ? 3 : p->kind == 3 ? 1 : 2;
-            for (ULONG k = 0; k < n; k++) { if (u[k] == ok) b |= 4; if (u[k] == back) b |= 8; }
-        }
-        if (HidP_GetUsageValue(0, 1, 0, 0x39, &v, p->prep, (char *)p->buf, p->len) == 0x110000) { if (v == 0 || v == 1 || v == 7) b |= 1; if (v >= 3 && v <= 5) b |= 2; }
-        if (b) padKind = p->kind; bits |= b;
+        if (gone) { ClosePad(p); continue; } // unplugged: nothing on it is held any more. OpenPads finds it again when it's back
+        if (p->bits) padKind = p->kind; bits |= p->bits; if ((p->bits & 4) && p->rested) bits |= 16;
     }
     return bits;
 }
 
 static void Tick(void) {
     static int n = 0; if ((n++ & 127) == 0 && page != P_WORK) OpenPads();
-    int bits = ReadPads(); if (GetForegroundWindow() == win && (GetAsyncKeyState(VK_RETURN) & 0x8000)) heldOk = 1; else heldOk = 0;
+    int bits = ReadPads(), enter = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0; heldOk = enter && GetForegroundWindow() == win;
     int now = (int)GetTickCount();
     if (page == P_CONFIRM) {
-        if (!((bits & 4) || heldOk)) armed = 1;
-        if (((bits & 4) || heldOk) && armed) { hold += 3; if (hold >= 100) { hold = 0; StartWork(); } InvalidateRect(win, NULL, FALSE); }
+        if (!((bits & 4) || enter)) armed = 1;
+        if (((bits & 16) || heldOk) && armed) { hold += 3; if (hold >= 100) { hold = 0; StartWork(); } InvalidateRect(win, NULL, FALSE); }
         else if (hold) { hold = 0; InvalidateRect(win, NULL, FALSE); }
         if ((bits & 8) && !(lastBits & 8)) Press(K_BACK);
     } else {

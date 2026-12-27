@@ -201,7 +201,9 @@ internal static class NetApi
         }
         Sys.Run("netsh.exe", $"wlan connect name=\"{w.Ssid}\" ssid=\"{w.Ssid}\"");
         for (int i = 0; i < 15; i++) { Thread.Sleep(1000); if (Connected().Ssid == w.Ssid) return $"Connected to {w.Ssid}"; }
-        return $"Couldn't connect to {w.Ssid}. Check the password.";
+        if (w.Known) return $"Couldn't connect to {w.Ssid}. If its password changed, forget the network first.";
+        Forget(w.Ssid); // saved just now with a password that didn't work: Windows would keep trying it and never ask again
+        return $"Couldn't connect to {w.Ssid}. Check the password and try again.";
     }
 
     public static void Disconnect() => Sys.Run("netsh.exe", "wlan disconnect");
@@ -333,11 +335,15 @@ internal static class UpdateApi
     public static List<Update> Search()
     {
         if (_waiting is { } kept && Environment.TickCount64 - _checked < 600_000) return kept;
-        var o = Sys.Ps(@"$s = New-Object -ComObject Microsoft.Update.Session
+        LastResult = null; // an older answer says nothing about now
+        // Stop at the first problem: without it, a check that failed (no internet) went on to say DONE with nothing waiting.
+        var o = Sys.Ps(@"$ErrorActionPreference = 'Stop'
+$s = New-Object -ComObject Microsoft.Update.Session
 $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+if ($r.ResultCode -ne 2 -and $r.ResultCode -ne 3) { exit 1 }
 foreach ($u in $r.Updates) { ""U`t$($u.Title)`t$([math]::Round($u.MaxDownloadSize/1MB))"" }
 ""DONE""", 300000);
-        if (!o.Contains("DONE")) throw new Exception("Windows Update didn't answer. Try again in a minute.");
+        if (!o.Split('\n').Any(l => l.Trim() == "DONE")) { LastResult = "Couldn't check for updates"; throw new Exception("Windows Update couldn't check. See if the internet works, then try again."); }
         Sys.RegSet(@"HKCU\Software\SC2Switcher", "LastUpdateCheck", DateTime.Now.ToString("o"), RegistryValueKind.String);
         _checked = Environment.TickCount64;
         return _waiting = o.Split('\n').Where(l => l.StartsWith("U\t")).Select(l => l.TrimEnd('\r').Split('\t')).Select(a => new Update(a[1], a.Length > 2 && a[2] != "0" ? a[2] + " MB" : "")).ToList();
@@ -346,8 +352,10 @@ foreach ($u in $r.Updates) { ""U`t$($u.Title)`t$([math]::Round($u.MaxDownloadSiz
     public static string Install()
     {
         Forget();
-        var o = Sys.Ps(@"$s = New-Object -ComObject Microsoft.Update.Session
+        var o = Sys.Ps(@"$ErrorActionPreference = 'Stop'
+$s = New-Object -ComObject Microsoft.Update.Session
 $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+if ($r.ResultCode -ne 2 -and $r.ResultCode -ne 3) { exit 1 }
 if ($r.Updates.Count -eq 0) { ""R`tnone""; return }
 $c = New-Object -ComObject Microsoft.Update.UpdateColl
 foreach ($u in $r.Updates) { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$c.Add($u) }
@@ -555,7 +563,8 @@ internal static class AboutApi
 
 internal static class StorageApi
 {
-    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+    // 24 bytes on 64-bit Windows: packed any tighter, Windows turns it down or the numbers land in the wrong place
+    [StructLayout(LayoutKind.Sequential)] struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string? root, ref SHQUERYRBINFO info);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(IntPtr hwnd, string? root, uint flags);
 

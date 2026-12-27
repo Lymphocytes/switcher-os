@@ -151,6 +151,7 @@ internal sealed class FilesScreen : ScreenForm
 
     void Reload(string? selectName = null)
     {
+        if (_search != null) { Search(_search, selectName); return; } // results stay results: they're looked up again, not swapped for the folder
         int gen = ++_loadGen;
         var path = _path; bool hidden = _hidden; var sort = _sort; bool desc = _desc;
         if (path == null)
@@ -242,10 +243,16 @@ internal sealed class FilesScreen : ScreenForm
     {
         text = text.Trim();
         if (text.Length == 0) return;
+        _picked.Clear(); // what was selected is out of sight now, so no action may land on it
+        Search(text, null);
+    }
+
+    void Search(string text, string? selectName)
+    {
         var root = _path ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         _search = text; _busy = $"Searching for \"{text}\"…";
         int gen = ++_loadGen;
-        bool hidden = _hidden;
+        bool hidden = _hidden; var sort = _sort; bool desc = _desc;
         Task.Run(() =>
         {
             var opts = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
@@ -253,14 +260,26 @@ internal sealed class FilesScreen : ScreenForm
             foreach (var p in Directory.EnumerateFileSystemEntries(root, "*" + text + "*", opts))
             {
                 bool isDir = Directory.Exists(p);
-                hits.Add(new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" });
+                var hit = new Entry { Name = System.IO.Path.GetFileName(p), Path = p, IsDir = isDir, Sub = System.IO.Path.GetDirectoryName(p) ?? "" };
+                try { hit.Modified = File.GetLastWriteTime(p); if (!isDir) hit.Size = new FileInfo(p).Length; } catch { } // for Sort by
+                hits.Add(hit);
                 if (hits.Count >= 500 || gen != _loadGen) break;
             }
-            return hits;
+            return Sorted(hits.Where(h => h.IsDir), sort, desc).Concat(Sorted(hits.Where(h => !h.IsDir), sort, desc)).ToList();
         }).ContinueWith(t =>
         {
             if (gen != _loadGen || IsDisposed) return;
-            BeginInvoke(() => { _busy = null; _entries = t.IsFaulted ? new() : t.Result; _sel = 0; _cols = 5; _grid.Reset(); if (_entries.Count == 0) Toast("Nothing found"); Invalidate(); });
+            BeginInvoke(() =>
+            {
+                if (gen != _loadGen) return; // another folder was opened meanwhile
+                _busy = null; _entries = t.IsFaulted ? new() : t.Result; _cols = 5;
+                // names repeat across folders: stay where the cursor was if that still fits, before looking for the name elsewhere
+                int at = Math.Clamp(_sel, 0, Math.Max(0, _entries.Count - 1));
+                int named = selectName == null || Cur?.Name == selectName ? -1 : _entries.FindIndex(e => e.Name.Equals(selectName, StringComparison.OrdinalIgnoreCase));
+                _sel = selectName == null ? 0 : named >= 0 ? named : at;
+                if (selectName == null) { _grid.Reset(); if (_entries.Count == 0) Toast("Nothing found"); }
+                Invalidate();
+            });
         });
         Invalidate();
     }
@@ -273,6 +292,7 @@ internal sealed class FilesScreen : ScreenForm
 
     public override void Nav(NavKey k)
     {
+        if (AskNav(k)) return;
         if (_kb.IsOpen) { var r = _kb.Nav(k); if (r != null) { var d = _kbDone; _kbDone = null; d?.Invoke(r); } Invalidate(); return; }
         if (_menu != null) { MenuNav(k); Invalidate(); return; }
         if (_inSide) { SideNav(k); Invalidate(); return; }
@@ -373,7 +393,7 @@ internal sealed class FilesScreen : ScreenForm
             if (t.Count > 0) items.Add(new MenuItem { Title = "Delete forever", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Deleting…", () => { int n = Bin.Delete(t); return $"Deleted {n} item{(n == 1 ? "" : "s")}"; }) });
             if (_entries.Count > 0) items.Add(new MenuItem { Title = "Empty Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Danger = true, Run = () => Busy("Emptying…", () => { Bin.Empty(); return "Recycle Bin emptied"; }) });
             if (t.Count > 0) items.Add(new MenuItem { Title = "Select all", Glyph = "\uE8B3", Hue = Hue.Blue, Run = () => { foreach (var e in _entries) _picked.Add(e.Path); } });
-            _menu = items; _menuTitle = t.Count == 1 ? Cur?.Name ?? "Recycle Bin" : t.Count > 1 ? $"{t.Count} items" : "Recycle Bin"; _menuSel = 0;
+            _menu = items; _menuTitle = t.Count == 1 ? _entries.Find(e => e.Path == t[0])?.Name ?? "Recycle Bin" : t.Count > 1 ? $"{t.Count} items" : "Recycle Bin"; _menuSel = 0;
             if (items.Count == 0) { _menu = null; Toast("The Recycle Bin is empty"); }
             return;
         }
@@ -389,7 +409,11 @@ internal sealed class FilesScreen : ScreenForm
         }
         if (_path != null && (_clip.Count > 0 || ClipboardFiles().Count > 0)) items.Add(new MenuItem { Title = $"Paste here", Glyph = "\uE77F", Hue = Hue.Pink, Run = Paste });
         if (one != null) items.Add(new MenuItem { Title = "Rename", Glyph = "\uE8AC", Hue = Hue.Teal, Run = () => Rename(one) });
-        if (t.Count > 0) items.Add(new MenuItem { Title = "Delete", Sub = "To the Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Run = () => Delete(t), Danger = true });
+        if (t.Count > 0)
+        {
+            bool bin = t.All(Recycler.HasBin); // without one, Delete asks a question of its own
+            items.Add(new MenuItem { Title = bin ? "Delete" : "Delete forever", Sub = bin ? "To the Recycle Bin" : "This drive has no Recycle Bin", Glyph = "\uE74D", Hue = Hue.Red, Run = () => Delete(t), Danger = bin });
+        }
         if (_path != null) items.Add(new MenuItem { Title = "New folder", Glyph = "\uE8F4", Hue = Hue.Amber, Run = NewFolder });
         if (t.Count > 0 && _path != null) items.Add(new MenuItem { Title = "Compress to zip", Glyph = "\uF020", Hue = Hue.Violet, Run = () => Zip(t) });
         if (oneFile && one!.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) items.Add(new MenuItem { Title = "Extract all", Glyph = "\uF020", Hue = Hue.Violet, Run = () => Unzip(one) });
@@ -398,6 +422,7 @@ internal sealed class FilesScreen : ScreenForm
         if (t.Count > 0) items.Add(new MenuItem { Title = "Copy path", Glyph = "\uE71B", Hue = Hue.Grey, Run = () => { try { Clipboard.SetText(string.Join(Environment.NewLine, t)); Toast("Path copied"); } catch { } } });
         if (one != null || _path != null) items.Add(new MenuItem { Title = "Properties", Glyph = "\uE946", Hue = Hue.Grey, Run = () => ShowProperties(one ?? _path!) });
         if (!GameMode) items.Add(new MenuItem { Title = "Open in Windows File Explorer", Glyph = "\uE838", Hue = Hue.Grey, Run = () => OpenInExplorer(one != null ? "/select," + one : _path ?? "") });
+        if (items.Count == 0) return; // on Files' own Home there's nothing to do with a place but open it
         _menu = items; _menuTitle = label; _menuSel = 0;
     }
 
@@ -445,6 +470,13 @@ internal sealed class FilesScreen : ScreenForm
     void SetClip(List<string> items, bool cut)
     {
         _clip = items; _clipCut = cut;
+        ToClipboard(items, cut);
+        _picked.Clear();
+        Toast((cut ? "Cut " : "Copied ") + (items.Count == 1 ? System.IO.Path.GetFileName(items[0].TrimEnd('\\')) : $"{items.Count} items"));
+    }
+
+    static void ToClipboard(List<string> items, bool cut)
+    {
         try
         {
             var data = new DataObject();
@@ -454,8 +486,6 @@ internal sealed class FilesScreen : ScreenForm
             Clipboard.SetDataObject(data, true);
         }
         catch { }
-        _picked.Clear();
-        Toast((cut ? "Cut " : "Copied ") + (items.Count == 1 ? System.IO.Path.GetFileName(items[0].TrimEnd('\\')) : $"{items.Count} items"));
     }
 
     static List<string> ClipboardFiles()
@@ -471,11 +501,20 @@ internal sealed class FilesScreen : ScreenForm
         if (src.Count == 0) return;
         Busy(cut ? "Moving…" : "Copying…", () =>
         {
-            foreach (var s in src)
+            var left = new List<string>(src); // what still has to move, so trying again after a problem goes on from there
+            try { foreach (var s in src) { One(s); left.Remove(s); } }
+            catch (Exception e) when (cut && left.Count < src.Count)
+            {
+                throw new IOException($"{src.Count - left.Count} of {src.Count} moved. {e.Message} Paste again to move the rest.", e);
+            }
+            finally { if (cut) try { BeginInvoke(() => Moved(src, left)); } catch { } }
+            return cut ? "Moved" : "Pasted";
+
+            void One(string s)
             {
                 var name = System.IO.Path.GetFileName(s.TrimEnd('\\'));
-                bool sameFolder = string.Equals(System.IO.Path.GetDirectoryName(s.TrimEnd('\\')), dest.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-                if (cut && sameFolder) continue;
+                bool sameFolder = string.Equals(System.IO.Path.GetDirectoryName(s.TrimEnd('\\'))?.TrimEnd('\\'), dest.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                if (cut && sameFolder) return;
                 var target = Unique(dest, name);
                 bool dir = Directory.Exists(s);
                 if (cut && string.Equals(System.IO.Path.GetPathRoot(s), System.IO.Path.GetPathRoot(dest), StringComparison.OrdinalIgnoreCase))
@@ -489,9 +528,15 @@ internal sealed class FilesScreen : ScreenForm
                     if (cut) { if (dir) FileSystem.DeleteDirectory(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); else FileSystem.DeleteFile(s, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); }
                 }
             }
-            if (cut) _clip = new();
-            return cut ? "Moved" : "Pasted";
         });
+    }
+
+    /// <summary>After a move: only what didn't make it stays ready to paste, in Windows' clipboard too.</summary>
+    void Moved(List<string> src, List<string> left)
+    {
+        if (ReferenceEquals(_clip, src)) _clip = left;
+        if (!ClipboardFiles().SequenceEqual(src)) return; // something else was copied meanwhile
+        if (left.Count > 0) ToClipboard(left, true); else try { Clipboard.Clear(); } catch { }
     }
 
     static string Unique(string dir, string name)
@@ -527,15 +572,14 @@ internal sealed class FilesScreen : ScreenForm
 
     void Delete(List<string> items)
     {
-        Busy("Moving to the Recycle Bin…", () =>
-        {
-            foreach (var p in items)
-            {
-                if (Directory.Exists(p)) FileSystem.DeleteDirectory(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-                else if (File.Exists(p)) FileSystem.DeleteFile(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            }
-            return items.Count == 1 ? "Moved to the Recycle Bin" : $"Moved {items.Count} items to the Recycle Bin";
-        });
+        if (items.All(Recycler.HasBin)) { Delete(items, forGood: false); return; }
+        Ask(items.Count == 1 ? "Delete it forever?" : $"Delete {items.Count} items forever?", "This drive has no Recycle Bin, so this can't be undone", "Delete forever", () => Delete(items, forGood: true));
+    }
+
+    void Delete(List<string> items, bool forGood)
+    {
+        var owner = Handle;
+        Busy(forGood ? "Deleting…" : "Moving to the Recycle Bin…", () => Recycler.Delete(items, forGood, owner));
         _picked.Clear();
     }
 
@@ -660,7 +704,7 @@ internal sealed class FilesScreen : ScreenForm
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (_kb.IsOpen) { base.OnKeyDown(e); return; }   // typing a name: the shared rules (letters, Space, Backspace) apply, not Files' own keys
+        if (_kb.IsOpen || Asking) { base.OnKeyDown(e); return; }   // typing a name or answering a question: the shared rules (letters, Space, Backspace) apply, not Files' own keys
         if (e.Control && e.KeyCode == Keys.C && !_kb.IsOpen) { SetClip(Targets(), false); return; }
         if (e.Control && e.KeyCode == Keys.X && !_kb.IsOpen) { SetClip(Targets(), true); return; }
         if (e.Control && e.KeyCode == Keys.V && !_kb.IsOpen && _path != null) { Paste(); return; }
@@ -675,9 +719,19 @@ internal sealed class FilesScreen : ScreenForm
         if (k is { } kk) Nav(kk);
     }
 
+    /// <summary>On a file or folder a right click opens its actions; anywhere else it goes back.</summary>
+    protected override bool RightClickBack
+    {
+        get { var p = PointToClient(MousePosition); return _kb.IsOpen || _menu != null || !_hits.Any(h => h.R.Contains(p)); }
+    }
+
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (_kb.IsOpen) { if (_kb.Click(e.Location)) Invalidate(); return; }
+        if (_kb.IsOpen)
+        {
+            if (_kb.Click(e.Location) && !_kb.IsOpen) { var d = _kbDone; _kbDone = null; d?.Invoke(_kb.Text); } // Enter, like in Nav
+            Invalidate(); return;
+        }
         if (_menu != null)
         {
             foreach (var (r, i) in _menuHits) if (r.Contains(e.Location)) { _menuSel = i; MenuNav(NavKey.A); Invalidate(); return; }

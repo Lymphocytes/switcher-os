@@ -19,6 +19,9 @@ internal abstract class ScreenForm : Form, INavigable
     public static void CloseAll() { foreach (var s in _all.Where(s => s.Visible).ToList()) s.CloseScreen(); }
     public static bool AnyOpen => _all.Any(s => s.Visible);
 
+    /// <summary>The TV was turned on, or its resolution changed: what's open fills the new screen.</summary>
+    static ScreenForm() => Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => { foreach (var s in _all.ToList()) s.Later(s.FillScreen); };
+
     protected ScreenForm(Engine engine, string title)
     {
         _engine = engine;
@@ -58,11 +61,18 @@ internal abstract class ScreenForm : Form, INavigable
         try { if (!IsDisposed && IsHandleCreated && Visible) BeginInvoke(a); } catch { }
     }
 
+    void FillScreen()
+    {
+        var b = Screen.PrimaryScreen!.Bounds;
+        if (Bounds == b) return;
+        Bounds = b; U = Kit.Unit(Size);
+        M.Clear(); Invalidate();
+    }
+
     protected void OpenScreen()
     {
         SC2Switcher.Shell.Quiet.Wake();
-        Bounds = Screen.PrimaryScreen!.Bounds;
-        U = Kit.Unit(Size);
+        FillScreen(); U = Kit.Unit(Size);
         if (!Visible) { M.Clear(); Show(); }
         SC2Switcher.Shell.Foreground.Bring(Handle);
         _engine.PushNav(this);
@@ -145,11 +155,14 @@ internal abstract class ScreenForm : Form, INavigable
             else if (m.Msg == 0x0205) AskNav(NavKey.B);   // right button up: keep it
             return;
         }
+        // The click that went back is over: letting go of the button must not also click what the screen shows now.
+        if (m.Msg == 0x0205 && _wentBack) { _wentBack = false; Capture = false; return; }
         base.WndProc(ref m);
     }
 
     /// <summary>Right click goes back, except on screens that use it for something of their own.</summary>
     protected virtual bool RightClickBack => true;
+    bool _wentBack;
 
     public abstract void Nav(NavKey k);
 
@@ -183,7 +196,7 @@ internal abstract class ScreenForm : Form, INavigable
     {
         _engine.KeysUsed(true);
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Right && RightClickBack) Nav(NavKey.B);
+        if (e.Button == MouseButtons.Right) { _wentBack = RightClickBack; if (_wentBack) Nav(NavKey.B); }
     }
 
     protected abstract void Draw(Graphics g, float u);

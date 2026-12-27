@@ -668,7 +668,7 @@ internal sealed partial class SettingsHub
             return new List<Item>
             {
                 Header("Captures"),
-                Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: tap ••• to save the last moments, hold to start or stop recording"),
+                Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y to save the last moments"),
                 new() { Title = "Start or stop recording", Sub = "AMD Software, " + c.CaptureRecordKeys, Run = () => { SC2Switcher.Shell.Capture.ToggleRecording(c); Toast("Sent to AMD Software"); } },
                 new() { Title = "Take a screenshot", Sub = "AMD Software, " + c.CaptureScreenshotKeys, Run = () => { SC2Switcher.Shell.Capture.Screenshot(c); Toast("Sent to AMD Software"); } },
                 new() { Title = "See my captures", Sub = SC2Switcher.Shell.Capture.RecordingsFolder, Run = () => FilesOpen(SC2Switcher.Shell.Capture.RecordingsFolder) },
