@@ -135,6 +135,7 @@ internal static class Program
         using var mutex = new Mutex(true, Watcher.MainMutex, out bool first);
         if (!first) return 0;
         Trace("main start " + string.Join(" ", args));
+        Watcher.MainStarts();
 
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

@@ -220,6 +220,13 @@ Is("helper: a cancelled shutdown that closed the switcher starts it again", Gone
 Is("helper: Windows is still closing, or was a moment ago", !GoneRule.StartAgain(true, true, 0, 600_000) && !GoneRule.StartAgain(false, true, 500, 600_000) && !GoneRule.StartAgain(false, true, -1, 30_000));
 Is("helper: Windows gives up on closing by itself after a minute: started again, not put back", !GoneRule.PutBack(false, false, true, 62_000, 250) && !GoneRule.PutBack(false, false, true, 62_000, 1600) && GoneRule.StartAgain(false, true, 1600, 62_000));
 Is("helper: a crash or a normal exit doesn't start it again", !GoneRule.StartAgain(false, false, -1, 600_000));
+Is("helper: a crash in game mode starts it again", GoneRule.AfterCrash(true, true, false, -1) && GoneRule.AfterCrash(true, true, false, 600_000));
+Is("helper: what counts as a crash", GoneRule.IsCrash(0xE0434352) && GoneRule.IsCrash(0xC0000005));
+Is("helper: closed by you, from Task Manager or by Setup is no crash", !GoneRule.IsCrash(0) && !GoneRule.IsCrash(1) && !GoneRule.IsCrash(uint.MaxValue) && !GoneRule.IsCrash(259));
+Is("helper: no crash, so it stays closed", !GoneRule.AfterCrash(false, true, false, -1));
+Is("helper: a crash with game mode off leaves you where you are", !GoneRule.AfterCrash(true, false, false, -1));
+Is("helper: not while Setup is replacing the files", !GoneRule.AfterCrash(true, true, true, -1));
+Is("helper: it crashes again soon: the Windows desktop stays", !GoneRule.AfterCrash(true, true, false, 60_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
 // Explorer windows that Files can't stand in for
