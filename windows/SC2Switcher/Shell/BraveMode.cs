@@ -701,6 +701,8 @@ internal static class Uia
     [ThreadStatic] static IUIAutomation? _uia;
     /// <summary>Where the last focused element sat on screen (empty if unknown), so the keyboard can avoid covering it.</summary>
     public static Rectangle LastFocusRect;
+    /// <summary>The element <see cref="FocusInfo"/> found last on this thread is a password box.</summary>
+    [ThreadStatic] public static bool FocusIsPassword;
 
     /// <summary>
     /// What has keyboard focus anywhere on the PC: whether it's a box you can type in, which process owns it, and a key
@@ -718,6 +720,8 @@ internal static class Uia
                 int type = ct is int i ? i : 0;
                 el.GetCurrentPropertyValue(30002, out var pidv);               // ProcessId
                 int pid = pidv is int p ? p : 0;
+                el.GetCurrentPropertyValue(30019, out var secret);             // IsPassword
+                FocusIsPassword = secret is true;
                 el.GetCurrentPropertyValue(30000, out var rid);                // RuntimeId
                 el.GetCurrentPropertyValue(30001, out var rect);               // BoundingRectangle
                 if (rect is double[] fr && fr.Length == 4) LastFocusRect = new Rectangle((int)fr[0], (int)fr[1], (int)fr[2], (int)fr[3]);

@@ -26,6 +26,10 @@ internal sealed class OnScreenKeyboard
     public bool Live { get; set; }
     /// <summary>Show what's typed above the keys (off when the screen has its own box for it).</summary>
     public bool Strip { get; set; } = true;
+    /// <summary>Show dots instead of what's typed (a password box).</summary>
+    public bool Secret { get; set; }
+    /// <summary>Another text box has the focus: what was typed in the last one is gone from the strip.</summary>
+    public void NextBox() { _text = ""; _repaint(); }
     /// <summary>What has been typed so far.</summary>
     public string Text => _text;
     string _prompt = "", _text = "";
@@ -156,7 +160,7 @@ internal sealed class OnScreenKeyboard
             case "{emoji}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.Emoji(); return "";
             case "{clip}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.ClipboardHistory(); return "";
             case "{voice}": IsOpen = false; _repaint(); SC2Switcher.Shell.WinTools.VoiceTyping(); return "";
-            case "{tab}": if (Live) Input.Combo(0x09); break;
+            case "{tab}": if (Live) { Input.Combo(0x09); _text = ""; Secret = true; } break; // dots until it's known what kind of box comes next
             case "{bksp}":
                 if (_text.Length > 0) _text = _text[..^1];
                 if (Live) Input.Combo(0x08);
@@ -200,7 +204,7 @@ internal sealed class OnScreenKeyboard
             float my = top + 38 * u, x = left;
             var pf = Theme.T(26 * u); var tf = Theme.T(32 * u, true);
             if (_text.Length == 0) { Theme.Line(g, _prompt, pf, L.Mist, x + 14 * u, my); }
-            string shown = _text;
+            string shown = Secret ? new string('\u2022', _text.Length) : _text;
             while (shown.Length > 4 && Theme.Width(g, shown, tf) > 1600 * u) shown = shown[Math.Max(1, shown.Length / 12)..];
             if (shown.Length > 0) { Theme.Line(g, shown, tf, L.Text, x, my); x += Theme.Width(g, shown, tf) + 3 * u; }
             using (var cb = new SolidBrush(L.Go)) g.FillRectangle(cb, x, my - 20 * u, 4 * u, 40 * u);
@@ -268,6 +272,44 @@ internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOver
         BackColor = Theme.L.Panel;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
         _kb = new OnScreenKeyboard(Invalidate) { Live = true };
+        _look.Tick += (_, _) => Look();
+    }
+
+    // While it's open: is it a password box, and is it still the same box? Asked here because the pop-up can be off or the box picked by the browser controls.
+    readonly System.Windows.Forms.Timer _look = new() { Interval = 250 };
+    int _asking, _opened; bool _placed; string _box = "";
+
+    void Look()
+    {
+        if (Interlocked.Exchange(ref _asking, 1) != 0) return; // the last question isn't answered yet
+        int opened = _opened;
+        Task.Run(() =>
+        {
+            try
+            {
+                var (_, pid, key) = Uia.FocusInfo();
+                bool secret = Uia.FocusIsPassword; var rect = Uia.LastFocusRect;
+                if (pid != 0 && pid != Environment.ProcessId) BeginInvoke(() => { if (Visible && opened == _opened) Looked(key, secret, rect); });
+            }
+            catch { }
+            finally { Volatile.Write(ref _asking, 0); }
+        });
+    }
+
+    void Looked(string key, bool secret, Rectangle rect)
+    {
+        if (_box.Length > 0 && key != _box) _kb.NextBox();
+        _box = key;
+        if (_kb.Secret != secret) { _kb.Secret = secret; Invalidate(); }
+        if (!_placed) { _placed = true; var at = Place(rect); if (at != Bounds) Bounds = at; }
+    }
+
+    /// <summary>Along the bottom, or at the top when the text box is low on the screen and would be hidden.</summary>
+    Rectangle Place(Rectangle box)
+    {
+        var b = Screen.PrimaryScreen!.Bounds; int h = (int)(OnScreenKeyboard.Units * _u);
+        bool top = box.Height > 0 && box.Height < b.Height / 2 && box.Bottom > b.Bottom - h - 10 && box.Top > b.Top + h;
+        return top ? new Rectangle(b.Left, b.Top, b.Width, h) : new Rectangle(b.Left, b.Bottom - h, b.Width, h);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -278,22 +320,22 @@ internal sealed class ControllerKeyboard : Form, ITypesInApps, INavigable, IOver
 
     public void Open(string prompt)
     {
-        var b = Screen.PrimaryScreen!.Bounds;
-        _u = Kit.Unit(b.Size); int h = (int)(OnScreenKeyboard.Units * _u);
-        // a text box low on the screen would be hidden: put the keyboard at the top instead
-        var fr = Uia.LastFocusRect;
-        bool top = fr.Height > 0 && fr.Height < b.Height / 2 && fr.Bottom > b.Bottom - h - 10 && fr.Top > b.Top + h;
-        Bounds = top ? new Rectangle(b.Left, b.Top, b.Width, h) : new Rectangle(b.Left, b.Bottom - h, b.Width, h);
+        _u = Kit.Unit(Screen.PrimaryScreen!.Bounds.Size);
+        // With the pop-up off nobody has kept track of the box: Look finds it and moves the keyboard if needed.
+        Bounds = Place(_engine.Config.AutoKeyboard ? Uia.LastFocusRect : Rectangle.Empty);
+        _opened++; _placed = false; _box = ""; _kb.Secret = false;
         _kb.Open(prompt, "");
         if (!Visible) Show();
         Win.SetWindowPos(Handle, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE | Win.SWP_SHOWWINDOW);
         _engine.PushNav(this);
         Invalidate();
+        Look(); _look.Start();
     }
 
     public void CloseKeyboard()
     {
         if (!Visible) return;
+        _look.Stop();
         _kb.Close();
         _engine.PopNav(this);
         Hide();
