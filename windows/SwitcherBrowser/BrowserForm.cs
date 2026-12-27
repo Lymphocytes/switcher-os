@@ -96,8 +96,12 @@ internal sealed class BrowserForm : Form
     Rectangle PageRect() => new(0, (int)BarH, ClientSize.Width, ClientSize.Height - (int)BarH);
     RectangleF PillRect => new(252 * _s, TabsH + 6 * _s, ClientSize.Width - 700 * _s, 58 * _s);
 
+    /// <summary>In the corner the bar shrinks less than the window, so you can still read it.</summary>
+    float BarScale() => Math.Max(Kit.Unit(ClientSize), Math.Min(Pages.Small * Kit.Unit(Screen.PrimaryScreen!.Bounds.Size), ClientSize.Width / 1150f));
+
     void Relayout()
     {
+        _s = BarScale();
         foreach (var t in _tabs) t.C.Bounds = PageRect();
         var p = PillRect;
         _addr.BackColor = Theme.L.Well; _addr.ForeColor = Theme.L.Text;
