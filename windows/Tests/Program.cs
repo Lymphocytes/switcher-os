@@ -129,6 +129,11 @@ Is("helper: closed by Windows before its flag is up", !GoneRule.PutBack(false, f
 Is("helper: a cancelled shutdown that closed the switcher brings Windows back in the end", GoneRule.PutBack(false, false, true, 60_000));
 Is("helper: quicker than the starter's own restart of the switcher", GoneRule.GraceMs + 1000 < 4000);
 
+// Explorer windows that Files can't stand in for
+Is("explorer: Network connections is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\3\\::{7007ACC7-3202-11D1-AAD2-00805FC1270E}") && ExplorerPageRule.ControlPanel("::{7007acc7-3202-11d1-aad2-00805fc1270e}"));
+Is("explorer: Control Panel is left open", ExplorerPageRule.ControlPanel("::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0") && ExplorerPageRule.ControlPanel("::{21EC2020-3AEA-1069-A2DD-08002B30309D}"));
+Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRule.ControlPanel("C:\\Users") && !ExplorerPageRule.ControlPanel("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}") && !ExplorerPageRule.ControlPanel("::{645FF040-5081-101B-9F08-00AA002F954E}") && !ExplorerPageRule.ControlPanel(null));
+
 // the performance overlay's numbers
 {
     var f = new SC2Switcher.Shell.Perf.FrameTimes(); Is("frames: nothing yet", f.Fps(0) == 0 && f.Low(0) == 0 && f.Graph(10).Length == 0);

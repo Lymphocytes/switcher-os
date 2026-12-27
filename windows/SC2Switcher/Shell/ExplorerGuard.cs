@@ -11,7 +11,7 @@ internal sealed class ExplorerGuard
 {
     readonly Engine _engine;
     readonly System.Windows.Forms.Timer _t = new() { Interval = 350 };
-    readonly HashSet<IntPtr> _seen = new();
+    readonly HashSet<IntPtr> _seen = new(), _unsure = new();
 
     public ExplorerGuard(Engine engine)
     {
@@ -32,11 +32,14 @@ internal sealed class ExplorerGuard
         foreach (var cls in new[] { "CabinetWClass", "ExploreWClass" })
             for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero && found.Count < 100;)
                 if (IsWindowVisible(h)) found.Add(h);
-        _seen.IntersectWith(found);
+        _seen.IntersectWith(found); _unsure.IntersectWith(found);
         foreach (var h in found)
         {
-            if (!_seen.Add(h)) continue;
+            if (_seen.Contains(h)) continue;
             string? path = FolderOf(h);
+            if (path == null && _unsure.Add(h)) continue; // it may still be opening, and not know yet what it shows: ask once more
+            _unsure.Remove(h); _seen.Add(h);
+            if (ExplorerPageRule.ControlPanel(path)) continue;
             PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
             try { ShellMode.OpenFiles(path); } catch { }
         }
@@ -58,7 +61,7 @@ internal sealed class ExplorerGuard
                         if ((long)w.HWND != h.ToInt64()) continue;
                         string p = w.Document.Folder.Self.Path;
                         if (p.StartsWith("::{645FF040-5081-101B-9F08-00AA002F954E}", StringComparison.OrdinalIgnoreCase)) return "shell:RecycleBinFolder";
-                        return Directory.Exists(p) ? p : null;
+                        return Directory.Exists(p) || ExplorerPageRule.ControlPanel(p) ? p : null;
                     }
                     catch { }
                 }
