@@ -398,6 +398,7 @@ internal sealed class FilesScreen : ScreenForm
         if (t.Count > 0) items.Add(new MenuItem { Title = "Copy path", Glyph = "\uE71B", Hue = Hue.Grey, Run = () => { try { Clipboard.SetText(string.Join(Environment.NewLine, t)); Toast("Path copied"); } catch { } } });
         if (one != null || _path != null) items.Add(new MenuItem { Title = "Properties", Glyph = "\uE946", Hue = Hue.Grey, Run = () => ShowProperties(one ?? _path!) });
         if (!GameMode) items.Add(new MenuItem { Title = "Open in Windows File Explorer", Glyph = "\uE838", Hue = Hue.Grey, Run = () => OpenInExplorer(one != null ? "/select," + one : _path ?? "") });
+        if (items.Count == 0) return; // on Files' own Home there's nothing to do with a place but open it
         _menu = items; _menuTitle = label; _menuSel = 0;
     }
 
@@ -673,6 +674,12 @@ internal sealed class FilesScreen : ScreenForm
             Keys.PageUp => NavKey.LB, Keys.PageDown => NavKey.RB, Keys.F3 => NavKey.View, _ => null,
         };
         if (k is { } kk) Nav(kk);
+    }
+
+    /// <summary>On a file or folder a right click opens its actions; anywhere else it goes back.</summary>
+    protected override bool RightClickBack
+    {
+        get { var p = PointToClient(MousePosition); return _kb.IsOpen || _menu != null || !_hits.Any(h => h.R.Contains(p)); }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)

@@ -145,11 +145,14 @@ internal abstract class ScreenForm : Form, INavigable
             else if (m.Msg == 0x0205) AskNav(NavKey.B);   // right button up: keep it
             return;
         }
+        // The click that went back is over: letting go of the button must not also click what the screen shows now.
+        if (m.Msg == 0x0205 && _wentBack) { _wentBack = false; Capture = false; return; }
         base.WndProc(ref m);
     }
 
     /// <summary>Right click goes back, except on screens that use it for something of their own.</summary>
     protected virtual bool RightClickBack => true;
+    bool _wentBack;
 
     public abstract void Nav(NavKey k);
 
@@ -183,7 +186,7 @@ internal abstract class ScreenForm : Form, INavigable
     {
         _engine.KeysUsed(true);
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Right && RightClickBack) Nav(NavKey.B);
+        if (e.Button == MouseButtons.Right) { _wentBack = RightClickBack; if (_wentBack) Nav(NavKey.B); }
     }
 
     protected abstract void Draw(Graphics g, float u);
