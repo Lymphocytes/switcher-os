@@ -101,7 +101,7 @@ internal sealed class MainForm : Form
         Hub.Say += s => { if (Visible && Pads.Active) Toast(s); else Popup.Note(s); };
         Hub.Linked += (p, on) => { Follow(); if (on && _over.LastOrDefault() is not PairView) Hub.Tell(p.Name + " is linked"); };
         Hub.Paired += d => { foreach (var o in _over.OfType<PairView>().ToList()) o.Done(d); };
-        Hub.CallChanged += p => { _callAt = Environment.TickCount64; if (p.Call is { State: "ringing" } && !(Visible && Pads.Active)) Popup.Ring(p); else Popup.CallOver(); Invalidate(); };
+        Hub.CallChanged += p => { _callAt = Environment.TickCount64; if (Rings(p) && !(Visible && Pads.Active)) Popup.Ring(p); else Popup.CallOver(p); Invalidate(); };
         Hub.NewNotice += (p, n) => { if (Settings.Now.Popups && n.Pkg.Length > 0 && !(Visible && Pads.Active && _at is 1)) Popup.Show(p, n); };
         Hub.Hey += p => { HeyPc.Ring(); Popup.Note(p.Name + " is looking for this PC"); };
         Hub.Host.ConfirmNumbers = (name, n, ct) => { var t = new TaskCompletionSource<bool>(); Program.Ui(() => { Bring(); var v = new NumbersView(name, n, t); Put(v); ct.Register(() => Program.Ui(() => { t.TrySetResult(false); Close(v); })); }); return t.Task; };
@@ -143,8 +143,11 @@ internal sealed class MainForm : Form
     /// <summary>Back to what was behind. The link stays up.</summary>
     public void Away() { Pages[_at].Hidden(); foreach (var o in _over.ToList()) Close(o); StopTyping(); Pads.Active = false; Hide(); if (!Settings.Now.MetPhone && Hub.Phones.Count > 0) { Settings.Now.MetPhone = true; Settings.Save(); Popup.Note("Link to Switch keeps running next to the clock"); } }
 
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); Pads.Active = true; Clips.Changed(); Invalidate(); }
-    protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Pads.Active = false; Screen_.LetGo(); }
+    /// <summary>A ringing call shows in the window while that's in front, and in the corner while it isn't.</summary>
+    void CallCards() { foreach (var p in Hub.Phones.ToList()) if (Pads.Active || !Rings(p)) Popup.CallOver(p); else if (!Popup.Rings(p)) Popup.Ring(p); }
+
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); Pads.Active = true; CallCards(); Clips.Changed(); Invalidate(); }
+    protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Pads.Active = false; Screen_.LetGo(); CallCards(); }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); try { Win.AddClipboardFormatListener(Handle); } catch { } }
     protected override void WndProc(ref Message m) { if (m.Msg == 0x031D) Program.Ui(Clips.Changed); base.WndProc(ref m); }
 
@@ -182,7 +185,17 @@ internal sealed class MainForm : Form
     // ------------------------------------------------------------------ buttons, keys, mouse
 
     long _padAt, _callAt; NavKey _padKey;
-    public bool CallShown => Hub.Phone?.Call is { State: "ringing" } && _callHidden != Hub.Phone.Call.At; long _callHidden;
+    readonly HashSet<(string, long)> _callHidden = new(); (string, long)? _callFirst;
+    static (string, long) Which(Phone p) => (p.Device.Id, p.Call?.At ?? 0);
+    bool Rings(Phone p) => p is { On: true, Call.State: "ringing" } && !_callHidden.Contains(Which(p));
+    /// <summary>The phone whose call card is up: the one the screens are about, or else any other that rings.</summary>
+    Phone? Caller => Hub.Phone is { } p && Rings(p) ? p : Hub.Phones.FirstOrDefault(Rings);
+    public bool CallShown => Caller != null;
+    /// <summary>Someone is typing or using the phone's screen, so a call has to wait until it's picked.</summary>
+    bool Busy => Typing || Screen_.Whole && _over.Count == 0;
+    /// <summary>The buttons are for the call card now.</summary>
+    public bool CallTakes => Caller is { } p && (!Busy || _callFirst == Which(p));
+    void PickCall() { if (Caller is not { } p) return; Screen_.LetGo(); _callFirst = Which(p); _callAt = 0; Invalidate(); }
 
     public void Go(NavKey k, bool again = false)
     {
@@ -196,13 +209,15 @@ internal sealed class MainForm : Form
 
     void Nav(NavKey k)
     {
-        if (CallShown && k is NavKey.A or NavKey.X or NavKey.B && CallShown)
+        if (k == NavKey.View && CallShown && !CallTakes) { PickCall(); return; }
+        if (CallTakes && k is NavKey.A or NavKey.X or NavKey.B)
         {
             if (Environment.TickCount64 - _callAt < 600) return; // a press meant for what was there before doesn't answer a call
-            var p = Hub.Phone!;
-            if (k == NavKey.B) _callHidden = p.Call!.At; else Try(async () => await p.Ask(k == NavKey.A ? "answer" : "hangup"), k == NavKey.A ? "Answered. Talk through the phone" : "Declined");
+            var p = Caller!;
+            if (k == NavKey.B) _callHidden.Add(Which(p)); else Try(async () => await p.Ask(k == NavKey.A ? "answer" : "hangup"), k == NavKey.A ? "Answered. Talk through the phone" : "Declined");
             return;
         }
+        if (CallTakes && Busy) return;
         if (Typing) { Finish(Keys_.Nav(k)); return; }
         if (_over.Count > 0) { _over[^1].Nav(k); return; }
         var pg = Pages[_at];
@@ -219,8 +234,9 @@ internal sealed class MainForm : Form
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.F11 || e.Alt && e.KeyCode == Keys.Enter) { Full(!_max); Settings.Now.FullScreen = _max; Settings.Save(); e.Handled = e.SuppressKeyPress = true; return; }
         if (e.Alt) return;
-        if (Screen_.Live && _over.Count == 0 && _at == Array.IndexOf(Pages, Screen_) && Screen_.Key(e)) { e.Handled = true; return; }
-        if (Typing)
+        bool call = CallTakes; if (CallShown && !call && e.KeyCode == Keys.F2) { UsedKeys(false); PickCall(); e.SuppressKeyPress = true; return; }
+        if (!call && Screen_.Live && _over.Count == 0 && _at == Array.IndexOf(Pages, Screen_) && Screen_.Key(e)) { e.Handled = true; return; }
+        if (!call && Typing)
         {
             if (e.Control && e.KeyCode == Keys.V) { if (Clips.Text() is { } t) { Keys_.Paste(t.Length > 5000 ? t[..5000] : t); } e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Escape) { UsedKeys(false); Finish(Keys_.Nav(NavKey.B)); e.SuppressKeyPress = true; return; }
@@ -228,7 +244,7 @@ internal sealed class MainForm : Form
             if (a is { } ak) { Keys_.Nav(ak); e.SuppressKeyPress = true; }
             return; // letters come as key presses
         }
-        if (e.Control && e.KeyCode == Keys.V && _over.Count == 0) { e.SuppressKeyPress = true; Paste(); return; }
+        if (e.Control && e.KeyCode == Keys.V && _over.Count == 0 && !Busy) { e.SuppressKeyPress = true; Paste(); return; }
         if (e.Control) return;
         NavKey? k = e.KeyCode switch
         {
@@ -249,6 +265,7 @@ internal sealed class MainForm : Form
     protected override void OnKeyPress(KeyPressEventArgs e)
     {
         base.OnKeyPress(e);
+        if (CallTakes && Busy) { e.Handled = true; return; }
         if (Typing) { UsedKeys(false); Finish(Keys_.Typed(e.KeyChar)); e.Handled = true; return; }
         if (Screen_.Live && _over.Count == 0 && _at == Array.IndexOf(Pages, Screen_)) { Screen_.Char(e.KeyChar); e.Handled = true; return; }
         if (_over.Count > 0) _over[^1].Char(e.KeyChar);
@@ -265,10 +282,14 @@ internal sealed class MainForm : Form
         base.OnMouseDown(e); UsedKeys(true);
         var p = new PointF(e.X, e.Y);
         bool live = Screen_.Live && _at == Array.IndexOf(Pages, Screen_) && _over.Count == 0;
-        if (live && Screen_.Mouse(e, 0)) return;
+        if (CallShown && e.Button == MouseButtons.Left && _callBox.Contains(p))
+        {
+            if (!CallTakes) PickCall(); else if (_callYes.Contains(p)) { _callAt = 0; Go(NavKey.A); } else if (_callNo.Contains(p)) { _callAt = 0; Go(NavKey.X); }
+            return;
+        }
+        if (live && !CallTakes && Screen_.Mouse(e, 0)) return;
         if (e.Button == MouseButtons.Right || e.Button == MouseButtons.XButton1) { Go(NavKey.B); return; }
         if (e.Button != MouseButtons.Left) return;
-        if (CallShown) { if (_callYes.Contains(p)) { _callAt = 0; Go(NavKey.A); return; } if (_callNo.Contains(p)) { _callAt = 0; Go(NavKey.X); return; } if (_callBox.Contains(p)) return; }
         if (Typing) { if (p.Y >= Height - OnScreenKeyboard.Units * U) { var was = Keys_.IsOpen; Keys_.Click(p); if (was && !Keys_.IsOpen) Finish(Keys_.Text); } else StopTyping(); Invalidate(); return; }
         if (_over.Count > 0) { _over[^1].Click(p); Invalidate(); return; }
         if (!Pages[_at].Whole) for (int i = 0; i < _tabHits.Length; i++) if (_tabHits[i].Contains(p)) { Open(i); if (Settings.Now.Sounds) UiSound.Move(); return; }
@@ -338,11 +359,13 @@ internal sealed class MainForm : Form
 
     void DrawCall(Graphics g, float u, Size s)
     {
-        var p = Hub.Phone!; var c = p.Call!; var L = Theme.L; float a = M.To("call " + c.At, 1, 200), w = 1040 * u;
+        var p = Caller!; var c = p.Call!; var L = Theme.L; float a = M.To("call " + c.At, 1, 200), w = 1040 * u;
         var r = _callBox = new RectangleF((s.Width - w) / 2, 36 * u, w, 190 * u);
         Theme.Fill(g, RectangleF.Inflate(r, 10 * u, 10 * u), 36 * u, Color.FromArgb(120, 0, 0, 0)); Theme.Fill(g, r, 28 * u, L.Panel); Theme.Ring(g, r, 28 * u, L.Go, 3 * u);
         Face(g, u, p, c.Name, c.Number, c.Face, new RectangleF(r.X + 34 * u, r.Y + 35 * u, 120 * u, 120 * u));
         Theme.Line(g, c.Name.Length > 0 ? c.Name : c.Number.Length > 0 ? c.Number : "Someone", Theme.H(48 * u), L.Text, new RectangleF(r.X + 184 * u, r.Y + 26 * u, w - 220 * u, 62 * u));
+        if (Hub.Phones.Count > 1) Theme.Line(g, "On " + p.Name, Theme.T(26 * u), L.Mist, new RectangleF(r.X + 184 * u, r.Y + 8 * u, w - 220 * u, 34 * u), 1);
+        if (!CallTakes) { _callYes = _callNo = default; UI.Kit.PromptsAt(g, u, r.X + 184 * u, r.Y + 134 * u, 48, 30, 44, ("View", "Answer or decline")); return; }
         var items = new (string, string?)[] { ("A", "Answer"), ("X", "Decline"), ("B", "Not now") }; float x = r.X + 184 * u, y = r.Y + 134 * u;
         UI.Kit.PromptsAt(g, u, x, y, 48, 30, 44, items);
         float w1 = UI.Kit.PromptsWidth(g, u, 48, 30, 44, items[0]), w2 = UI.Kit.PromptsWidth(g, u, 48, 30, 44, items[1]);
