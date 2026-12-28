@@ -7,7 +7,7 @@ public static class Commands
     public static readonly string[] Sticks = { "Stick:LeftUp", "Stick:LeftDown", "Stick:LeftLeft", "Stick:LeftRight", "Stick:RightUp", "Stick:RightDown", "Stick:RightLeft", "Stick:RightRight" };
     public static readonly string[] Mouse = { "Key:MouseLeft", "Key:MouseRight", "Key:MouseMiddle", "Key:MouseBack", "Key:MouseForward", "Key:WheelUp", "Key:WheelDown" };
     /// <summary>The switcher's own, and the PC's. Screenshot and the two after it press AMD Software's shortcuts.</summary>
-    public static readonly string[] System = { "Do:Menu", "Do:Home", "Do:Modes", "Do:Keyboard", "Do:Screenshot", "Do:SaveReplay", "Do:Record", "Do:Magnifier", "Do:Recenter", "Do:PadOff",
+    public static readonly string[] System = { "Do:Menu", "Do:Home", "Do:Modes", "Do:Keyboard", "Do:Screenshot", "Do:Replay", "Do:SaveReplay", "Do:Record", "Do:Magnifier", "Do:Recenter", "Do:PadOff",
         "Do:CloseGame", "Do:BrightDown", "Do:BrightUp", "Do:Sleep", "Do:Restart", "Do:ShutDown" };
     /// <summary>Colours for the light of a controller that has one.</summary>
     public static readonly (string What, string Name)[] Lights =
@@ -80,7 +80,7 @@ public static class Commands
             case "Do":
                 return v switch
                 {
-                    "Menu" => "Open the controller menu", "Modes" => "Controller mode pop-up", "Keyboard" => "On-screen keyboard", "Screenshot" => "Take a screenshot", "SaveReplay" => "Save instant replay",
+                    "Menu" => "Open the controller menu", "Modes" => "Controller mode pop-up", "Keyboard" => "On-screen keyboard", "Screenshot" => "Take a screenshot", "Replay" => "Instant Replay menu", "SaveReplay" => "Save instant replay",
                     "Record" => "Start or stop recording", "Magnifier" => "Turn magnifier on or off", "Recenter" => "Center the gyro", "PadOff" => "Turn controller off",
                     "Home" => "Home screen", "CloseGame" => "Close the game", "BrightDown" => "Screen darker", "BrightUp" => "Screen brighter", "Sleep" => "PC to sleep", "Restart" => "Restart the PC", "ShutDown" => "Shut the PC down", _ => v,
                 };
