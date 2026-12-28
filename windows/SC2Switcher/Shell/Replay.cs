@@ -94,6 +94,33 @@ internal static class Replay
         catch { return null; }
     }
 
+    static long _askedAt = -5000; static bool _rec;
+    /// <summary>Whether a recording runs, for what's drawn many times a second: asked at most once a second.</summary>
+    public static bool IsRecording
+    {
+        get { long t = Environment.TickCount64; if (t - _askedAt >= 1000) { _askedAt = t; _rec = Recording() != null; } return _rec; }
+    }
+
+    static int _toggling;
+
+    /// <summary>
+    /// Starts or stops a recording and says which it was, so one never runs without you knowing. Where that can't be told, it says
+    /// only what was sent. say is called on another thread.
+    /// </summary>
+    public static void Record(Config c, Action<string> say) => Task.Run(() =>
+    {
+        if (Interlocked.Exchange(ref _toggling, 1) == 1) return; // a second press right away would undo the first
+        try
+        {
+            bool was = Recording() != null, now = was;
+            Capture.ToggleRecording(c);
+            for (long until = Environment.TickCount64 + 4000; Amd && now == was && Environment.TickCount64 < until; now = Recording() != null) Thread.Sleep(200);
+            say(ReplayRule.Recorded(was, now, By, c.CaptureButton));
+        }
+        catch (Exception e) { Program.Trace("recording: " + e.Message); say("The recording couldn't be started or stopped"); }
+        finally { _toggling = 0; }
+    });
+
     // ------------------------------------------------------------------ saving
 
     static int _saving;

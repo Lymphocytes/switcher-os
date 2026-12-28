@@ -50,7 +50,7 @@ internal sealed class LayoutOnScreen
             case "Screenshot": Task.Run(() => Capture.Screenshot(c)); break;
             case "Replay": ReplayMenu.Open(_engine); break;
             case "SaveReplay": ReplayMenu.Save(_engine); break;
-            case "Record": Task.Run(() => Capture.ToggleRecording(c)); break;
+            case "Record": ReplayMenu.Record(_engine); break;
             case "Magnifier":
                 var open = Process.GetProcessesByName("Magnify");
                 if (open.Length == 0) Shell.Settings.Sys.Open("magnify.exe"); else foreach (var p in open) using (p) try { p.Kill(); } catch { }

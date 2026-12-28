@@ -702,7 +702,7 @@ internal sealed partial class SettingsHub
                 Header("Captures"),
                 Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y for the replay menu"),
                 new() { Title = "Instant Replay", Sub = ReplayMenu.Summary(), Run = () => ReplayMenu.Open(_engine) },
-                new() { Title = "Start or stop recording", Sub = "AMD Software, " + c.CaptureRecordKeys, Run = () => { SC2Switcher.Shell.Capture.ToggleRecording(c); Toast("Sent to AMD Software"); } },
+                new() { Title = "Start or stop recording", Sub = "AMD Software, " + c.CaptureRecordKeys, Run = () => ReplayMenu.Record(_engine) },
                 new() { Title = "Take a screenshot", Sub = "AMD Software, " + c.CaptureScreenshotKeys, Run = () => { SC2Switcher.Shell.Capture.Screenshot(c); Toast("Sent to AMD Software"); } },
                 new() { Title = "My clips", Sub = "Watch or delete them", Run = () => ClipsScreen.Open(_engine) },
                 new() { Title = "Folder with my captures", Sub = Replay.Folder, Run = () => FilesOpen(Replay.Folder) },

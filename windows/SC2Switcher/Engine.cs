@@ -94,6 +94,8 @@ internal sealed class Engine : IDisposable
     public event Action? HomeTapped;
     /// <summary>••• tapped while no menu is open.</summary>
     public event Action? QamTapped;
+    /// <summary>••• held in a game, with the capture button on: start or stop recording.</summary>
+    public event Action? QamHeld;
 
     public Engine(Config cfg, SynchronizationContext ui)
     {
@@ -1018,7 +1020,7 @@ internal sealed class Engine : IDisposable
         {
             _qamHeldFired = true;
             _active?.Tick();
-            if (!Away) ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.ToggleRecording(Config));
+            _ui.Post(_ => { if (!Away) QamHeld?.Invoke(); }, null);
         }
         if (!qam && _qamDownAt >= 0)
         {

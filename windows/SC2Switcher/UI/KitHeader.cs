@@ -12,6 +12,12 @@ internal static partial class Kit
         float x = w - 96 * u - Theme.Width(g, t, f), my = (top + 29) * u;
         Theme.Line(g, t, f, L.Text, x, my);
         if (e != null) { x -= 60 * u; Battery(g, new RectangleF(x, my - 20 * u, 40 * u, 40 * u), e); }
+        if (e != null && SC2Switcher.Shell.Replay.IsRecording)
+        {
+            var rf = Theme.T(28 * u, true); x -= 36 * u + Theme.Width(g, "Recording", rf);
+            Theme.Line(g, "Recording", rf, L.Text, x, my);
+            x -= 26 * u; Theme.Dot_(g, x + 8 * u, my, 9 * u, Theme.Bad);
+        }
         return x;
     }
 

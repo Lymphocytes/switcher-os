@@ -28,10 +28,13 @@ internal sealed class ReplayMenu : Form, INavigable, IOverlayNav
     public static void Open(Engine engine) { if (_one is not { IsDisposed: false }) _one = new ReplayMenu(engine); _one.ShowMenu(); }
 
     /// <summary>For the menus: what replay is doing now.</summary>
-    public static string Summary() => Replay.On ? "On, keeps the " + ReplayRule.Last(Replay.Seconds) : "Off. Save clips, record and watch them";
+    public static string Summary() => Replay.Recording() is { } s ? "Recording now, " + ReplayRule.Clock(s) : Replay.On ? "On, keeps the " + ReplayRule.Last(Replay.Seconds) : "Off. Save clips, record and watch them";
 
     /// <summary>Saves a replay from anywhere, with messages over the game.</summary>
     public static void Save(Engine engine) => Replay.Save(engine.Config, t => engine.Ui.Post(_ => Osd.Show(t), null));
+
+    /// <summary>Starts or stops a recording from anywhere, and says over the game which of the two it was.</summary>
+    public static void Record(Engine engine) => Replay.Record(engine.Config, t => engine.Ui.Post(_ => Osd.Show(t), null));
 
     ReplayMenu(Engine engine)
     {
@@ -83,7 +86,7 @@ internal sealed class ReplayMenu : Form, INavigable, IOverlayNav
         l.Add(new Item(new RowLook { Key = "length", Glyph = "\uE916", Hue = Hue.Amber, Title = "How much to keep", Value = ReplayRule.Say(_seconds) }, () => Longer(1, true), d => Longer(d, false), "Next"));
         l.Add(new Item(new RowLook { Header = "Capture" }, () => { }));
         l.Add(new Item(new RowLook { Key = "record", Glyph = "\uE714", Hue = Hue.Red, Title = _recording is { } s ? "Stop recording" : "Start or stop recording", Sub = _recording != null ? "Recording now" : "Or hold ••• in a game", Value = _recording is { } r ? ReplayRule.Clock(r) : null },
-            () => Away(() => { SC2Switcher.Shell.Capture.ToggleRecording(_engine.Config); Say("Sent to " + Replay.By); })));
+            () => Away(() => Record(_engine))));
         l.Add(new Item(new RowLook { Key = "shot", Glyph = "\uE91B", Hue = Hue.Teal, Title = "Take a screenshot", Sub = "Without this menu in it" }, () => Away(() => SC2Switcher.Shell.Capture.Screenshot(_engine.Config))));
         l.Add(new Item(new RowLook { Key = "clips", Glyph = "\uE768", Hue = Hue.Violet, Title = "My clips", Sub = _clips == 0 ? "None yet" : _clips == 1 ? "1 clip or screenshot" : $"{_clips} clips and screenshots", End = "\uE76C" }, () => { HideMenu(); ClipsScreen.Open(_engine); }, A: "Open"));
         _items = l;
@@ -91,8 +94,6 @@ internal sealed class ReplayMenu : Form, INavigable, IOverlayNav
         _sel = i >= 0 ? i : 0;
         Invalidate();
     }
-
-    void Say(string t) => _engine.Ui.Post(_ => Osd.Show(t), null);
 
     /// <summary>Closes the menu, and does it once the menu is off the screen: it isn't part of the picture then.</summary>
     void Away(Action a) { HideMenu(); Task.Delay(300).ContinueWith(_ => { try { a(); } catch (Exception e) { Program.Trace("replay menu: " + e.Message); } }); }
