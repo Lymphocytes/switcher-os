@@ -1,13 +1,22 @@
 # Controller layouts
 
-Any command on any button, stick, trackpad, trigger or the gyro, for each game. It's arranged like Steam Input and does the same things, with our own look and names. Nothing changes until you change it: the simple settings stay on until a layout is turned on, and come back when it's turned off.
+Any command on any button, stick, trackpad, trigger or the gyro, for each game. It's arranged like Steam Input and does the same things, with our own look and names. It takes the place of the old Controller settings screen. Your saved profiles keep working as they did, and nothing changes until you change it.
 
 ## Where it is
 
-- **Controller menu > Controller layout**: for the game you're in.
-- **Controller settings > Buttons**: the layouts for the Xbox and PlayStation modes, for keyboard & mouse mode, for the Windows desktop and for while Home is held. The **Menu button** and **This controller** are here too.
+Open the controller menu and choose **Controller layout**. Everything about the controller is there.
 
-![The whole controller, with what each part does](layouts/overview.jpg)
+**Keep this layout for this game only** is the switch at the top:
+
+- **Off**: what you change counts in every game without a layout of its own.
+- **On**: what you change only counts in the game you're in. The first time, it starts as a copy of the layout for every game.
+- Turning it off when the two layouts differ asks which one to use. The game's own layout is kept for when you turn it on again, unless you choose to use it in every game.
+
+![The whole controller, with the switch at the top](layouts/overview.jpg)
+
+**Settings** (the Menu button) has the rest: the controller mode, multiple players, vibration, the list of games with their own layout, the menu button, the controller itself, the layouts for the Windows desktop and for while Home is held, and Switcher OS settings.
+
+![Settings](layouts/settings.jpg)
 
 Pick a part to change it, or **Edit layout** for everything. **A** picks a command. The gear beside it (press Right, then A) has its settings, more commands, another name, a picture and the timing.
 
@@ -15,7 +24,7 @@ Pick a part to change it, or **Edit layout** for everything. **A** picks a comma
 
 ## Change the button that opens the controller menu
 
-**Controller settings > Buttons > Menu button**, then press the button you want, or two or three together. Each kind of controller keeps its own.
+**Controller layout > Settings > Menu button**, then press the button you want, or two or three together. Each kind of controller keeps its own.
 
 - It opens on a press, on holding for half a second, or on a double press.
 - Buttons the menus need themselves (A, B, X, Y, LB, RB and the D-pad) have to be held or pressed twice, or used in a pair.

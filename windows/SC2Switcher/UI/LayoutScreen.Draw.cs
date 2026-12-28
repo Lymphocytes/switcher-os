@@ -8,12 +8,12 @@ internal sealed partial class LayoutScreen
 {
     readonly List<(RectangleF R, int I)> _hits = new(), _sideHits = new(), _cellHits = new(); readonly List<int> _map = new();
     RectangleF[] _tabHits = Array.Empty<RectangleF>(); readonly List<(RectangleF R, int I)> _navHits = new(); readonly Dictionary<int, RectangleF> _gearHits = new(), _barHits = new();
-    Hue PageHue => Top.Id is "edit" ? Sections[_section].Hue : Top.Id switch { "layouts" => Hue.Violet, "command" or "timing" => Hue.Amber, "menu" => Hue.Amber, "controller" or "menubutton" => Hue.Blue, _ => Hue.Teal };
+    Hue PageHue => Top.Id is "edit" ? Sections[_section].Hue : Top.Id switch { "layouts" or "games" => Hue.Violet, "command" or "timing" => Hue.Amber, "menu" => Hue.Amber, "controller" or "menubutton" or "settings" => Hue.Blue, "app" => Hue.Grey, _ => Hue.Teal };
 
     protected override void Draw(Graphics g, float u)
     {
         var p = Top; _navHits.Clear(); _cellHits.Clear(); _gearHits.Clear(); _barHits.Clear(); _tabHits = Array.Empty<RectangleF>();
-        string? note = p.Id switch { "view" => _l.Name, "edit" => (_set.Parent != null ? "Layer: " : "") + _set.Name, "icon" or "pick" or "command" or "source" or "gates" or "timing" or "menu" when _set.Parent != null || _l.Sets.Count > 1 => "in " + _set.Name, _ => null };
+        string? note = p.Id switch { "view" => _l.Name, "edit" => (Games ? WhoseText + ", " : "") + (_set.Parent != null ? "layer " : "") + _set.Name, "settings" or "layouts" when Games => WhoseText, "icon" or "pick" or "command" or "source" or "gates" or "timing" or "menu" when _set.Parent != null || _l.Sets.Count > 1 => "in " + _set.Name, _ => null };
         Kit.Header(g, u, Width, p.Title, _engine, note);
         switch (p.Id)
         {
@@ -36,12 +36,13 @@ internal sealed partial class LayoutScreen
 
     void DrawView(Graphics g, float u)
     {
-        var L = Theme.L; float y = 164 * u;
+        var L = Theme.L; float y = 164 * u, down = 0;
+        if (Games) { DrawOnly(g, u, 158 * u); y = 254 * u; down = 1; }
         if (_for is For.Pad or For.Keys) _tabHits = Kit.Tabs(g, u, 96 * u, y, new[] { ("\uE7FC", "As a controller"), ("\uE765", "As keyboard & mouse") }, _for == For.Pad ? 0 : 1, M, "vtab");
         else Theme.Line(g, ForText, Theme.T(29 * u, true), L.Mist, 96 * u, y + 32 * u);
         // The two buttons beside the tabs.
         float bx = Width - 96 * u;
-        foreach (var (id, text, glyph) in new[] { (-2, "Layouts", "\uE8A5"), (-1, "Edit layout", "\uE8AC") })
+        foreach (var (id, text, glyph) in (Games ? new[] { (-3, "Settings", "\uE713") } : Array.Empty<(int, string, string)>()).Concat(new[] { (-2, "Layouts", "\uE8A5"), (-1, "Edit layout", "\uE8AC") }))
         {
             var f = Theme.T(30 * u, true); float w = Theme.Width(g, text, f) + 112 * u; bx -= w; var r = new RectangleF(bx, y, w, 66 * u); float s = M.To("btn" + id, _over == id ? 1 : 0, 170);
             Theme.Fill(g, r, 33 * u * Math.Min(1, L.Corner * 1.2f), Theme.Mix(L.Tile, L.GoDeep, s)); if (s > 0.01f) Theme.Ring(g, r, 33 * u * Math.Min(1, L.Corner * 1.2f), Theme.Fade(L.Text, s * .8f), 3 * u);
@@ -50,9 +51,9 @@ internal sealed partial class LayoutScreen
         }
 
         // The drawing in the middle, and what every part does on both sides.
-        float aw = 700 * u; var art = PadArt.Box((Width - aw) / 2, 300 * u, aw); string lit = _over >= 0 ? PartOf(Callouts[_over].Slot) : "", gyro = _over >= 0 ? Callouts[_over].Slot : "";
+        float aw = 700 * u; var art = PadArt.Box((Width - aw) / 2, (300 + 60 * down) * u, aw); string lit = _over >= 0 ? PartOf(Callouts[_over].Slot) : "", gyro = _over >= 0 ? Callouts[_over].Slot : "";
         PadArt.Draw(g, art, k => M.To("part " + k, Has(lit, k) || gyro == "Gyro" ? 1 : 0, 200));
-        int left = Callouts.Count(c => c.Left); float top = 262 * u, rh = 66 * u, cw = 490 * u;
+        int left = Callouts.Count(c => c.Left); float top = (262 + 72 * down) * u, rh = (66 - 8 * down) * u, cw = 490 * u;
         for (int i = 0; i < Callouts.Length; i++)
         {
             var (slot, l) = Callouts[i]; int n = l ? i : i - left; float cy = top + n * rh + (l ? rh : 0); var r = new RectangleF(l ? 80 * u : Width - 80 * u - cw, cy, cw, rh - 6 * u);
@@ -69,11 +70,12 @@ internal sealed partial class LayoutScreen
             using var pen = new Pen(Theme.Fade(L.Go, .8f), 3 * u) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round }; float mid = c.Left ? art.X - 10 * u : art.Right + 10 * u;
             g.DrawLines(pen, new[] { new PointF(lx, ly), new PointF(mid, ly), to }); Theme.Dot_(g, lx, ly, 5 * u, L.Go);
         }
-        float sy = art.Bottom + 60 * u; bool prof = _for is For.Pad or For.Keys;
-        Theme.Line(g, prof ? "For " + _p.Name : ForText, Theme.T(30 * u, true), L.Text, new RectangleF(art.X - 20 * u, sy, aw + 40 * u, 44 * u), 0);
-        Theme.Line(g, InUse ? "This layout is on" : prof ? "The simple settings are on. The first change turns this on" : "Off. The first change turns it on", Theme.T(25 * u), InUse ? L.Mist : Theme.Warn, new RectangleF(art.X - 20 * u, sy + 44 * u, aw + 40 * u, 38 * u), 0);
+        float sy = art.Bottom + (60 - 20 * down) * u; bool here = !Games || Fits(ModeNow, _for);
+        Theme.Line(g, Games ? _l.Name : ForText, Theme.T(30 * u, true), L.Text, new RectangleF(art.X - 20 * u, sy, aw + 40 * u, 44 * u), 0);
+        string state = !Games ? InUse ? "This layout is on" : "Off. The first change turns it on" : here ? "On in " + ModeName(ModeNow) + " mode" : ModeNow == Mode.Off ? "Steam has the controller now. Change that in Settings" : "Used after you pick " + (_for == For.Keys ? "keyboard & mouse" : "Xbox or PlayStation") + " mode in Settings";
+        Theme.Line(g, state, Theme.T(25 * u), here && (Games || InUse) ? L.Mist : Theme.Warn, new RectangleF(art.X - 20 * u, sy + 44 * u, aw + 40 * u, 38 * u), 0);
         if (_l.Sets.Count + _l.Layers.Count > 1) Theme.Line(g, (_set.Parent != null ? "Layer: " : "Action set: ") + _set.Name, Theme.T(27 * u), L.Mist, new RectangleF(art.X, sy + 84 * u, aw, 40 * u), 0);
-        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", _over == -2 ? "Layouts" : "Edit"), ("LB RB", _for is For.Pad or For.Keys ? "Other mode" : null), ("X", "Layouts"), ("Y", _l.Sets.Count + _l.Layers.Count > 1 ? "Sets and layers" : null), ("B", _onClose != null ? "Done" : "Back"));
+        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", _over switch { -4 => _exe == null ? "Pick a game" : Only ? "Turn off" : "Turn on", -3 => "Settings", -2 => "Layouts", _ => "Edit" }), ("LB RB", _for is For.Pad or For.Keys ? "Other mode" : null), ("X", "Layouts"), ("Menu", Games ? "Settings" : null), ("Y", _l.Sets.Count + _l.Layers.Count > 1 ? "Sets and layers" : null), ("B", _onClose != null && _leave == null ? "Done" : "Back"));
     }
     static bool Has(string parts, string k) => parts.Length > 0 && (parts == k || (' ' + parts + ' ').Contains(' ' + k + ' '));
 
@@ -113,7 +115,7 @@ internal sealed partial class LayoutScreen
         float px = edit ? 1300 * u : 1190 * u, pw = Width - px - 96 * u, ty = 210 * u; string part = cur?.Part ?? ""; bool all = part == "" && (edit && _section == 6 || p.Id == "source" && p.Title.StartsWith("Gyro"));
         if (cur?.Bar is { } bars) ty = DrawBars(g, u, new RectangleF(px, 230 * u, pw, 0), bars) + 30 * u;
         else if (p.Id == "menu" && MenuOfPage(p) is { } vm) { var pr = new RectangleF(px, 210 * u, pw, pw * 9 / 16); Theme.Fill(g, pr, 16 * u, Color.FromArgb(150, L.Well)); int pick = cur?.Slot is { } ms && MenuSlot(ms) is { } mm ? mm.At < 0 ? -2 : mm.At : -1; MenuArt.Draw(g, pr, vm, pick, _l, 1); ty = pr.Bottom + 28 * u; }
-        else if (p.Id == "layouts") ty = 230 * u;
+        else if (p.Id is "layouts" or "games" or "app") ty = 230 * u;
         else
         {
             PadArt.Draw(g, PadArt.Box(px, 210 * u, pw), k => M.To("part " + k, Has(part, k) || all ? 1 : 0, 220), Theme.Knob(hue).GetBrightness() < .4f ? L.Go : Theme.Knob(hue)); ty = 210 * u + pw / 1.7f + 30 * u;
@@ -265,7 +267,9 @@ internal sealed partial class LayoutScreen
     public void Render(string folder)
     {
         void Shoot(string name) => Shot(Path.Combine(folder, "layout-" + name + ".png"));
-        var p = new Profile { Name = "Racing game", Mode = Mode.Xbox }; Use(p, For.Pad); _l.Name = "My racing layout"; _pages.Clear(); _over = -1; Push("view", "Controller layout", () => new()); Shoot("view"); _over = 16; Shoot("view-part");
+        var p = Cfg.OwnProfile("racing", "Racing game"); Cfg.SetAppMode("chess", "Chess", Mode.KeyboardMouse); _exe = "racing"; _name = p.Name; Use(p, For.Pad); _l.Name = "My racing layout"; _pages.Clear(); _over = -1; Push("view", "Controller layout", () => new()); Shoot("view"); _over = 16; Shoot("view-part"); _over = -4; Shoot("only-on");
+        Cfg.ShareControls(p); Aim("racing", "Racing game"); Use(Target, For.Pad); Shoot("only-off"); Aim(null, null); Shoot("only-every"); PushSettings(); Shoot("settings-every"); Pop(); Aim("racing", "Racing game"); p = Cfg.OwnProfile("racing", "Racing game");
+        PushSettings(); Shoot("settings"); Top.Sel = Top.Rows.Count - 1; Shoot("settings-end"); Pop(); PushGames(); Top.Sel = 1; Shoot("games"); Pop(); PushApp(); Shoot("app"); Top.Sel = Top.Rows.Count - 1; Shoot("app-end"); Pop(); Use(p, For.Pad); _l.Name = "My racing layout"; _over = -1;
         _set.Inputs["L4"] = new() { Command.Of("Key:Space"), new Command { Do = { "Do:Screenshot" }, Press = PressKind.Long } }; _set.Inputs["R4"] = new() { new Command { Do = { "Pad:A" }, Turbo = true, Press = PressKind.Chord, With = { "LB" } } };
         _set.Sources["Gyro"] = new Source { Behavior = Behavior.GyroCamera, Out = StickOut.Right, Space = GyroSpace.Player }; _set.Sources["LPad"].Behavior = Behavior.Menu; Fill("LPad", Behavior.Menu, _set.Sources["LPad"]); var ring = _l.Menus[0]; ring.Name = "Weapons"; for (int i = 0; i < 8; i++) { ring.Items[i][0].Icon = Pictures[i * 5]; ring.Items[i][0].IconColor = i; }
         _set.Sources["LStick"].Shifts.Add(new Shift { With = { "L4" }, To = new Source { Behavior = Behavior.FlickStick } }); _l.Sets.Add(new ActionSet { Name = "Driving" }); _l.Layers.Add(new ActionSet { Name = "Aiming", Parent = _set.Id, Inputs = { ["A"] = new() { Command.Of("Key:R") } } });

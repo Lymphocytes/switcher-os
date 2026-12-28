@@ -220,7 +220,7 @@ internal sealed partial class LayoutScreen
     {
         var rows = new List<Row>(); var saved = _engine.Config.SavedLayouts;
         void Load(PadLayout l, bool ask, string? says = null) { void Do() { _l = l.Clone(); _set = _l.Sets[0]; while (_pages.Count > 1) _pages.RemoveAt(_pages.Count - 1); Changed(); Toast(says ?? l.Name + " is on"); } if (ask) Ask($"Use {l.Name}?", "It takes the place of the layout you have here now.", "Use it", Do); else Do(); }
-        rows.Add(Tag(Flip("Use this layout", "Off brings back the simple settings. The layout is kept.", () => InUse, v => { Hand(); InUse = v; Commit(); }, () => { Rebuild(); Invalidate(); }), _l.Name));
+        rows.Add(Tag(Flip(UseName, UseHelp, () => InUse, v => { Hand(); InUse = v; Commit(); }, () => { Rebuild(); Invalidate(); }), _l.Name));
         rows.Add(new Row { Kind = Kind.Line, Label = "Rename it", Value = () => _l.Name, Glyph = "\uE8AC", Run = () => Name("Name this layout", _l.Name, t => { _l.Name = t; Changed(); }) });
         rows.Add(new Row { Kind = Kind.Line, Label = "Save it to your layouts", Help = "Then it can be used for other games too.", Glyph = "\uE734", Run = () => Name("Name this layout", _l.Name, t => { _l.Name = t; var c = _l.Clone(); c.About = Sort; saved.RemoveAll(x => x.Name == t && x.About == c.About); saved.Add(c); _engine.Config.Save(); Changed(); Toast("Saved " + t); }) });
         rows.Add(new Row { Kind = Kind.Line, Label = "Save it to a file", Help = "In Documents, Switcher OS layouts. To keep it safe or give it to someone.", Glyph = "\uE896", Run = SaveFile });
@@ -232,7 +232,7 @@ internal sealed partial class LayoutScreen
         int first = rows.Count;
         foreach (var t in _for == For.Home ? new (string Name, string About, Func<PadLayout> Make)[] { ("While Home is held", "Mouse on the right side, volume and brightness on the D-pad, screenshot, magnifier and keyboard.", Templates.HomeKeys) } : _keys ? Templates.ForKeys : Templates.ForPads) { var make = t.Make; rows.Add(new Row { Kind = Kind.Line, Label = t.Name, Help = t.About, Glyph = "\uE8A5", Run = () => Load(make(), InUse) }); }
         rows[first].Group = "Start from";
-        if (_for is For.Pad or For.Keys) rows.Add(new Row { Kind = Kind.Line, Label = "Your simple settings", Help = "The buttons, sticks and trackpads as they're set in Controller settings, to change from there.", Glyph = "\uE713", Run = () => Load(Templates.FromProfile(_p, _keys), InUse) });
+        if (_for is For.Pad or For.Keys) rows.Add(new Row { Kind = Kind.Line, Label = "As it was at first", Help = "The buttons, sticks and trackpads from before anything was changed here.", Glyph = "\uE713", Run = () => Load(Templates.FromProfile(_p, _keys), InUse) });
         first = rows.Count;
         foreach (var s in saved.Where(s => s.About == Sort))
         {
@@ -240,8 +240,12 @@ internal sealed partial class LayoutScreen
             void Gone() => Ask($"Delete {one.Name}?", "Games that already use it keep their own copy.", "Delete", () => { saved.Remove(one); _engine.Config.Save(); Rebuild(); });
             rows.Add(new Row { Kind = Kind.Line, Label = s.Name, Help = "Saved by you.", Glyph = "\uE734", Run = () => Load(one, InUse), Remove = Gone, Gear = () => Side(one.Name, new() { ("Use it", "\uE73E", () => Load(one, InUse)), ("Rename", "\uE8AC", () => Name("Name this layout", one.Name, t => { one.Name = t; _engine.Config.Save(); Rebuild(); Invalidate(); })), ("Delete", "\uE74D", Gone) }) });
         }
-        // Layouts that other profiles use.
-        foreach (var p in _engine.Config.Profiles.Where(p => !ReferenceEquals(p, _p) || _for is For.Desktop)) if ((_keys ? p.KeysLayout : p.PadLayout) is { } other) rows.Add(new Row { Kind = Kind.Line, Label = other.Name, Note = "From " + p.Name, Help = "A copy of what " + p.Name + " uses.", Glyph = "\uE8C8", Run = () => Load(other, InUse) });
+        // Layouts of other games, and the one for every game.
+        if (_for != For.Home) foreach (var p in Cfg.Profiles.Where(p => !p.SharesControls && (!ReferenceEquals(p, _p) || _for == For.Desktop)))
+        {
+            var other = p.LayoutFor(_keys ? Mode.KeyboardMouse : Mode.Xbox) ?? Templates.FromProfile(p, _keys); string from = ReferenceEquals(p, Cfg.Default) ? "Every game" : p.Name;
+            rows.Add(new Row { Kind = Kind.Line, Label = other.Name, Note = "From " + from, Help = "A copy of the layout of " + (ReferenceEquals(p, Cfg.Default) ? "every game" : p.Name) + ".", Glyph = "\uE8C8", Run = () => Load(other, InUse) });
+        }
         rows.Add(new Row { Kind = Kind.Line, Label = "Load one from a file", Help = "A layout file you or someone else saved.", Glyph = "\uE838", Run = () => ShellMode.PickFile?.Invoke("Pick a controller layout", new[] { ".json" }, Directory.Exists(Folder) ? Folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), f =>
         {
             PadLayout? l = null; try { if (new FileInfo(f).Length < 4_000_000) l = PadLayout.FromText(File.ReadAllText(f)); } catch { }
@@ -251,6 +255,9 @@ internal sealed partial class LayoutScreen
         rows[first].Group = "Your layouts";
         return rows;
     });
+
+    string UseName => Games ? "Use your changes" : "Use this layout";
+    string UseHelp => !InUse ? "The first change you make also turns it on." : Games ? "Off: everything works as it did before you changed it here. Your changes are kept." : "Off brings back the usual one. The layout is kept.";
 
     void SaveFile()
     {

@@ -36,7 +36,7 @@ public static class Templates
     /// <summary>A layout that does exactly what the profile's simple settings do, to change from there.</summary>
     public static PadLayout FromProfile(Profile p, bool keys)
     {
-        var l = New(p.Name, out var s);
+        var l = New(p.Name == "Default" ? "Standard layout" : p.Name, out var s);
         void Put(string slot, string? what) { if (what != null) s.Inputs[slot] = One(what); }
         string? Of(Control c)
         {

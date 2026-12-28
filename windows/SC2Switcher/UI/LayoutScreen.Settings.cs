@@ -389,7 +389,7 @@ internal sealed partial class LayoutScreen
         rows.Add(Tag(Line("Calibrate the gyro", "For a gyro that drifts. Put the controller down on something steady first, and don't touch it.", () => _calibrating is { } d ? $"{d * 100:0} %" : cal ? "Done" : "", Calibrate), "Gyro"));
         if (cal) rows.Add(Line("Forget the calibration", "", () => "", () => { Set(c => c.GyroX = c.GyroY = c.GyroZ = 0); Again(); }));
         F("Calibrate by itself", "Whenever the controller lies still for a while.", () => n.GyroByItself, (c, v) => c.GyroByItself = v);
-        S("Vibration", "On top of the strength set in the profile. 0 turns it off for this controller.", () => n.Rumble, (c, v) => c.Rumble = v, 0, 150, 10, "%"); rows[^1].Group = "Vibration, light and power"; F("Haptics in layouts", "The small ticks that commands and trackpads can give.", () => n.Ticks, (c, v) => c.Ticks = v);
+        S("Vibration", "On top of the strength set for the game. 0 turns it off for this controller.", () => n.Rumble, (c, v) => c.Rumble = v, 0, 150, 10, "%"); rows[^1].Group = "Vibration, light and power"; F("Haptics in layouts", "The small ticks that commands and trackpads can give.", () => n.Ticks, (c, v) => c.Ticks = v);
         if (_engine.HasLight)
         {
             var colors = new string?[] { null }.Concat(Commands.Lights.Select(l => (string?)l.What[6..])).ToArray(); if (!colors.Contains(n.Light)) colors = colors.Append(n.Light).ToArray();

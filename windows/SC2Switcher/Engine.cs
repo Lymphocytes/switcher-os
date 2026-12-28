@@ -49,7 +49,19 @@ internal sealed class Engine : IDisposable
     XInputPads? _xinput;
     XusbPads? _xusb;
     long _xusbStartedAt;
-    Profile? _desktopProfile;
+    Profile? _desktopProfile, _sharedProfile;
+    /// <summary>What the buttons do now: the app's own controls, or the ones every game has.</summary>
+    Profile Controls
+    {
+        get
+        {
+            var p = ActiveProfile; var d = Config.ControlsOf(p); if (ReferenceEquals(d, p)) return p;
+            // Made once, and again when the layout was changed: this is asked for every report of the controller.
+            var s = _sharedProfile;
+            if (s == null || s.Mode != p.Mode || !ReferenceEquals(s.Executables, p.Executables) || !ReferenceEquals(s.PadLayout, d.PadLayout) || !ReferenceEquals(s.KeysLayout, d.KeysLayout) || s.UsePadLayout != d.UsePadLayout || s.UseKeysLayout != d.UseKeysLayout) _sharedProfile = s = d.For(p);
+            return s;
+        }
+    }
     IOutput? _output;
     bool _outputNeutral;
     Mode _appliedMode = (Mode)(-1);
@@ -287,7 +299,7 @@ internal sealed class Engine : IDisposable
 
     public void SetProfile(Profile p)
     {
-        ActiveProfile = p; _desktopProfile = null;
+        ActiveProfile = p; _desktopProfile = _sharedProfile = null;
         ApplyModeAsync();
     }
 
@@ -295,7 +307,7 @@ internal sealed class Engine : IDisposable
     public void ProfilesEdited()
     {
         if (!Config.Profiles.Contains(ActiveProfile)) ActiveProfile = Config.Default;
-        _desktopProfile = null;
+        _desktopProfile = _sharedProfile = null;
         Config.Save();
         ApplyModeAsync();
     }
@@ -727,7 +739,7 @@ internal sealed class Engine : IDisposable
             // A button pressed while Home is down makes it something else than a tap. One that was down before doesn't,
             // and neither do the grips and triggers: a hand that reaches for Home squeezes them.
             if (home && (others & ~_prevRaw & ~Squeezed) != 0) _homeOtherPressed = true;
-            if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= ActiveProfile.HomeHoldMs) _guideHeld = true;
+            if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= Controls.HomeHoldMs) _guideHeld = true;
             // Home + Y: turn the controller off.
             TritonButtons used = 0;
             if (home && s.Has(TritonButtons.Y) && (_prevRaw & TritonButtons.Y) == 0) { _homeOtherPressed = true; used = TritonButtons.Y; var dd = dev; ThreadPool.QueueUserWorkItem(_ => PowerOffController(dd)); }
@@ -748,7 +760,7 @@ internal sealed class Engine : IDisposable
             if (!home && _homeDownAt >= 0)
             {
                 // A slow press counts too when holding Home does nothing here, but not one of seconds: that turns some controllers off.
-                if (menu.HomeOpens && !_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? ActiveProfile.HomeHoldMs : SlowPressMs)) homeTap = true;
+                if (menu.HomeOpens && !_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? Controls.HomeHoldMs : SlowPressMs)) homeTap = true;
                 _homeDownAt = -1;
                 _guideHeld = false;
             }
@@ -776,8 +788,8 @@ internal sealed class Engine : IDisposable
                 if (home && Config.UseHomeLayout && Config.HomeLayout is { } chords) PlayHome(chords, ref outState, dt); else StopHome();
                 bool windows = _appliedMode == Mode.Desktop || BrowserOverride && _appliedMode == Mode.KeyboardMouse;
                 if (_output is KeyboardMouseOutput keys) keys.Desktop = windows;
-                var prof = windows ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
-                var layout = windows ? Config.UseDesktopLayout ? Config.DesktopLayout : null : ActiveProfile.LayoutFor(_appliedMode);
+                var prof = windows ? (_desktopProfile ??= Controls.DesktopVariant()) : Controls;
+                var layout = windows ? Config.UseDesktopLayout ? Config.DesktopLayout : null : Controls.LayoutFor(_appliedMode);
                 if ((layout != null) != _layoutOn) { _output.Neutral(); _proc.ReleaseClicks(); StopLayout(); _layoutOn = layout != null; }
                 try { if (layout != null) PlayLayout(layout, outState, dt); else _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
             }
@@ -1169,7 +1181,7 @@ internal sealed class Engine : IDisposable
 
     void OnRumble(byte low, byte high)
     {
-        double k = ActiveProfile.VibrationStrength / 100.0 * NeedsOf(_active).Rumble / 100;
+        double k = Controls.VibrationStrength / 100.0 * NeedsOf(_active).Rumble / 100;
         _rumbleLow = (byte)Math.Clamp(low * k, 0, 255);
         _rumbleHigh = (byte)Math.Clamp(high * k, 0, 255);
     }

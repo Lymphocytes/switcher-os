@@ -56,23 +56,19 @@ internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
         _save.Tick += (_, _) => Commit();
         _listenEnds.Tick += (_, _) => { if (_listen != null) { StopListening(); Toast("Nothing was pressed"); } };
         _live.Tick += (_, _) => { if (Visible && Top.Id == "test") Invalidate(); else _live.Stop(); };
+        Updater.Changed += UpdateChanged; Disposed += (_, _) => Updater.Changed -= UpdateChanged;
     }
 
     // ------------------------------------------------------------------ opening and saving
 
     /// <summary>The layout of a profile, for the modes it's used in: the Xbox and PlayStation ones, or keyboard and mouse.</summary>
     public void Open(Profile p, bool keys, Action? onClose = null) => Open(p, keys ? For.Keys : For.Pad, onClose);
-    public void Open(Profile p, For what, Action? onClose = null)
+    void Open(Profile p, For what, Action? onClose, string? exe = null, string name = "")
     {
-        Use(p, what); _onClose = onClose;
-        _pages.Clear(); _over = -1; Push("view", "Controller layout", () => new());
+        if (exe == null && !ReferenceEquals(p, Cfg.Default)) { exe = p.Executables.FirstOrDefault(); name = p.Name; }
+        _exe = exe; _name = name; _leave = null; Use(p, what); _onClose = onClose; First();
         OpenScreen();
     }
-
-    /// <summary>Only the page for the button that opens the controller menu.</summary>
-    public void OpenMenuButton(Action? onClose = null) { Use(_engine.ActiveProfile, For.Pad); _onClose = onClose; _pages.Clear(); PushMenuButton(); OpenScreen(); }
-    /// <summary>Only the page for what this controller itself needs.</summary>
-    public void OpenController(Action? onClose = null) { Use(_engine.ActiveProfile, For.Pad); _onClose = onClose; _pages.Clear(); PushController(); OpenScreen(); }
 
     PadLayout? Kept { get => _for switch { For.Keys => _p.KeysLayout, For.Desktop => _engine.Config.DesktopLayout, For.Home => _engine.Config.HomeLayout, _ => _p.PadLayout }; set { switch (_for) { case For.Keys: _p.KeysLayout = value; break; case For.Desktop: _engine.Config.DesktopLayout = value; break; case For.Home: _engine.Config.HomeLayout = value; break; default: _p.PadLayout = value; break; } } }
     bool InUse
@@ -108,7 +104,7 @@ internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
     public override void CloseScreen()
     {
         if (_save.Enabled) Commit();
-        StopListening(); _kb.Close(); _kbDone = null; _side = null; _engine.CalibrateGyro(null); _live.Stop();
+        StopListening(); _kb.Close(); _kbDone = null; _side = null; _leave = null; _engine.CalibrateGyro(null); _live.Stop();
         base.CloseScreen();
         var after = _onClose; _onClose = null; after?.Invoke();
     }
@@ -324,12 +320,13 @@ internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
         switch (_section)
         {
             case 0:
-                rows.Add(Tag(Flip("Use this layout", InUse ? "Off brings back the simple settings. The layout is kept." : "The first change you make also turns it on.", () => InUse, v => { Hand(); InUse = v; Commit(); }, () => { Rebuild(); Invalidate(); }), "This layout"));
+                rows.Add(Tag(Flip(UseName, UseHelp, () => InUse, v => { Hand(); InUse = v; Commit(); }, () => { Rebuild(); Invalidate(); }), "This layout"));
                 rows.Add(Flip("Back buttons", "Off: the paddles and grips do nothing in this layout.", () => _l.BackButtons, v => _l.BackButtons = v, Changed)); rows[^1].Part = "L4 L5 R4 R5";
                 rows.Add(BehaviorRow("Gyro", "Behaviors")); if (LookSource("Gyro").Behavior != Behavior.None) rows.Add(WhenRow(() => LookSource("Gyro"), () => OwnSource("Gyro")));
                 rows.Add(BehaviorRow("RPad")); rows.Add(BehaviorRow("LPad")); rows.Add(BehaviorRow("RStick")); rows.Add(BehaviorRow("LStick"));
                 foreach (var (a, b, what) in new[] { ("LStick", "RStick", "joysticks"), ("LPad", "RPad", "trackpads"), ("LT", "RT", "triggers") }) { rows.Add(Line("Swap the " + what, "Left does what right did, and the other way round, with all settings and commands.", () => "", () => SwapParts(a, b), "\uE8AB")); rows[^1].Part = PartOf(a) + " " + PartOf(b); }
-                rows[^3].Group = "Left and right";
+                rows[^3].Group = "Change places";
+                if (_for == For.Pad) { rows.Add(Line("Swap A with B, and X with Y", "What the game gets: for games that expect a Nintendo controller. Once more swaps them back.", () => "", SwapFaces, "\uE8AB")); rows[^1].Part = "A B X Y"; }
                 rows.Add(Tag(Line("Menu button", "What opens the controller menu. It's the same in every game.", MenuButtonText, PushMenuButton), "Every game")); rows[^1].Part = "Steam";
                 rows.Add(Line("This controller", "Dead zones, gyro, vibration, light and more, for the controller itself.", () => _engine.ControllerKind, PushController));
                 break;
@@ -553,16 +550,19 @@ internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
         switch (k)
         {
             case NavKey.LB: case NavKey.RB: if (_for is For.Pad or For.Keys) { Turn(_for == For.Pad ? For.Keys : For.Pad); Tick(); } break;
-            case NavKey.Up: _over = _over < 0 ? _over : _over == 0 ? -1 : _over == left ? -2 : _over - 1; Tick(); break;
-            case NavKey.Down: _over = _over == -1 ? 0 : _over == -2 ? left : _over == left - 1 || _over == n - 1 ? _over : _over + 1; Tick(); break;
-            case NavKey.Left: _over = _over == -2 ? -1 : _over >= left ? Math.Min(_over - left, left - 1) : _over; Tick(); break;
-            case NavKey.Right: _over = _over == -1 ? -2 : _over >= 0 && _over < left ? Math.Min(_over + left, n - 1) : _over; Tick(); break;
-            case NavKey.A: Tick(); if (_over == -1) Edit(0); else if (_over == -2) PushLayouts(); else EditAt(Callouts[_over].Slot); break;
+            case NavKey.Up: _over = _over < 0 ? Games ? -4 : _over : _over == 0 ? -1 : _over == left ? -2 : _over - 1; Tick(); break;
+            case NavKey.Down: _over = _over == -4 ? -1 : _over == -1 ? 0 : _over is -2 or -3 ? left : _over == left - 1 || _over == n - 1 ? _over : _over + 1; Tick(); break;
+            case NavKey.Left: if (_over == -4) { if (_exe != null && Only) OnlyHere(false); Tick(); break; } _over = _over is -2 or -3 ? _over + 1 : _over >= left ? Math.Min(_over - left, left - 1) : _over; Tick(); break;
+            case NavKey.Right: if (_over == -4) { if (_exe != null && !Only) OnlyHere(true); Tick(); break; } _over = _over == -1 ? -2 : _over == -2 && Games ? -3 : _over >= 0 && _over < left ? Math.Min(_over + left, n - 1) : _over; Tick(); break;
+            case NavKey.A: Tick(); if (_over == -4) OnlyHere(!Only); else if (_over == -3) PushSettings(); else if (_over == -1) Edit(0); else if (_over == -2) PushLayouts(); else EditAt(Callouts[_over].Slot); break;
             case NavKey.X: PushLayouts(); break;
             case NavKey.Y: if (_l.Sets.Count + _l.Layers.Count > 1) { var all = AllSets(); Side("Show", all.Select(s => ((s.Parent != null ? "Layer: " : "") + s.Name, s.Parent != null ? "\uE7C4" : "\uE8F1", (Action)(() => _set = s))).ToList(), all.IndexOf(_set)); } break;
-            case NavKey.B: CloseScreen(); break;
+            case NavKey.Menu: if (Games) { Tick(); PushSettings(); } break;
+            case NavKey.B: if (_leave is { } l) { _leave = null; l(); } else CloseScreen(); break;
         }
     }
+    /// <summary>A game's layout, or every game's. Not the desktop's or the one for Home, which are always for everything.</summary>
+    bool Games => _for is For.Pad or For.Keys;
     /// <summary>The same profile's layout for the other kind of mode.</summary>
     void Turn(For to) { if (to == _for) return; if (_save.Enabled) Commit(); Use(_p, to); Rebuild(); Invalidate(); }
     void Edit(int section) { _section = section; Push("edit", "Edit layout", SectionRows); }

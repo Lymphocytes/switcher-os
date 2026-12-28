@@ -12,11 +12,11 @@ This is for the Windows version, unless it says Linux.
 
 **Setup stopped or something is missing.** Restart once, because a driver may need it. Then look in `C:\SwitcherOS\setup.log`, which lists every step.
 
-**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller settings > App > Other controllers** is on, then restart the switcher. If you have an older version, install the [newest one](https://github.com/Lymphocytes/switcher-os/releases). You can open the menu with Ctrl+Alt+Home on a keyboard in the meantime. If that doesn't help, turn off **Controller settings > App > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
+**My controller does nothing.** Unplug it and plug it back in. If it isn't a Steam Controller, check that **Controller layout > Settings > Switcher OS settings > Other controllers** is on, then restart the switcher. If you have an older version, install the [newest one](https://github.com/Lymphocytes/switcher-os/releases). You can open the menu with Ctrl+Alt+Home on a keyboard in the meantime. If that doesn't help, turn off **Controller layout > Settings > Switcher OS settings > Cut Steam off from the controller**, then unplug the controller and plug it back in. Games may see two controllers while that's off.
 
-<a name="controller-help"></a>**It still doesn't work right.** Open **Fix controller** from the Start menu or **Controller settings > App > Controller problems**. It works with a keyboard or mouse too. Try one fix at a time and press a button to see if it helped.
+<a name="controller-help"></a>**It still doesn't work right.** Open **Fix controller** from the Start menu or **Controller layout > Settings > Switcher OS settings > Controller problems**. It works with a keyboard or mouse too. Try one fix at a time and press a button to see if it helped.
 
-**None of the fixes helped.** Open **Report a problem** from **Controller settings > App > Controller problems**. In the Start menu it's called **Report a controller problem**.
+**None of the fixes helped.** Open **Report a problem** from **Controller layout > Settings > Switcher OS settings > Controller problems**. In the Start menu it's called **Report a controller problem**.
 
 1. Pick what's wrong, and press a few buttons on the controller while it makes the report.
 2. Choose **See everything in it** to read the whole report.
@@ -32,15 +32,15 @@ If we can make a fix, it arrives in **Fix controller**. You try it for 30 second
 
 **Something's missing after an update, or the menu opens at every sign-in.** An update to 2.0.1 or older may have stopped halfway, most likely on a slow or busy PC. Download [the newest Setup](https://github.com/Lymphocytes/switcher-os/releases/download/v2.1.0/SwitcherOS-Setup.exe) and run it once. It finishes the update. Do the same if a PC with a very slow disk stays on an older version.
 
-**How do I stop automatic updates?** Turn them off in **Controller settings > App > Updates**. You can also check for an update or install one from there.
+**How do I stop automatic updates?** Turn them off in **Controller layout > Settings > Switcher OS settings > Updates**. You can also check for an update or install one from there.
 
-**The keyboard keeps popping up.** Turn off **Controller settings > App > Keyboard > Keyboard pops up by itself**. You can still open it from the controller menu.
+**The keyboard keeps popping up.** Turn off **Controller layout > Settings > Switcher OS settings > Keyboard > Keyboard pops up by itself**. You can still open it from the controller menu.
 
 **A game sees two controllers.** Unplug yours and plug it back in.
 
 **A game ignores my controller.** Switch to Xbox mode, or to Keyboard & mouse if the game has no controller support.
 
-**Can I change what the buttons do, or which button opens the menu?** Yes, both are under **Controller settings > Buttons**. [Controller layouts](controller-layouts.md) shows how.
+**Can I change what the buttons do, or which button opens the menu?** Yes, both are in **Controller layout** in the controller menu. [Controller layouts](controller-layouts.md) shows how.
 
 **The menu doesn't show over my game.** Set the game to borderless or windowed full screen.
 

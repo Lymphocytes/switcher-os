@@ -4,7 +4,7 @@ namespace SC2Switcher.Controller;
 
 /// <summary>
 /// Any other HID gamepad or joystick, read through Windows' own report parser (HidP) and translated into the
-/// Steam Controller's layout like every other pad. With a button setup saved for its model (Controller settings >
+/// Steam Controller's layout like every other pad. With a button setup saved for its model (Controller layout > Settings >
 /// App > Set up a controller) that setup is used. Without one, the most common order: 1 A, 2 B, 3 X, 4 Y, 5 LB, 6 RB,
 /// 7 LT, 8 RT, 9 View, 10 Menu, 11 L3, 12 R3, 13 Home. Left stick = X/Y, right stick = Z/Rz (or Rx/Ry), hat = D-pad.
 /// Until a 13th button is seen, View + Menu together is Home.

@@ -6,7 +6,7 @@ namespace SC2Switcher.UI;
 /// <summary>
 /// The two help menus: "Fix controller" (fixes tried on the spot, each one undoable, plus fixes that arrive as settings
 /// files) and "Report a problem" (pick what's wrong, see the whole report, then send it or delete it). They open from
-/// Controller settings and from their own Start menu shortcuts. Sending is switched off in this version: a report is
+/// Controller layout > Settings and from their own Start menu shortcuts. Sending is switched off in this version: a report is
 /// only saved on this PC.
 /// </summary>
 internal static class ControllerHelp

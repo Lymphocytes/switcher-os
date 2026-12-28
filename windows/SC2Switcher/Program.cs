@@ -99,7 +99,7 @@ internal static class Program
                 Try("home", () => { using var home = new SC2Switcher.Shell.HomeScreen(eng, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }); home.RenderPreview(dir); });
                 Try("layout", () => SC2Switcher.UI.Layouts.Render?.Invoke(eng, dir));
                 Try("themes", () => { using var tp = new SC2Switcher.Shell.ThemePicker(eng); tp.Render(Path.Combine(dir, "themes.png")); });
-                Try("menu", () => { using var menu = new SC2Switcher.UI.OverlayMenu(eng, () => { }, () => { }, () => { }, () => { }); menu.RenderAll(dir); });
+                Try("menu", () => { using var menu = new SC2Switcher.UI.OverlayMenu(eng, () => { }, () => { }, () => { }); menu.RenderAll(dir); });
                 Try("mode", () => { using var mp = new SC2Switcher.Shell.ModePopup(eng); mp.Render(Path.Combine(dir, "mode-popup.png")); });
                 Try("recent", () => { using var tm = new SC2Switcher.UI.TaskManagerScreen(eng); tm.RenderPreview(Path.Combine(dir, "recent-apps.png")); });
                 Try("apps", () => { using var ap = new SC2Switcher.Shell.AppsScreen(eng, () => { }); ap.Render(Path.Combine(dir, "all-apps.png")); });
@@ -111,12 +111,11 @@ internal static class Program
                     kb.Open("Search or enter a web address", "steam controller"); kb.Nav(NavKey.Right);
                     kb.Paint(g, new Rectangle(0, 0, 1920, 1080), 1); bmp.Save(Path.Combine(dir, "keyboard.png"));
                 });
-                Try("controls", () => { using var cs = new SC2Switcher.Shell.ControlsScreen(eng, (_, _) => { }); cs.Render(dir); });
+                Try("controls", () => { using var cs = new SC2Switcher.Shell.ControlsScreen(eng, (_, _, _, _) => { }); cs.Render(dir); });
                 Try("wallpaper", () => { using var wp = new SC2Switcher.Shell.WallpaperScreen(eng, (_, _) => { }); wp.Render(dir); });
                 Try("browser", () => new SC2Switcher.Shell.BraveMode(eng).RenderMenuPreview(dir));
                 Try("files", () => { using var fs = new SC2Switcher.Shell.FilesScreen(eng, (_, _) => { }); fs.Render(dir); });
                 Try("search", () => { using var ss = new SC2Switcher.Shell.SearchScreen(eng, _ => { }, _ => { }); ss.RenderPreview(dir, "set"); });
-                Try("profiles", () => { using var ps = new SC2Switcher.UI.ProfilesScreen(eng); ps.Render(dir); });
                 Try("layouts", () => { using var ls = new SC2Switcher.UI.LayoutScreen(eng); ls.Render(dir); });
                 Try("help", () => { SC2Switcher.UI.ControllerHelp.Render(eng, dir); SC2Switcher.UI.ControllerSetupScreen.Render(eng, Path.Combine(dir, "help-setup.png")); });
                 Try("settings", () => { using var hub = new SC2Switcher.Shell.SettingsHub(eng, () => { }); hub.RenderAll(dir); });

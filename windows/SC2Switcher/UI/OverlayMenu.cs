@@ -29,7 +29,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     }
 
     readonly Engine _engine;
-    readonly Action _openLibrary, _openSettings, _exit, _openTasks;
+    readonly Action _openLibrary, _exit, _openTasks;
     /// <summary>Set by the tray app: is game mode (the Home shell) on, and switch it on/off.</summary>
     public Func<bool> IsGameMode = () => false;
     public Action<bool> SetGameMode = _ => { };
@@ -43,8 +43,6 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     public Action<bool> PipStick = _ => { };
     /// <summary>Set by the tray app: open a section of the controller-friendly Windows settings.</summary>
     public Action<string> OpenWinSettings = _ => { };
-    /// <summary>Set by the tray app: the controller settings screen opened on one profile.</summary>
-    public Action<Profile> OpenProfile = _ => { };
 
     static readonly string[] TabNames = { "Menu", "Notifications", "Media", "Devices", "Phone" };
     static readonly string[] TabGlyphs = { "\uE80F", "\uEA8F", "\uE8D6", "\uE702", "\uE8EA" };
@@ -68,9 +66,9 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     public static OverlayMenu? Instance;
     public string DebugState => Visible ? $"{TabNames[_tab]}/{_page}: " + string.Join(" | ", _rows.Select((it, i) => i == _sel ? "[" + it.Title + "]" : it.Title)) : "(menu hidden)";
 
-    public OverlayMenu(Engine engine, Action openLibrary, Action openSettings, Action exit, Action openTasks)
+    public OverlayMenu(Engine engine, Action openLibrary, Action exit, Action openTasks)
     {
-        _engine = engine; _openLibrary = openLibrary; _openSettings = openSettings; _exit = exit; _openTasks = openTasks;
+        _engine = engine; _openLibrary = openLibrary; _exit = exit; _openTasks = openTasks;
         Instance = this;
         M = new Motion(this); _list = new ListMotion(M, "rows");
         Theme.Changed += () => { BackColor = Theme.L.Panel; if (Visible) { M.Clear(); Dirty(); } };
@@ -209,7 +207,6 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         if (!PipOpen()) l.Add(new Row { Glyph = "\uE774", Title = "Web browser", Sub = "In a corner, on top of your game", Run = () => { HideMenu(); OpenPip(); } });
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
         l.Add(new Row { Glyph = ModeGlyph(_engine.PickedMode), TextGlyph = IsTextGlyph(_engine.PickedMode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.PickedMode), Run = () => Page("modes") });
-        l.Add(new Row { Glyph = Theme.GlyphSettings, Title = "Controller settings", Sub = "Profiles, remapping, deadzones, gyro", Run = () => { HideMenu(); _openSettings(); } });
         l.Add(new Row { Glyph = "\uF026", Title = "Controller layout", SubF = LayoutText, Run = () => { HideMenu(); OpenLayout(); } });
         l.Add(new Row { Glyph = Theme.GlyphPower, Title = "Power ›", Sub = "Sleep, restart, shut down, desktop mode", Run = () => Page("power") });
         return l;
@@ -219,15 +216,13 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     (string Exe, string Name)? LayoutApp() => _target is { } t && IsWindow(t.Hwnd) && ExeOf(t.Hwnd) is { } exe ? (exe, t.Name) : null;
     string LayoutText()
     {
-        var p = LayoutApp() is { } a ? _engine.Config.ProfileFor(a.Exe) : _engine.ActiveProfile;
-        return p.LayoutFor(_engine.PickedMode) is { } l ? "Now: " + l.Name : "What every button, stick and pad does" + (LayoutApp() is { } b ? " in " + b.Name : "");
+        var c = _engine.Config; bool own = LayoutApp() is { } a && c.ProfileFor(a.Exe) is { SharesControls: false } p && !ReferenceEquals(p, c.Default);
+        return own ? "Buttons, sticks, gyro and settings, for " + LayoutApp()!.Value.Name + " only" : "Buttons, sticks, gyro and settings";
     }
-    /// <summary>A game gets a profile of its own first, so that only its controls change.</summary>
     void OpenLayout()
     {
-        var c = _engine.Config; var p = _engine.ActiveProfile;
-        if (LayoutApp() is { } a) { bool had = !ReferenceEquals(c.ProfileFor(a.Exe), c.Default); p = c.OwnProfile(a.Exe, a.Name); if (!had) c.Save(); }
-        LayoutScreen.Instance?.Open(p, _engine.PickedMode == SC2Switcher.Mode.KeyboardMouse);
+        var a = LayoutApp();
+        LayoutScreen.Instance?.OpenFor(a?.Exe, a is { } x ? Shared(x.Exe) ?? x.Name : null, _engine.PickedMode == SC2Switcher.Mode.KeyboardMouse);
     }
 
     List<Row> ModeRows()
@@ -340,7 +335,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
     string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
-        + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Switch profiles automatically is off");
+        + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Games use their own layout and mode is off");
 
     string AppSummary(string exe, bool game)
     {
@@ -399,12 +394,8 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         l.Add(H(game ? t.Name : "Settings for " + whose));
         l.Add(new Row { Glyph = ModeGlyph(c.ModeFor(exe, game)), TextGlyph = IsTextGlyph(c.ModeFor(exe, game)), Title = "Controller mode", SubF = () => AppModeText(exe, game),
             Run = () => CycleMode(1), ALabel = "Next", Adjust = CycleMode });
-        l.Add(new Row { Glyph = "\uE7FC", Title = "Sticks, triggers, gyro and buttons", Sub = "Its own copy of your controller settings",
-            Run = () =>
-            {
-                var prof = c.OwnProfile(exe, Shared(exe) ?? t.Name); c.Save(); _engine.ProfilesEdited();
-                HideMenu(); OpenProfile(prof);
-            } });
+        l.Add(new Row { Glyph = "\uE7FC", Title = "Controller layout", Sub = "Buttons, sticks, gyro and settings",
+            Run = () => { HideMenu(); OpenLayout(); } });
         if (game)
         {
             var mp = c.ProfileFor(exe);
@@ -413,7 +404,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row
             {
                 Glyph = "\uE716", Title = "Multiple players", Chip = mpOn ? "ON" : "OFF", ALabel = mpOn ? "Turn off" : "Turn on",
-                SubF = () => "Each extra controller is its own player" + (mode != Mode.Xbox ? ". Needs Xbox mode" : "") + (!c.AutoSwitchProfiles ? ". Needs Switch profiles automatically" : ""),
+                SubF = () => "Each extra controller is its own player" + (mode != Mode.Xbox ? ". Needs Xbox mode" : "") + (!c.AutoSwitchProfiles ? ". Needs Games use their own layout and mode" : ""),
                 Run = () =>
                 {
                     if (c.AppMode(exe) == null) c.SetAppMode(exe, t.Name, Mode.Xbox);
@@ -675,7 +666,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row { Glyph = d.Glyph, Title = d.Name, Sub = d.Detail, Chip = d.Connected ? "CONNECTED" : null, Run = () => { HideMenu(); OpenWinSettings("Bluetooth"); }, ALabel = "Manage" });
         l.Add(new Row { Glyph = "\uE710", Title = "Add a device", Sub = "Pair headphones, controllers, keyboards and more", Run = () => { HideMenu(); OpenWinSettings("Bluetooth"); } });
         var ctl = devs.FirstOrDefault(d => d.Kind == "Controller");
-        if (ctl != null) { l.Add(H("Controller")); l.Add(new Row { Glyph = ctl.Glyph, Title = ctl.Name, Sub = ctl.Detail, Chip = ctl.Connected ? "CONNECTED" : null, Run = () => { HideMenu(); _openSettings(); }, ALabel = "Controller settings" }); }
+        if (ctl != null) { l.Add(H("Controller")); l.Add(new Row { Glyph = ctl.Glyph, Title = ctl.Name, Sub = ctl.Detail, Chip = ctl.Connected ? "CONNECTED" : null, Run = () => { HideMenu(); OpenLayout(); }, ALabel = "Controller layout" }); }
         foreach (var w in devs.Where(d => d.Kind == "Wi-Fi"))
         {
             l.Add(H("Wi-Fi"));
