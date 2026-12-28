@@ -11,6 +11,7 @@ Open the controller menu and choose **Controller layout**. Everything about the 
 - **Off**: what you change counts in every game without a layout of its own.
 - **On**: what you change only counts in the game you're in. The first time, it starts as a copy of the layout for every game.
 - Turning it off when the two layouts differ asks which one to use. The game's own layout is kept for when you turn it on again, unless you choose to use it in every game.
+- The switch decides by itself. **Games use their own controller mode** under Settings is only about modes.
 
 ![The whole controller, with the switch at the top](layouts/overview.jpg)
 

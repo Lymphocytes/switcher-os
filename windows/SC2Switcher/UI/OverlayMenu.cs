@@ -335,7 +335,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
     static readonly Mode?[] AppModeCycle = { null, Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
 
     string AppModeText(string exe, bool game) => (_engine.Config.AppMode(exe) is { } m ? ModeName(m) : "Default (" + ModeName(_engine.Config.ModeFor(exe, game)) + ")")
-        + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Games use their own layout and mode is off");
+        + (_engine.Config.AutoSwitchProfiles ? "" : ", not used: Games use their own controller mode is off");
 
     string AppSummary(string exe, bool game)
     {
@@ -404,7 +404,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
             l.Add(new Row
             {
                 Glyph = "\uE716", Title = "Multiple players", Chip = mpOn ? "ON" : "OFF", ALabel = mpOn ? "Turn off" : "Turn on",
-                SubF = () => "Each extra controller is its own player" + (mode != Mode.Xbox ? ". Needs Xbox mode" : "") + (!c.AutoSwitchProfiles ? ". Needs Games use their own layout and mode" : ""),
+                SubF = () => "Each extra controller is its own player" + (mode != Mode.Xbox ? ". Needs Xbox mode" : "") + (!c.AutoSwitchProfiles ? ". Needs Games use their own controller mode" : ""),
                 Run = () =>
                 {
                     if (c.AppMode(exe) == null) c.SetAppMode(exe, t.Name, Mode.Xbox);

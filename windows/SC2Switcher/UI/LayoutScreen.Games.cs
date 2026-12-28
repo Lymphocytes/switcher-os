@@ -45,7 +45,7 @@ internal sealed partial class LayoutScreen
         if (on)
         {
             Cfg.OwnProfile(_exe, _name); Settled();
-            Toast(Cfg.AutoSwitchProfiles ? "This layout is now for " + _name + " only" : "Kept for " + _name + ", but games' own layouts are switched off in Settings", 4000);
+            Toast("This layout is now for " + _name + " only", 4000);
             return;
         }
         var a = App!;
@@ -70,7 +70,7 @@ internal sealed partial class LayoutScreen
         var it = _exe == null
             ? new RowLook { Title = "This is the layout for every game", Sub = "Open this menu in a game, or pick one here, to give it a layout of its own", Glyph = "\uE7FC", Hue = Hue.Green, Key = "only", End = "\uE76C", Value = "Pick a game" }
             : new RowLook { Title = "Keep this layout for " + _name + " only", Glyph = "\uE7FC", Hue = Hue.Green, Key = "only", On = Only,
-                Sub = !Only ? "Off: what you change here changes in every game without a layout of its own" : Cfg.AutoSwitchProfiles ? "On: what you change here only changes " + _name : "On, but not used now: games' own layouts are switched off in Settings" };
+                Sub = !Only ? "Off: what you change here changes in every game without a layout of its own" : "On: what you change here only changes " + _name };
         Kit.Row(g, r, u, it, f, M, 50, 30, 23); _navHits.Add((r, -4));
     }
 
@@ -85,7 +85,7 @@ internal sealed partial class LayoutScreen
         if (_exe is { } exe)
         {
             string usual = "The usual one (" + ModeName(Cfg.ProfileFor(exe).FollowsDefaultMode || App == null ? Cfg.ModeFor(exe, true) : Cfg.UseFullscreenGameMode ? Cfg.FullscreenGameMode : Cfg.Default.Mode) + ")";
-            rows.Add(Pick("Controller mode", "What " + _name + " sees. This is always its own." + (Cfg.AutoSwitchProfiles ? "" : " Not used now: games' own layouts are switched off below."), () => Cfg.AppMode(exe), m => Cfg.SetAppMode(exe, _name, m), new Mode?[] { null }.Concat(Modes.Select(m => (Mode?)m)).ToArray(), m => m is { } x ? ModeName(x) : usual, Refresh));
+            rows.Add(Pick("Controller mode", "What " + _name + " sees. This is always its own." + (Cfg.AutoSwitchProfiles ? "" : " Not used now: games' own modes are switched off below."), () => Cfg.AppMode(exe), m => Cfg.SetAppMode(exe, _name, m), new Mode?[] { null }.Concat(Modes.Select(m => (Mode?)m)).ToArray(), m => m is { } x ? ModeName(x) : usual, Refresh));
             rows.Add(Flip("Multiple players", "Each extra controller is its own player, with its own Xbox controller. Turning it on sets the Xbox mode.", () => App?.MultiplePlayers == true, v => { if (v && Cfg.AppMode(exe) != Mode.Xbox || App == null) Cfg.SetAppMode(exe, _name, Mode.Xbox); App!.MultiplePlayers = v; }, Refresh));
         }
         else
@@ -98,7 +98,7 @@ internal sealed partial class LayoutScreen
         rows.Add(Slide("Home hold time", "Hold Home longer than this for the game's Guide or PS button, when that's on under Switcher OS settings.", () => _p.HomeHoldMs, v => _p.HomeHoldMs = (int)v, 200, 1500, 50, " ms", Soon)); rows[^1].Part = "Steam";
 
         rows.Add(Tag(Line("Games with their own layout", "See them, change them, add one or delete one.", () => Cfg.Profiles.Skip(1).Count(p => !p.SharesControls) is var n && n == 0 ? "None yet" : n.ToString(), PushGames), "Games"));
-        rows.Add(Flip("Games use their own layout and mode", "Off: every game gets the layout and mode for every game, whatever was kept for it.", () => Cfg.AutoSwitchProfiles, v => Cfg.AutoSwitchProfiles = v, Refresh));
+        rows.Add(Flip("Games use their own controller mode", "Off: every game gets the controller mode for every game. Layouts don't change: the switch at the top of Controller layout decides about those.", () => Cfg.AutoSwitchProfiles, v => Cfg.AutoSwitchProfiles = v, Refresh));
         rows.Add(Flip("Full-screen games have a mode of their own", "A full-screen game without its own mode uses the one below, instead of the one for every game.", () => Cfg.UseFullscreenGameMode, v => Cfg.UseFullscreenGameMode = v, Refresh));
         rows.Add(Pick("Mode for full-screen games", "For full-screen games without a mode of their own.", () => Cfg.FullscreenGameMode, m => Cfg.FullscreenGameMode = m, Modes, ModeName, Refresh));
 

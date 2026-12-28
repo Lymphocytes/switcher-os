@@ -393,6 +393,8 @@ public sealed class Config
 
     /// <summary>One-time step: profiles from before "for this game only" that do just what the default one does share its controls.</summary>
     public bool SharingSet { get; set; }
+    /// <summary>One-time step: "for this game only" decides about a game's layout by itself now. It used to need AutoSwitchProfiles too.</summary>
+    public bool OwnLayoutsSet { get; set; }
     /// <summary>Hide the mouse pointer unless the controller is in keyboard &amp; mouse mode.</summary>
     public bool HidePointer { get; set; } = true;
     /// <summary>Drive Brave with an Xbox-style cursor when it's in front.</summary>
@@ -447,9 +449,10 @@ public sealed class Config
 
     internal void SetSharing()
     {
-        if (SharingSet) return;
-        foreach (var p in Profiles.Skip(1)) if (!p.SharesControls && p.SameControls(Default)) p.SharesControls = true;
-        SharingSet = true;
+        if (!SharingSet) foreach (var p in Profiles.Skip(1)) if (!p.SharesControls && p.SameControls(Default)) p.SharesControls = true;
+        // With AutoSwitchProfiles off, no game's own layout was used. They stay unused, and are kept for when the switch is turned on.
+        if (!OwnLayoutsSet && !AutoSwitchProfiles) foreach (var p in Profiles.Skip(1)) if (!p.SharesControls) p.SharesControls = p.KeepsControls = true;
+        SharingSet = OwnLayoutsSet = true;
     }
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SC2Switcher");
@@ -501,7 +504,7 @@ public sealed class Config
                 break;
             }
         }
-        return new Config();
+        return new Config { SharingSet = true, OwnLayoutsSet = true };
     }
     /// <summary>Set while drawing pictures for checking: nothing is written.</summary>
     internal static bool ReadOnly;

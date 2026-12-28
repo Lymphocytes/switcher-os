@@ -61,4 +61,24 @@ static class SharedLayoutTests
         using var r = new Rig(c); r.Front("own"); Check.Is("before: the changes still work", Sends(r, TritonButtons.B, "J"));
         c.OwnProfile("same", "Same"); c.SetSharing(); Check.Is("before: it's looked at only once", !same.SharesControls);
     }
+
+    public static void The_switch_decides_while_games_own_modes_are_off()
+    {
+        var c = Set(); c.AutoSwitchProfiles = false; c.Default.KeyMap[Control.A] = "Z"; using var r = new Rig(c); r.Front("game");
+        var p = c.OwnProfile("game", "Game"); p.KeyMap[Control.A] = "X"; p.Mode = Mode.Off; p.FollowsDefaultMode = false; p.MultiplePlayers = true; r.E.ProfilesEdited(); r.Front("game");
+        Check.Is("modes off, on: the game has its own layout", Sends(r, TritonButtons.A, "X"));
+        Check.Is("modes off: its mode is still the one for every game", r.E.Mode == Mode.KeyboardMouse && c.ModeFor("game", true) == Mode.KeyboardMouse);
+        r.Front("other"); Check.Is("modes off: other games have the one for every game", Sends(r, TritonButtons.A, "Z"));
+        c.ShareControls(p); r.E.ProfilesEdited(); r.Front("game"); Check.Is("modes off, off: the one for every game", Sends(r, TritonButtons.A, "Z"));
+    }
+
+    public static void An_update_with_games_own_modes_off_changes_nothing()
+    {
+        // As installer 8 left it: sharing is set already, and a game has a layout of its own that wasn't used.
+        var c = Set(); c.AutoSwitchProfiles = false; c.SharingSet = true; c.Default.KeyMap[Control.A] = "Z"; var p = c.OwnProfile("game", "Game"); p.KeyMap[Control.A] = "X"; c.SetSharing();
+        using var r = new Rig(c); r.Front("game"); Check.Is("update: the game plays as it did", Sends(r, TritonButtons.A, "Z") && p.SharesControls);
+        c.KeepOwnControls(p); r.E.ProfilesEdited(); Check.Is("update: turning the switch on brings its own layout back", Sends(r, TritonButtons.A, "X"));
+        c.SetSharing(); Check.Is("update: that happens only once", !p.SharesControls);
+        var d = Set(); d.SharingSet = true; var q = d.OwnProfile("game", "Game"); q.KeyMap[Control.A] = "X"; d.SetSharing(); Check.Is("update: with modes on, own layouts stay on", !q.SharesControls);
+    }
 }

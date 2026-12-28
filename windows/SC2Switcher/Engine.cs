@@ -135,8 +135,8 @@ internal sealed class Engine : IDisposable
     public bool FullscreenOverride { get; private set; }
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
-    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
-    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
+    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : !Config.AutoSwitchProfiles || ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
+    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : (Config.AutoSwitchProfiles ? ActiveProfile : Config.ControlsOf(ActiveProfile)).Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
     public void CycleMode(int dir = 1)
@@ -256,7 +256,7 @@ internal sealed class Engine : IDisposable
         if (browser != BrowserOverride) { BrowserOverride = browser; ApplyModeAsync(); }
         if (exe == null || ownExe) return; // our own menu/library doesn't count
         ForegroundExe = exe;
-        var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
+        var p = Config.ProfileFor(exe); // also while modes aren't switched: whether its layout is its own is up to the profile
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
         // Games leave full screen for a moment while they load or change resolution. That's no reason to swap the controller.
         if (fs || !FullscreenOverride || exe != _fsExe) { _fsLostAt = 0; _fsExe = exe; }
@@ -633,7 +633,7 @@ internal sealed class Engine : IDisposable
 
     // ---- multiple controllers: each controller apart from the one in charge gets its own virtual Xbox pad
     readonly Dictionary<IPad, XboxOutput> _extra = new();
-    bool MultiOn => ActiveProfile.MultiplePlayers && _appliedMode == Mode.Xbox;
+    bool MultiOn => (Config.AutoSwitchProfiles ? ActiveProfile : Config.Default).MultiplePlayers && _appliedMode == Mode.Xbox;
     public int ExtraPlayers { get { lock (_lock) return _extra.Count; } }
 
     /// <summary>Feeds a second (third, fourth) controller straight into its own virtual pad. False: not an extra player.</summary>
