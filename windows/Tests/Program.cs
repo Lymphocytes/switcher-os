@@ -11,6 +11,17 @@ Is("next sign-in: straight to Home", NextSignInRule.SkipDesktop(true, true, true
 Is("next sign-in: the desktop, when game mode leaves it on or is off", !NextSignInRule.SkipDesktop(false, true, true, null) && !NextSignInRule.SkipDesktop(true, false, true, null) && !NextSignInRule.SkipDesktop(true, true, false, null));
 Is("next sign-in: another program's setting stays", !NextSignInRule.SkipDesktop(true, true, true, "other.exe"));
 
+// instant replay: lengths, words and which file is new
+{
+    Is("replay: longer and shorter, stopping at the ends", ReplayRule.Step(60, 1, true) == 120 && ReplayRule.Step(60, -1, true) == 30 && ReplayRule.Step(1200, 1, true) == 1200 && ReplayRule.Step(15, -1, true) == 15 && ReplayRule.Step(600, 1, false) == 600);
+    Is("replay: a length set in AMD Software that isn't in the list", ReplayRule.Step(75, 1, true) == 120 && ReplayRule.Step(75, -1, true) == 60 && ReplayRule.Say(75) == "1 minute 15 seconds");
+    Is("replay: how a length is said", ReplayRule.Last(60) == "last minute" && ReplayRule.Last(120) == "last 2 minutes" && ReplayRule.Last(30) == "last 30 seconds");
+    var day = new DateTime(2026, 12, 28); var had = new HashSet<string> { "a.mp4" };
+    Is("replay: the clip that's new", ReplayRule.New(had, new[] { ("a.mp4", day), ("b.mp4", day.AddHours(1)) }) == "b.mp4" && ReplayRule.New(had, new[] { ("a.mp4", day.AddHours(2)) }) == null);
+    Is("replay: clips and pictures, nothing else", ReplayRule.IsFilm("x.MP4") && ReplayRule.IsCapture("x.png") && !ReplayRule.IsFilm("x.png") && !ReplayRule.IsCapture("x.tmp"));
+    Is("replay: where a clip is", ReplayRule.Clock(67.9) == "1:07" && ReplayRule.Clock(3661) == "1:01:01" && ReplayRule.Clock(double.NaN) == "0:00");
+}
+
 // hiding: only what's new is restarted
 string[] pads = { "HID\\XBOX", "USB\\XBOX" }; string[] puck = { "HID\\PUCK2", "HID\\PUCK3" };
 Is("plugging in the puck leaves the wired controllers alone", PadChoice.ToHide(pads.Concat(puck), pads, true).SequenceEqual(puck));

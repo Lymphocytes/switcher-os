@@ -333,8 +333,8 @@ internal sealed class TrayApp : ApplicationContext
         catch { return false; }
     }
 
-    bool MenuOpen => _menu.Visible || Guide.Visible;
-    void CloseMenus() { if (_menu.Visible) _menu.HideMenu(); if (Guide.Visible) Guide.HideMenu(); }
+    bool MenuOpen => _menu.Visible || Guide.Visible || ReplayMenu.IsOpen;
+    void CloseMenus() { if (_menu.Visible) _menu.HideMenu(); if (Guide.Visible) Guide.HideMenu(); ReplayMenu.Shut(); }
     void ToggleMenu() { if (MenuOpen) CloseMenus(); else Guide.ShowMenu(); }
 
     void OnHomeTapped()

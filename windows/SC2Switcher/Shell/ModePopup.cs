@@ -82,8 +82,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
             case NavKey.Right: case NavKey.QAM: _sel = (_sel + 1) % Modes.Length; _engine.Haptic(); break;
             case NavKey.A: _engine.SetMode(Modes[_sel], _name); _engine.Haptic(); _closing = true; _closeAt = _lastInput + 320; break; // long enough to see the lever go down
             case NavKey.Y:
-                if (_engine.Config.CaptureButton) { ThreadPool.QueueUserWorkItem(_ => SC2Switcher.Shell.Capture.SaveReplay(_engine.Config)); Close2(); return; }
-                break;
+                Close2(); ReplayMenu.Open(_engine); return;
             case NavKey.B: case NavKey.Menu: Close2(); return;
         }
         Invalidate();
@@ -119,7 +118,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
             Theme.Line(g, Short[i], Theme.T(33 * u, true), Theme.Mix(Theme.L.Text, Theme.L.Lit, f), new RectangleF(card.X + 8 * u, card.Y + 16 * u, card.Width - 16 * u, 44 * u), 0);
             Theme.Line(g, cur ? "On now" : About[i], Theme.T(25 * u), Theme.Mix(cur ? Theme.L.Go : Theme.L.Mist, Theme.L.Lit, f), new RectangleF(card.X + 8 * u, card.Y + 62 * u, card.Width - 16 * u, 36 * u), 0);
         }
-        Kit.Prompts(g, u, 60 * u, Height - 56 * u, ("◀ ▶", "Pick"), ("A", "Switch"), ("Y", _engine.Config.CaptureButton ? "Save replay" : null), ("B", "Close"));
+        Kit.Prompts(g, u, 60 * u, Height - 56 * u, ("◀ ▶", "Pick"), ("A", "Switch"), ("Y", "Replay"), ("B", "Close"));
         M.End();
     }
 

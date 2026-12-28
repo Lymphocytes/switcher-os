@@ -7,12 +7,13 @@ namespace SC2Switcher.Shell;
 /// Defaults match AMD's: Ctrl+Shift+E start/stop recording, Ctrl+Shift+S save instant replay, Ctrl+Shift+I screenshot.
 /// They can be changed in config.json (CaptureRecordKeys etc.) if they were changed in AMD Software.
 /// Without AMD Software they are Windows' own: Win+Print Screen, and the Game Bar's Win+Alt+R and Win+Alt+G.
-/// Saving a replay needs Instant Replay turned on in AMD Software → Record &amp; Stream.
+/// Instant Replay itself (on, off, its length, the clips) is in Replay.cs.
 /// </summary>
 internal static class Capture
 {
     public static void ToggleRecording(Config c) => Send(HasAmd ? c.CaptureRecordKeys : "Win+Alt+R");
-    public static void SaveReplay(Config c) => Send(HasAmd ? c.CaptureReplayKeys : "Win+Alt+G");
+    /// <summary>Only the keys. Replay.Save also says whether a clip came of it.</summary>
+    public static void ReplayKeys(Config c) => Send(HasAmd ? c.CaptureReplayKeys : "Win+Alt+G");
     public static void Screenshot(Config c) => Send(HasAmd ? c.CaptureScreenshotKeys : "Win+PrintScreen");
 
     /// <summary>Opens AMD Software's Record &amp; Stream page (where recordings, Instant Replay and hotkeys live).</summary>
@@ -21,7 +22,7 @@ internal static class Capture
         if (HasAmd) ShellMode.Launch(AmdExe);
     }
 
-    const string AmdExe = @"C:\Program Files\AMD\CNext\CNext\RadeonSoftware.exe";
+    internal const string AmdExe = @"C:\Program Files\AMD\CNext\CNext\RadeonSoftware.exe";
     /// <summary>Without it there is nothing to answer the hotkeys.</summary>
     public static bool HasAmd => File.Exists(AmdExe);
 

@@ -700,10 +700,12 @@ internal sealed partial class SettingsHub
             var list = new List<Item>
             {
                 Header("Captures"),
-                Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y to save the last moments"),
+                Toggle("Capture button", () => c.CaptureButton, on => { c.CaptureButton = on; c.Save(); }, "In games: hold ••• to start or stop recording, or tap it and press Y for the replay menu"),
+                new() { Title = "Instant Replay", Sub = ReplayMenu.Summary(), Run = () => ReplayMenu.Open(_engine) },
                 new() { Title = "Start or stop recording", Sub = "AMD Software, " + c.CaptureRecordKeys, Run = () => { SC2Switcher.Shell.Capture.ToggleRecording(c); Toast("Sent to AMD Software"); } },
                 new() { Title = "Take a screenshot", Sub = "AMD Software, " + c.CaptureScreenshotKeys, Run = () => { SC2Switcher.Shell.Capture.Screenshot(c); Toast("Sent to AMD Software"); } },
-                new() { Title = "See my captures", Sub = SC2Switcher.Shell.Capture.RecordingsFolder, Run = () => FilesOpen(SC2Switcher.Shell.Capture.RecordingsFolder) },
+                new() { Title = "My clips", Sub = "Watch or delete them", Run = () => ClipsScreen.Open(_engine) },
+                new() { Title = "Folder with my captures", Sub = Replay.Folder, Run = () => FilesOpen(Replay.Folder) },
                 new() { Title = "AMD recording settings", Sub = "Instant Replay, quality, hotkeys (keyboard & mouse)", External = true, Run = SC2Switcher.Shell.Capture.OpenAmdSoftware },
                 Header("Performance overlay"),
                 Pick("Steam's overlay", SC2Switcher.Shell.Perf.SteamDisplay.Levels.Select(l => l.Name).ToArray(), SC2Switcher.Shell.Perf.SteamDisplay.Level, SC2Switcher.Shell.Perf.SteamDisplay.SetLevel, "In Steam games. Shows after Steam restarts"),
@@ -728,7 +730,7 @@ internal sealed partial class SettingsHub
             {
                 // recording is AMD Software's: say so instead of sending it keys it isn't there to hear
                 list.RemoveAll(i => i.Title is "Start or stop recording" or "Take a screenshot" or "AMD recording settings");
-                list.Insert(2, Info("Recording and screenshots", "Not available", "They need AMD Software, which isn't on this PC"));
+                list.Insert(2, Info("Recording and screenshots", "Xbox Game Bar", "In the replay menu. AMD Software isn't on this PC, so Windows does it"));
             }
             return list;
         },

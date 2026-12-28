@@ -101,6 +101,7 @@ internal static class Program
                 Try("themes", () => { using var tp = new SC2Switcher.Shell.ThemePicker(eng); tp.Render(Path.Combine(dir, "themes.png")); });
                 Try("menu", () => { using var menu = new SC2Switcher.UI.OverlayMenu(eng, () => { }, () => { }, () => { }); menu.RenderAll(dir); });
                 Try("mode", () => { using var mp = new SC2Switcher.Shell.ModePopup(eng); mp.Render(Path.Combine(dir, "mode-popup.png")); });
+                Try("replay", () => { SC2Switcher.UI.ReplayMenu.Render(eng, dir); SC2Switcher.UI.ClipsScreen.Render(eng, dir); });
                 Try("recent", () => { using var tm = new SC2Switcher.UI.TaskManagerScreen(eng); tm.RenderPreview(Path.Combine(dir, "recent-apps.png")); });
                 Try("apps", () => { using var ap = new SC2Switcher.Shell.AppsScreen(eng, () => { }); ap.Render(Path.Combine(dir, "all-apps.png")); });
                 Try("library", () => { using var lf = new SC2Switcher.UI.LibraryForm(eng, () => { }); lf.Render(Path.Combine(dir, "all-games.png")); });

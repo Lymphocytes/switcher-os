@@ -48,7 +48,8 @@ internal sealed class LayoutOnScreen
             case "Modes": ShowModes(); break;
             case "Keyboard": ShowKeyboard(); break;
             case "Screenshot": Task.Run(() => Capture.Screenshot(c)); break;
-            case "SaveReplay": Task.Run(() => Capture.SaveReplay(c)); break;
+            case "Replay": ReplayMenu.Open(_engine); break;
+            case "SaveReplay": ReplayMenu.Save(_engine); break;
             case "Record": Task.Run(() => Capture.ToggleRecording(c)); break;
             case "Magnifier":
                 var open = Process.GetProcessesByName("Magnify");

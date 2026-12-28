@@ -195,6 +195,7 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         }
         if (SteamDisplay.Installed && (SteamDisplay.Waiting || _target is { } st && SC2Switcher.Shell.WindowFit.IsGameWindow(st.Hwnd)))
             l.Add(new Row { Glyph = "\uE9D9", Title = "Performance overlay ›", SubF = () => "Steam: " + SteamDisplay.Summary, Run = () => Page("perf") });
+        l.Add(new Row { Glyph = ReplayMenu.Glyph, Title = "Instant Replay", SubF = ReplayMenu.Summary, Run = () => { HideMenu(); ReplayMenu.Open(_engine); } });
         foreach (var p in _engine.Problems) l.Add(new Row { Glyph = "\uE7BA", Title = "Needs attention", Sub = p, Info = true, Danger = true });
         // A real Xbox or PlayStation controller: the controller switcher (•••) gets its own row.
         if (_engine.ActiveIsXboxOrPlayStation || _renderSwitcherRow)
