@@ -6,7 +6,7 @@ namespace SC2Switcher
 }
 namespace System.Windows.Forms
 {
-    public enum Keys { None = 0, Back = 8, Tab = 9, Enter = 13, Escape = 27, Space = 32, Left = 37, Up = 38, Right = 39, Down = 40, A = 65, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, LWin = 0x5B, LShiftKey = 0xA0, RShiftKey, LControlKey, RControlKey, LMenu }
+    public enum Keys { None = 0, Back = 8, Tab = 9, Enter = 13, Escape = 27, Space = 32, Left = 37, Up = 38, Right = 39, Down = 40, A = 65, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, D0 = 48, D1 = 49, D2, D3, D4, D5, D6, D7, D8, D9, PageUp = 33, PageDown, End, Home, Insert = 45, Delete, Capital = 20, F1 = 112, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, LWin = 0x5B, LShiftKey = 0xA0, RShiftKey, LControlKey, RControlKey, LMenu }
 }
 
 namespace Nefarius.ViGEm.Client
@@ -100,6 +100,7 @@ namespace SC2Switcher.Native
         static void Set(string k, bool down) { lock (Held) { if (down) Held.Add(k); else Held.Remove(k); Log.Add(k + (down ? " down" : " up")); } }
         public static void Key(ushort vk, bool down) => Set(((System.Windows.Forms.Keys)vk).ToString(), down);
         public static void MouseButton(int b, bool down) => Set("mouse" + b, down);
+        public static (double X, double Y) At; public static void MouseTo(double x, double y) => At = (x, y); public static (double X, double Y) MouseAt() => At; public static bool Pointer = true; public static bool PointerShows() => Pointer;
         public static int Moves; public static void MouseMove(int x, int y) { if (x != 0 || y != 0) Moves++; }
         public static void Wheel(int a, bool horizontal = false) { }
     }
@@ -140,10 +141,10 @@ namespace SC2Switcher.Controller
         public void Send(TritonState s) { LastStateUtc = DateTime.UtcNow; StateReceived(this, s); }
         public void Unplug() => Lost(this);
         public void Start() { } public void RestoreLizard() { } public bool TurnedOff; public bool PowerOff() => TurnedOff = true; public void Rumble(ushort l, ushort r) => Rumbling = l;
-        public void Tick(byte side = 1, ushort onUs = 1500) { } public Task PlayStartupChimeAsync(string v = null) => Task.CompletedTask; public void Dispose() { }
+        public int Ticks; public void Tick(byte side = 1, ushort onUs = 1500) => Ticks++; public Task PlayStartupChimeAsync(string v = null) => Task.CompletedTask; public void Dispose() { }
     }
     class TritonDevice : FakePad { public bool IsPuck; public TritonDevice(Hid.Info i) { } public static bool IsSteamController(ushort a, ushort b) => true; public static bool IsCandidate(Hid.Info i) => true; }
-    class SonyPad : FakePad { }
+    class SonyPad : FakePad { public string Light; public void SetLight(byte r, byte g, byte b) => Light = $"{r:x2}{g:x2}{b:x2}"; }
     class SwitchProPad : FakePad { }
     class XusbPad : FakePad { }
     class XInputPad : FakePad { }

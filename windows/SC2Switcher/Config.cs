@@ -80,6 +80,10 @@ public sealed class Profile
     /// <summary>These are an app's own settings, but it has no mode of its own: the default one is used until <see cref="Mode"/> is set.
     /// Stays below Mode: settings are read in this order, and setting Mode clears it.</summary>
     [Browsable(false)] public bool FollowsDefaultMode { get; set; }
+    /// <summary>The controls are the ones every game has (the default profile's), and only the mode and the players are this app's own.</summary>
+    [Browsable(false)] public bool SharesControls { get; set; }
+    /// <summary>Shared for now: the controls in here are its own from before, for when they're wanted again.</summary>
+    [Browsable(false)] public bool KeepsControls { get; set; }
     /// <summary>Every connected controller is its own player (one virtual Xbox pad each) while this profile is active.</summary>
     [Browsable(false)]
     public bool MultiplePlayers { get; set; }
@@ -152,6 +156,41 @@ public sealed class Profile
         [Control.LeftPadClick] = "Enter", [Control.RightPadClick] = "MouseLeft",
     };
 
+    /// <summary>The profile's own controller layout for the Xbox and PlayStation modes, made in the layout editor. Off or null: the simple settings above.</summary>
+    [Browsable(false)] public Mapping.PadLayout? PadLayout { get; set; }
+    [Browsable(false)] public bool UsePadLayout { get; set; }
+    /// <summary>The same for keyboard &amp; mouse mode.</summary>
+    [Browsable(false)] public Mapping.PadLayout? KeysLayout { get; set; }
+    [Browsable(false)] public bool UseKeysLayout { get; set; }
+
+    /// <summary>The layout that's on for a mode, or null when the simple settings are.</summary>
+    public Mapping.PadLayout? LayoutFor(Mode m) => m switch
+    {
+        Mode.Xbox or Mode.PlayStation => UsePadLayout ? PadLayout : null, Mode.KeyboardMouse => UseKeysLayout ? KeysLayout : null, _ => null,
+    };
+
+    // What belongs to the app and isn't part of its controls.
+    static readonly string[] _notControls = { nameof(Name), nameof(Executables), nameof(Mode), nameof(FollowsDefaultMode), nameof(MultiplePlayers), nameof(SharesControls), nameof(KeepsControls) };
+    /// <summary>Takes over a copy of another profile's controls. The name, programs, mode and players stay.</summary>
+    public void TakeControls(Profile from)
+    {
+        var copy = from.Clone();
+        foreach (var p in typeof(Profile).GetProperties()) if (p.CanWrite && !_notControls.Contains(p.Name)) p.SetValue(this, p.GetValue(copy));
+    }
+    /// <summary>Whether everything the buttons, sticks, pads and gyro do is the same.</summary>
+    public bool SameControls(Profile other)
+    {
+        static string Text(Profile p) { p = p.Clone(); p.Name = ""; p.Executables = new(); p.Mode = default; p.FollowsDefaultMode = p.MultiplePlayers = p.SharesControls = p.KeepsControls = false; return JsonSerializer.Serialize(p, Config.JsonOpts); }
+        return Text(this) == Text(other);
+    }
+    /// <summary>These controls, for an app that shares them: the mode and the players are the app's.</summary>
+    internal Profile For(Profile app)
+    {
+        var p = (Profile)MemberwiseClone();
+        p.Name = app.Name; p.Executables = app.Executables; p.Mode = app.Mode; p.FollowsDefaultMode = app.FollowsDefaultMode; p.MultiplePlayers = app.MultiplePlayers; p.SharesControls = true;
+        return p;
+    }
+
     /// <summary>Fixed layout for getting around Windows. Keeps this profile's speeds.</summary>
     public Profile DesktopVariant()
     {
@@ -212,6 +251,18 @@ public sealed class Config
     public bool AutoUpdate { get; set; } = true;
     /// <summary>Button setups for generic controllers, by "VVVV:PPPP": Steam Controller control → the pad's own input ("b3", "h2", "a48+", "a50+@-1.00").</summary>
     public Dictionary<string, Dictionary<string, string>> PadMaps { get; set; } = new();
+    /// <summary>What opens the controller menu, per kind of controller (see Engine.MenuKey). Not in here: Home.</summary>
+    public Dictionary<string, Mapping.MenuButton> MenuButtons { get; set; } = new();
+    /// <summary>What each kind of controller itself needs: dead zones, gyro, light... Not in here: as they come.</summary>
+    public Dictionary<string, Mapping.PadNeeds> PadNeeds { get; set; } = new();
+    /// <summary>A layout of your own for Windows itself, for when no game or app with one of its own is in front. Off: the fixed one.</summary>
+    public Mapping.PadLayout? DesktopLayout { get; set; }
+    public bool UseDesktopLayout { get; set; }
+    /// <summary>What the buttons do while Home is held.</summary>
+    public Mapping.PadLayout? HomeLayout { get; set; }
+    public bool UseHomeLayout { get; set; }
+    /// <summary>Controller layouts you saved to use again.</summary>
+    public List<Mapping.PadLayout> SavedLayouts { get; set; } = new();
     /// <summary>Read Xbox controllers through XInput's numbered slots instead of the Xbox driver (Fix controller can turn it on).</summary>
     public bool XboxThroughXInput { get; set; }
     public bool StartupChime { get; set; } = true;
@@ -289,7 +340,8 @@ public sealed class Config
         if (mode == null)
         {
             if (ReferenceEquals(p, Default)) return;
-            if (p.Executables.Count == 1 && !SameSettings(p, Default)) { p.FollowsDefaultMode = true; return; }
+            bool nothingOwn = p.MultiplePlayers == Default.MultiplePlayers && (p.SharesControls ? !p.KeepsControls : p.SameControls(Default));
+            if (p.Executables.Count == 1 && !nothingOwn) { p.FollowsDefaultMode = true; return; }
             p.Executables.RemoveAll(e => string.Equals(Path.GetFileNameWithoutExtension(e), exe, StringComparison.OrdinalIgnoreCase));
             if (p.Executables.Count == 0 && p.Name == displayName) Profiles.Remove(p); // only remove profiles made here
             return;
@@ -299,22 +351,36 @@ public sealed class Config
             p = Default.Clone();
             p.Name = displayName;
             p.Executables = new() { exe };
+            p.SharesControls = true; // only its mode is its own
             Profiles.Add(p);
         }
         p.Mode = mode.Value;
     }
 
-    /// <summary>Whether two profiles differ in nothing but their name, programs and mode.</summary>
-    static bool SameSettings(Profile a, Profile b)
+    /// <summary>The profile whose controls an app plays with: its own, or the default one's while it shares them.</summary>
+    public Profile ControlsOf(Profile p) => p.SharesControls && !ReferenceEquals(p, Default) ? Default : p;
+
+    /// <summary>Gives a profile controls of its own: the ones it had before, or else a copy of the ones every game has.</summary>
+    public void KeepOwnControls(Profile p)
     {
-        static string Text(Profile p) { p = p.Clone(); p.Name = ""; p.Executables = new(); p.Mode = default; return JsonSerializer.Serialize(p, JsonOpts); }
-        return Text(a) == Text(b);
+        if (ReferenceEquals(p, Default) || !p.SharesControls) return;
+        if (!p.KeepsControls) p.TakeControls(Default);
+        p.SharesControls = p.KeepsControls = false;
     }
 
-    /// <summary>The app's own settings, made now (a copy of the default) if it has none. Its mode stays what it was.</summary>
+    /// <summary>Back to the controls every game has. Its own are kept, unless they're the same. A profile with nothing left of its own goes.</summary>
+    public void ShareControls(Profile p)
+    {
+        if (ReferenceEquals(p, Default) || p.SharesControls) return;
+        p.SharesControls = true; p.KeepsControls = !p.SameControls(Default);
+        if (!p.KeepsControls && p.FollowsDefaultMode && !p.MultiplePlayers && p.Executables.Count <= 1) Profiles.Remove(p);
+    }
+
+    /// <summary>The app's own controls, made now (a copy of the default ones) if it has none. Its mode stays what it was.</summary>
     public Profile OwnProfile(string exe, string displayName)
     {
         if (ReferenceEquals(ProfileFor(exe), Default)) { SetAppMode(exe, displayName, Default.Mode); ProfileFor(exe).FollowsDefaultMode = true; }
+        KeepOwnControls(ProfileFor(exe));
         return ProfileFor(exe);
     }
 
@@ -325,6 +391,10 @@ public sealed class Config
         return (exe == null ? null : AppMode(exe)) ?? (fullScreen && UseFullscreenGameMode ? FullscreenGameMode : Default.Mode);
     }
 
+    /// <summary>One-time step: profiles from before "for this game only" that do just what the default one does share its controls.</summary>
+    public bool SharingSet { get; set; }
+    /// <summary>One-time step: "for this game only" decides about a game's layout by itself now. It used to need AutoSwitchProfiles too.</summary>
+    public bool OwnLayoutsSet { get; set; }
     /// <summary>Hide the mouse pointer unless the controller is in keyboard &amp; mouse mode.</summary>
     public bool HidePointer { get; set; } = true;
     /// <summary>Drive Brave with an Xbox-style cursor when it's in front.</summary>
@@ -377,6 +447,14 @@ public sealed class Config
         Converters = { new JsonStringEnumConverter() },
     };
 
+    internal void SetSharing()
+    {
+        if (!SharingSet) foreach (var p in Profiles.Skip(1)) if (!p.SharesControls && p.SameControls(Default)) p.SharesControls = true;
+        // With AutoSwitchProfiles off, no game's own layout was used. They stay unused, and are kept for when the switch is turned on.
+        if (!OwnLayoutsSet && !AutoSwitchProfiles) foreach (var p in Profiles.Skip(1)) if (!p.SharesControls) p.SharesControls = p.KeepsControls = true;
+        SharingSet = OwnLayoutsSet = true;
+    }
+
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SC2Switcher");
     static string FilePath => Path.Combine(Dir, "config.json");
     static readonly object _ioLock = new();
@@ -404,7 +482,16 @@ public sealed class Config
                     {
                         foreach (var kv in Profile.DefaultButtonMap()) p.ButtonMap.TryAdd(kv.Key, kv.Value);
                         foreach (var kv in Profile.DefaultKeyMap()) p.KeyMap.TryAdd(kv.Key, kv.Value);
+                        // A layout that can't be used (a file changed by hand) is as good as none.
+                        if (p.PadLayout?.Tidy() == false) p.PadLayout = null;
+                        if (p.KeysLayout?.Tidy() == false) p.KeysLayout = null;
                     }
+                    c.SetSharing();
+                    c.SavedLayouts = (c.SavedLayouts ?? new()).Where(l => l != null && l.Tidy()).ToList();
+                    if (c.DesktopLayout?.Tidy() == false) c.DesktopLayout = null;
+                    if (c.HomeLayout?.Tidy() == false) c.HomeLayout = null;
+                    c.PadNeeds = (c.PadNeeds ?? new()).Where(n => n.Value != null).ToDictionary(n => n.Key, n => n.Value);
+                    c.MenuButtons = (c.MenuButtons ?? new()).Where(m => m.Value?.Buttons != null).ToDictionary(m => m.Key, m => m.Value);
                     return c;
                 }
             }
@@ -417,7 +504,7 @@ public sealed class Config
                 break;
             }
         }
-        return new Config();
+        return new Config { SharingSet = true, OwnLayoutsSet = true };
     }
     /// <summary>Set while drawing pictures for checking: nothing is written.</summary>
     internal static bool ReadOnly;

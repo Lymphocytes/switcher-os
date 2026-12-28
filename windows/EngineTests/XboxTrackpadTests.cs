@@ -30,7 +30,7 @@ static class XboxTrackpadTests
     public static void A_saved_setup_stays_the_same() => Check.Is("trackpad: saved, Xbox: still the mouse", Slide(Saved(), Mode.Xbox) == (true, true));
     public static void It_can_be_on_for_one_game()
     {
-        var c = new Config(); c.SetAppMode("game", "Game", Mode.Xbox); c.ProfileFor("game").TrackpadMouseInXbox = true;
+        var c = new Config(); c.SetAppMode("game", "Game", Mode.Xbox); c.OwnProfile("game", "Game").TrackpadMouseInXbox = true;
         Check.Is("trackpad: turned on for the game: mouse", Slide(c, Mode.Xbox) == (true, true));
         Check.Is("trackpad: the default stays off", !c.Default.TrackpadMouseInXbox);
     }

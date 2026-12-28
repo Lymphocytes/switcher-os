@@ -236,7 +236,7 @@ internal sealed class HomeScreen : ScreenForm, IHome
         r.Tiles.Add(new Tile { Title = "Themes", SubNow = () => ThemePicker.NameOf(_engine.Config.Theme), Glyph = Theme.GlyphPalette, Hue = Hue.Pink, Run = () => ThemePicker.Instance?.Open() });
         r.Tiles.Add(new Tile { Title = "Wallpaper", Sub = "Pick what Home looks like", Glyph = "\uE91B", Hue = Hue.Teal, Run = () => ShellMode.OpenWallpaper?.Invoke() });
         r.Tiles.Add(new Tile { Title = "Captures", Sub = "Clips and recordings", Glyph = "\uE714", Hue = Hue.Red, Run = () => ShellMode.Launch(SC2Switcher.Shell.Capture.RecordingsFolder) });
-        r.Tiles.Add(new Tile { Title = "Controller settings", Sub = "Buttons, sticks, gyro and profiles", Glyph = "\uE7FC", Hue = Hue.Green, Run = _openSettings });
+        r.Tiles.Add(new Tile { Title = "Controller layout", Sub = "Buttons, sticks, gyro and settings", Glyph = "\uE7FC", Hue = Hue.Green, Run = _openSettings });
         r.Tiles.Add(new Tile { Title = "Windows desktop", Sub = "The taskbar is back until you press Home", Glyph = "\uE7F4", Hue = Hue.Blue, Run = _desktop });
         r.Tiles.Add(new Tile { Title = "Power", Sub = "Sleep, restart, shut down", Glyph = Theme.GlyphPower, Hue = Hue.Red, Run = () => OverlayMenu.Instance?.ShowPower() });
     }

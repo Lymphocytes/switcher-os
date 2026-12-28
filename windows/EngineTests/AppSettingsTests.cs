@@ -5,7 +5,7 @@ static class AppSettingsTests
 
     public static void Going_through_the_modes_keeps_the_settings()
     {
-        var c = Set(); c.SetAppMode("game", "Game", Mode.Xbox); c.ProfileFor("game").VibrationStrength = 40;
+        var c = Set(); c.SetAppMode("game", "Game", Mode.Xbox); c.OwnProfile("game", "Game").VibrationStrength = 40;
         c.SetAppMode("game", "Game", null);
         Check.Is("settings: the app is back on the default mode", c.AppMode("game") == null);
         Check.Is("settings: its own settings are still there", c.ProfileFor("game").VibrationStrength == 40);

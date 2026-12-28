@@ -6,13 +6,14 @@ namespace SC2Switcher.Shell;
 /// Game recording through AMD Software (ReLive / "Record &amp; Stream"), by pressing its hotkeys.
 /// Defaults match AMD's: Ctrl+Shift+E start/stop recording, Ctrl+Shift+S save instant replay, Ctrl+Shift+I screenshot.
 /// They can be changed in config.json (CaptureRecordKeys etc.) if they were changed in AMD Software.
+/// Without AMD Software they are Windows' own: Win+Print Screen, and the Game Bar's Win+Alt+R and Win+Alt+G.
 /// Saving a replay needs Instant Replay turned on in AMD Software → Record &amp; Stream.
 /// </summary>
 internal static class Capture
 {
-    public static void ToggleRecording(Config c) => Send(c.CaptureRecordKeys);
-    public static void SaveReplay(Config c) => Send(c.CaptureReplayKeys);
-    public static void Screenshot(Config c) => Send(c.CaptureScreenshotKeys);
+    public static void ToggleRecording(Config c) => Send(HasAmd ? c.CaptureRecordKeys : "Win+Alt+R");
+    public static void SaveReplay(Config c) => Send(HasAmd ? c.CaptureReplayKeys : "Win+Alt+G");
+    public static void Screenshot(Config c) => Send(HasAmd ? c.CaptureScreenshotKeys : "Win+PrintScreen");
 
     /// <summary>Opens AMD Software's Record &amp; Stream page (where recordings, Instant Replay and hotkeys live).</summary>
     public static void OpenAmdSoftware()
@@ -43,7 +44,7 @@ internal static class Capture
         {
             ushort vk = part.ToLowerInvariant() switch
             {
-                "ctrl" or "control" => 0x11, "shift" => 0x10, "alt" => 0x12, "win" => 0x5B,
+                "ctrl" or "control" => 0x11, "shift" => 0x10, "alt" => 0x12, "win" => 0x5B, "printscreen" => 0x2C,
                 var p when p.Length == 1 && char.IsLetterOrDigit(p[0]) => (ushort)char.ToUpperInvariant(p[0]),
                 var p when p.StartsWith("f") && int.TryParse(p[1..], out int f) && f is >= 1 and <= 24 => (ushort)(0x6F + f),
                 _ => 0,

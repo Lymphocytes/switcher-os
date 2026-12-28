@@ -50,7 +50,7 @@ internal static class Mailbox
     public static string MessageText(Open o) => o.Message.Length > 0 ? o.Message : o.State switch
     {
         "fix_ready" => "The fix is in this list. Try it from here.",
-        "needs_new_version" => "This is solved by a newer Switcher OS. Look for an update in Controller settings > App > Updates.",
+        "needs_new_version" => "This is solved by a newer Switcher OS. Look for an update in Controller layout > Settings > Switcher OS settings > Updates.",
         "closed" => "The project closed this report without a fix.",
         "fixed" => "This report is marked as fixed.",
         _ => o.Waiting ? "No answer yet. It's checked every few minutes at first, then once an hour." : "No answer came in 14 days, so it isn't checked any more.",

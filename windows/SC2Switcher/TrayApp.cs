@@ -15,7 +15,6 @@ internal sealed class TrayApp : ApplicationContext
     readonly NotifyIcon _tray;
     readonly OverlayMenu _menu;
     readonly LibraryForm _library;
-    readonly ProfilesScreen _settings;
     readonly TaskManagerScreen _tasks;
     readonly AutoKeyboard _keyboard;
     readonly HomeScreen _home;
@@ -38,9 +37,8 @@ internal sealed class TrayApp : ApplicationContext
         _engine.StatusChanged += () => { if (ThemePicker.Instance is not { Visible: true }) Theme.Apply(_engine.Config.Theme, _engine.Connected ? _engine.ControllerKind : ""); }; // the look and the button names follow the controller
         new ThemePicker(_engine);
 
-        _menu = new OverlayMenu(_engine, ShowHome, OpenSettings, ExitApp, () => _tasks!.Open());
+        _menu = new OverlayMenu(_engine, ShowHome, ExitApp, () => _tasks!.Open());
         _library = new LibraryForm(_engine, AddGameFromFile);
-        _settings = new ProfilesScreen(_engine);
         _tasks = new TaskManagerScreen(_engine);
         SC2Switcher.Shell.ControllerKeyboard.Instance = new SC2Switcher.Shell.ControllerKeyboard(_engine);
         if (!cfg.ControllerKeyboardSet) { cfg.KeyboardKind = KeyboardKind.Controller; cfg.AutoKeyboard = true; cfg.ControllerKeyboardSet = true; cfg.Save(); }
@@ -49,6 +47,7 @@ internal sealed class TrayApp : ApplicationContext
         _hub = new SettingsHub(_engine, OpenSettings);
         _modePopup = new SC2Switcher.Shell.ModePopup(_engine);
         _engine.QamTapped += () => _modePopup.ShowPopup();
+        LayoutScreen.Instance = new LayoutScreen(_engine);
         _menu.OpenWinSettings = sec => _hub.OpenSection(sec);
         SC2Switcher.Shell.Hub.Hub.Start(_engine);
         _brave = new BraveMode(_engine);
@@ -58,7 +57,7 @@ internal sealed class TrayApp : ApplicationContext
         ShellMode.OpenSteam = () => steam.Open();
         ShellMode.AskFirst = new StillOpenScreen(_engine).Ask;
         ShellMode.SteamPanel = steam;
-        var controls = new SC2Switcher.Shell.ControlsScreen(_engine, (p, back) => _settings.Open(p, back));
+        var controls = new SC2Switcher.Shell.ControlsScreen(_engine, (exe, name, keys, back) => LayoutScreen.Instance!.OpenFor(exe, name, keys, back));
         GameLaunch.ShowControls = g => controls.Open(g);
         Simulator.Dump = () =>
         {
@@ -113,9 +112,9 @@ internal sealed class TrayApp : ApplicationContext
         UiSound.Enabled = cfg.UiSounds;
         _engine.HomeTapped += OnHomeTapped;
         _menu.IsGameMode = () => ShellOn;
-        _menu.OpenProfile = p => _settings.Open(p, null);
         _menu.SetGameMode = on => { SetShellMode(on); _engine.UpdatePointer(); };
         _menu.OpenKeyboard = () => { var t = new System.Windows.Forms.Timer { Interval = 350 }; t.Tick += (_, _) => { t.Dispose(); _keyboard.OpenNow(); }; t.Start(); }; // after the menu has given the app back its focus
+        new LayoutOnScreen(_engine) { ShowMenu = () => { if (!MenuOpen) Guide.ShowMenu(); }, ShowHome = ShowHome, ShowModes = () => _modePopup.ShowPopup(), ShowKeyboard = () => _keyboard.OpenNow() };
         ShellMode.SetEnabled = SetShellMode;
 
         // The desktop says when its taskbar starts, and the icon is added again then. Windows keeps that message from programs that run as
@@ -398,7 +397,7 @@ internal sealed class TrayApp : ApplicationContext
             m.Items.Add(item);
         }
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Controller settings…", null, (_, _) => OpenSettings());
+        m.Items.Add("Controller layout…", null, (_, _) => OpenSettings());
         m.Items.Add("Exit (give controller back to Steam)", null, (_, _) => ExitApp());
         m.Items.Add("Exit completely (Home won't reopen it)", null, (_, _) => { Watcher.StopRunning(); ExitApp(); });
         m.Opening += (_, _) =>
@@ -424,7 +423,7 @@ internal sealed class TrayApp : ApplicationContext
 
     void OpenLibrary() => _library.Open();
 
-    void OpenSettings() => _settings.Open();
+    void OpenSettings() => LayoutScreen.Instance!.OpenFor(null, null);
 
     void ExitApp()
     {
@@ -440,7 +439,7 @@ internal sealed class TrayApp : ApplicationContext
         ShellMode.RestoreTaskbar(); // never leave Windows without a taskbar
         SC2Switcher.Native.PointerHider.Restore();
         _library.CloseLibrary();
-        _settings.CloseScreen();
+        LayoutScreen.Instance?.CloseScreen();
         _tasks.CloseScreen();
         _keyboard.Dispose();
         _engine.Dispose();
@@ -451,7 +450,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _keyNav?.Dispose();
         _updater?.Dispose(); _signals?.Dispose(); _mailboxTimer?.Dispose();
-        if (disposing) { _tray.Dispose(); _menu.Dispose(); _library.Dispose(); _settings.Dispose(); _home.Dispose(); _apps.Dispose(); }
+        if (disposing) { _tray.Dispose(); _menu.Dispose(); _library.Dispose(); LayoutScreen.Instance?.Dispose(); _home.Dispose(); _apps.Dispose(); }
         base.Dispose(disposing);
     }
 }

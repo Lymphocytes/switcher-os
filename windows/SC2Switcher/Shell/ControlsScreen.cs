@@ -9,7 +9,7 @@ namespace SC2Switcher.Shell;
 /// </summary>
 internal sealed class ControlsScreen : ScreenForm
 {
-    readonly Action<Profile, Action> _openSettings;
+    readonly Action<string, string, bool, Action> _openSettings;
     Game? _game;
     string? _exe;
     bool _looking; // for the game's program
@@ -17,7 +17,7 @@ internal sealed class ControlsScreen : ScreenForm
     Layer? _back, _start; // the game's art, darkened for the controls and as it is while it starts
     int _artFor;
 
-    public ControlsScreen(Engine engine, Action<Profile, Action> openSettings) : base(engine, "Controls")
+    public ControlsScreen(Engine engine, Action<string, string, bool, Action> openSettings) : base(engine, "Controls")
     {
         _openSettings = openSettings;
         M.Area = () => _loading && !Still ? Rectangle.Round(new RectangleF(Width / 2f - 260 * U, 560 * U, 520 * U, 330 * U)) : null;
@@ -95,7 +95,7 @@ internal sealed class ControlsScreen : ScreenForm
     public override void CloseScreen() { StopLoading(); base.CloseScreen(); }
 
     string? ExeName => _exe == null ? null : Path.GetFileNameWithoutExtension(_exe);
-    Profile Prof => _engine.Config.ProfileFor(ExeName);
+    Profile Prof => _engine.Config.ControlsOf(_engine.Config.ProfileFor(ExeName));
     Mode? _shotMode;
     /// <summary>The mode the game gets when it starts: games fill the screen.</summary>
     Mode UsedMode => _shotMode ?? _engine.Config.ModeFor(ExeName, fullScreen: true);
@@ -125,23 +125,15 @@ internal sealed class ControlsScreen : ScreenForm
 
     void OpenSettings()
     {
-        // Controls are kept by the game's program. Without it these would be the default controls, so every game would change.
+        // Controls are kept by the game's program. Without it only the ones for every game could be changed.
         if (ExeName == null)
         {
             Toast(_looking ? "Still finding this game's program. Try again in a moment" : "Start the game first, then change its controls from the Home button menu", 4000);
             return;
         }
-        var cfg = _engine.Config;
-        var p = Prof;
-        // Give the game its own profile (a copy of the default) so changes only affect this game.
-        if (!OwnProfile)
-        {
-            p = cfg.OwnProfile(ExeName, _game!.Name);
-            cfg.Save();
-        }
-        var game = _game!;
+        var game = _game!; string exe = ExeName;
         CloseScreen();
-        _openSettings(p, () => { if (_game == game) ShowScreen(); });
+        _openSettings(exe, game.Name, UsedMode == Mode.KeyboardMouse, () => { if (_game == game) ShowScreen(); });
     }
 
     // ------------------------------------------------------------------ what each control does
@@ -167,6 +159,12 @@ internal sealed class ControlsScreen : ScreenForm
         var list = new List<(string, string, string)>();
         if (m == Mode.Off) return list;
         bool kb = m == Mode.KeyboardMouse;
+        if (p.LayoutFor(m) is { } layout)
+        {
+            foreach (var (part, slot) in new[] { ("LT", "LT"), ("LB", "LB"), ("Up", "Dpad"), ("L3", "LStick"), ("View", "View"), ("LP", "LPad"), ("L4", "L4"), ("L5", "L5"), ("RT", "RT"), ("RB", "RB"), ("Y", "Y"), ("X", "X"), ("B", "B"), ("A", "A"), ("R3", "RStick"), ("Menu", "Menu"), ("RP", "RPad"), ("R4", "R4"), ("R5", "R5") })
+                if (!(part is "L4" or "L5" or "R4" or "R5" && !layout.BackButtons) && LayoutScreen.Does(slot, layout) is var does && does != "\u2014") list.Add((part, part == "Up" ? "D-pad" : PadArt.NameOf(part), does));
+            return list;
+        }
         string Does(Control c)
         {
             if (kb) return Key(p, c);
@@ -383,7 +381,7 @@ internal sealed class ControlsScreen : ScreenForm
         var p = Prof;
         Kit.Header(g, u, Width, "Your controls", _engine);
         string mode = UsedMode switch { Mode.KeyboardMouse => "keyboard & mouse", Mode.PlayStation => "a PlayStation controller", Mode.Off => "Steam Input", _ => "an Xbox controller" };
-        Theme.Line(g, $"{_game.Name} with {mode}{(OwnProfile ? ", in its own profile" : "")}", Theme.T(29 * u), Theme.L.Mist, new RectangleF(96 * u, 142 * u, Width - 192 * u, 44 * u));
+        Theme.Line(g, $"{_game.Name} with {mode}{(OwnProfile ? ", with its own layout" : "")}", Theme.T(29 * u), Theme.L.Mist, new RectangleF(96 * u, 142 * u, Width - 192 * u, 44 * u));
 
         var rows = Rows();
         var pad = PadArt.Box(Width / 2f - 440 * u, 300 * u, 880 * u);
@@ -427,8 +425,9 @@ internal sealed class ControlsScreen : ScreenForm
             }
         }
         string foot = UsedMode == Mode.Off ? "Steam handles the controller in this mode. Its buttons are set in the game's own controller settings in Steam."
+            : p.LayoutFor(UsedMode) is { } on ? "With your layout " + on.Name + "."
             : p.Gyro.Target != GyroTarget.Off ? $"Tilting the controller moves the {Pretty(p.Gyro.Target.ToString()).ToLowerInvariant()}{(p.Gyro.Activation == GyroActivation.Always ? "" : p.Gyro.Activation == GyroActivation.WhileHeld ? " while you hold the gyro button" : " once you've pressed the gyro button")}." : "";
         if (foot.Length > 0) Theme.Line(g, foot, Theme.T(27 * u), Theme.L.Mist, new RectangleF(200 * u, 892 * u, Width - 400 * u, 44 * u), 0);
-        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Play"), ("Dots", OwnProfile ? "Change controls" : "Change controls for this game"), ("B", "Cancel"));
+        Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Play"), ("Dots", "Controller layout"), ("B", "Cancel"));
     }
 }

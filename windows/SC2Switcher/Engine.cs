@@ -1,4 +1,5 @@
 using SC2Switcher.Controller;
+using SC2Switcher.Mapping;
 using SC2Switcher.Native;
 using SC2Switcher.Output;
 
@@ -41,14 +42,26 @@ internal sealed class Engine : IDisposable
     readonly object _modeLock = new();
     readonly Dictionary<string, IPad> _devices = new(StringComparer.OrdinalIgnoreCase);
     readonly Processor _proc = new();
-    readonly Thread _scanThread, _rumbleThread;
+    readonly Thread _scanThread, _rumbleThread, _clockThread;
     volatile bool _stop;
 
     IPad? _active;
     XInputPads? _xinput;
     XusbPads? _xusb;
     long _xusbStartedAt;
-    Profile? _desktopProfile;
+    Profile? _desktopProfile, _sharedProfile;
+    /// <summary>What the buttons do now: the app's own controls, or the ones every game has.</summary>
+    Profile Controls
+    {
+        get
+        {
+            var p = ActiveProfile; var d = Config.ControlsOf(p); if (ReferenceEquals(d, p)) return p;
+            // Made once, and again when the layout was changed: this is asked for every report of the controller.
+            var s = _sharedProfile;
+            if (s == null || s.Mode != p.Mode || !ReferenceEquals(s.Executables, p.Executables) || !ReferenceEquals(s.PadLayout, d.PadLayout) || !ReferenceEquals(s.KeysLayout, d.KeysLayout) || s.UsePadLayout != d.UsePadLayout || s.UseKeysLayout != d.UseKeysLayout) _sharedProfile = s = d.For(p);
+            return s;
+        }
+    }
     IOutput? _output;
     bool _outputNeutral;
     Mode _appliedMode = (Mode)(-1);
@@ -90,12 +103,14 @@ internal sealed class Engine : IDisposable
         ActiveProfile = cfg.Default;
         _scanThread = new Thread(ScanLoop) { IsBackground = true, Name = "SC2 scan" };
         _rumbleThread = new Thread(RumbleLoop) { IsBackground = true, Name = "SC2 rumble" };
+        _clockThread = new Thread(ClockLoop) { IsBackground = true, Name = "SC2 layout clock" };
     }
 
     public void Start()
     {
         _scanThread.Start();
         _rumbleThread.Start();
+        _clockThread.Start();
         // Xbox pads are read straight from Microsoft's Xbox driver; XInput's numbered slots are only a fallback.
         if (Config.OtherControllers) { if (Config.XboxThroughXInput) _xinput = new XInputPads(AddPad); else { _xusb = new XusbPads(AddPad); _xusbStartedAt = Environment.TickCount64; } GameInputShare.Start(); }
         SC2Switcher.Native.KeyboardNav.RealMouseMoved += OnRealMouse;
@@ -120,8 +135,8 @@ internal sealed class Engine : IDisposable
     public bool FullscreenOverride { get; private set; }
     /// <summary>Set while the built-in browser is in front: the controller works as a mouse there.</summary>
     public bool BrowserOverride { get; private set; }
-    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
-    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : ActiveProfile.Name;
+    public Mode Mode => BrowserOverride ? Mode.KeyboardMouse : FullscreenOverride ? Config.FullscreenGameMode : !Config.AutoSwitchProfiles || ActiveProfile.FollowsDefaultMode ? Config.Default.Mode : ActiveProfile.Mode;
+    public string ProfileLabel => BrowserOverride ? "Browser" : FullscreenOverride ? "Full-screen game" : (Config.AutoSwitchProfiles ? ActiveProfile : Config.ControlsOf(ActiveProfile)).Name;
 
     static readonly Mode[] Cycle = { Mode.Xbox, Mode.PlayStation, Mode.KeyboardMouse, Mode.Off };
     public void CycleMode(int dir = 1)
@@ -241,7 +256,7 @@ internal sealed class Engine : IDisposable
         if (browser != BrowserOverride) { BrowserOverride = browser; ApplyModeAsync(); }
         if (exe == null || ownExe) return; // our own menu/library doesn't count
         ForegroundExe = exe;
-        var p = Config.AutoSwitchProfiles ? Config.ProfileFor(exe) : Config.Default;
+        var p = Config.ProfileFor(exe); // also while modes aren't switched: whether its layout is its own is up to the profile
         bool fs = Config.AutoSwitchProfiles && Config.UseFullscreenGameMode && Config.AppMode(exe) == null && Win.ForegroundIsFullscreen();
         // Games leave full screen for a moment while they load or change resolution. That's no reason to swap the controller.
         if (fs || !FullscreenOverride || exe != _fsExe) { _fsLostAt = 0; _fsExe = exe; }
@@ -284,7 +299,7 @@ internal sealed class Engine : IDisposable
 
     public void SetProfile(Profile p)
     {
-        ActiveProfile = p; _desktopProfile = null;
+        ActiveProfile = p; _desktopProfile = _sharedProfile = null;
         ApplyModeAsync();
     }
 
@@ -292,7 +307,7 @@ internal sealed class Engine : IDisposable
     public void ProfilesEdited()
     {
         if (!Config.Profiles.Contains(ActiveProfile)) ActiveProfile = Config.Default;
-        _desktopProfile = null;
+        _desktopProfile = _sharedProfile = null;
         Config.Save();
         ApplyModeAsync();
     }
@@ -340,7 +355,7 @@ internal sealed class Engine : IDisposable
 
             IOutput? old;
             // Buttons held now were pressed in the app before, so the next one doesn't get them.
-            lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); }
+            lock (_lock) { old = _output; _output = null; if (old != null) _swallow |= _prevButtons; _proc.ReleaseClicks(); StopLayout(); }
             if (old != null) old.Rumble -= OnRumble;
             _rumbleLow = _rumbleHigh = 0;
             try { old?.Neutral(); } catch { }
@@ -505,7 +520,8 @@ internal sealed class Engine : IDisposable
         _last.Remove(d);
         if (_active != d) return;
         _active = null;
-        try { _output?.Neutral(); _proc.ReleaseClicks(); } catch { }
+        try { _output?.Neutral(); _proc.ReleaseClicks(); StopLayout(); } catch { }
+        _menuTrigger.Reset();
         _homeDownAt = _qamDownAt = -1; _guideHeld = false; _homeEaten = _swallow = _prevRaw = _prevButtons = 0;
         LastState = default;
     }
@@ -617,7 +633,7 @@ internal sealed class Engine : IDisposable
 
     // ---- multiple controllers: each controller apart from the one in charge gets its own virtual Xbox pad
     readonly Dictionary<IPad, XboxOutput> _extra = new();
-    bool MultiOn => ActiveProfile.MultiplePlayers && _appliedMode == Mode.Xbox;
+    bool MultiOn => (Config.AutoSwitchProfiles ? ActiveProfile : Config.Default).MultiplePlayers && _appliedMode == Mode.Xbox;
     public int ExtraPlayers { get { lock (_lock) return _extra.Count; } }
 
     /// <summary>Feeds a second (third, fourth) controller straight into its own virtual pad. False: not an extra player.</summary>
@@ -703,11 +719,16 @@ internal sealed class Engine : IDisposable
         lock (_lock)
         {
             if (_active != dev && dev != null) { _active = dev; RaiseStatus(); }
+            var needs = NeedsOf(dev ?? _active);
+            if ((dev ?? _active) is { } lit && (needs != _litFor || lit != _litPad)) { if (needs.Light != null || lit == _litPad && _litFor?.Light != null) ShowLight(lit, needs.Light); _litFor = needs; _litPad = lit; }
+            MeasureGyro(dev ?? _active, needs, s);
+            needs.Apply(ref s);
             long now = Environment.TickCount64;
             if (now - _lastStateAt > 10000) _chimed = false;
             if (!_chimed && !_chimeScheduled) ScheduleChime();
             _lastStateAt = now;
             double dt = _proc.Tick();
+            _lastReport = s; _lastReportAt = Ms;
 
             // --- Home/Steam button: tap = menu, hold = Guide/PS button
             bool home = s.Has(TritonButtons.Steam);
@@ -718,7 +739,7 @@ internal sealed class Engine : IDisposable
             // A button pressed while Home is down makes it something else than a tap. One that was down before doesn't,
             // and neither do the grips and triggers: a hand that reaches for Home squeezes them.
             if (home && (others & ~_prevRaw & ~Squeezed) != 0) _homeOtherPressed = true;
-            if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= ActiveProfile.HomeHoldMs) _guideHeld = true;
+            if (home && !_guideHeld && !_homeOtherPressed && Config.SendGuideButton && TopNav() == null && now - _homeDownAt >= Controls.HomeHoldMs) _guideHeld = true;
             // Home + Y: turn the controller off.
             TritonButtons used = 0;
             if (home && s.Has(TritonButtons.Y) && (_prevRaw & TritonButtons.Y) == 0) { _homeOtherPressed = true; used = TritonButtons.Y; var dd = dev; ThreadPool.QueueUserWorkItem(_ => PowerOffController(dd)); }
@@ -726,10 +747,20 @@ internal sealed class Engine : IDisposable
             _homeEaten = HomeShortcut.Eaten(_homeEaten, s.Buttons, used);
             var raw = s; _prevRaw = raw.Buttons;
             if (_homeEaten != 0) s.Buttons &= ~_homeEaten;
+            // --- the button picked to open the menu, when it isn't (only) Home. A screen that tests the buttons sees all of them.
+            var menu = MenuButtonFor(dev ?? _active);
+            if (!menu.IsHome && menu.Works)
+            {
+                if (TopNav() is ITestsButtons { TestingNow: true }) _menuTrigger.Reset();
+                else { if (_menuTrigger.Step(menu, s.Buttons, now, out var eaten)) homeTap = true; s.Buttons &= ~eaten; }
+            }
+            else _menuTrigger.Reset();
+            // Home is only a button like the others once it doesn't open the menu any more.
+            _homeForLayout = !menu.HomeOpens;
             if (!home && _homeDownAt >= 0)
             {
                 // A slow press counts too when holding Home does nothing here, but not one of seconds: that turns some controllers off.
-                if (!_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? ActiveProfile.HomeHoldMs : SlowPressMs)) homeTap = true;
+                if (menu.HomeOpens && !_guideHeld && !_homeOtherPressed && now - _homeDownAt < (Config.SendGuideButton && TopNav() == null ? Controls.HomeHoldMs : SlowPressMs)) homeTap = true;
                 _homeDownAt = -1;
                 _guideHeld = false;
             }
@@ -741,7 +772,7 @@ internal sealed class Engine : IDisposable
             if (nav != null)
             {
                 if (nav is ITestsButtons { TestingNow: true }) homeTap = false;
-                if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); _outputNeutral = true; }
+                if (!_outputNeutral) { _output?.Neutral(); _proc.ReleaseClicks(); StopLayout(); _outputNeutral = true; }
                 HandleNav(nav, s, before, now);
                 _qamDownAt = -1;
                 _swallow = s.Buttons; // buttons a menu used stay ours until they're let go
@@ -754,14 +785,17 @@ internal sealed class Engine : IDisposable
                 var outState = s;
                 if (_swallow != 0) { _swallow &= s.Buttons; outState.Buttons &= ~_swallow; }
                 // Installers and consoles get keys for Windows: Enter, Tab and the arrows, not a game's.
+                if (home && Config.UseHomeLayout && Config.HomeLayout is { } chords) PlayHome(chords, ref outState, dt); else StopHome();
                 bool windows = _appliedMode == Mode.Desktop || BrowserOverride && _appliedMode == Mode.KeyboardMouse;
                 if (_output is KeyboardMouseOutput keys) keys.Desktop = windows;
-                var prof = windows ? (_desktopProfile ??= ActiveProfile.DesktopVariant()) : ActiveProfile;
-                try { _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
+                var prof = windows ? (_desktopProfile ??= Controls.DesktopVariant()) : Controls;
+                var layout = windows ? Config.UseDesktopLayout ? Config.DesktopLayout : null : Controls.LayoutFor(_appliedMode);
+                if ((layout != null) != _layoutOn) { _output.Neutral(); _proc.ReleaseClicks(); StopLayout(); _layoutOn = layout != null; }
+                try { if (layout != null) PlayLayout(layout, outState, dt); else _output.Update(outState, prof, _proc, dt, _guideHeld); } catch { }
             }
             if (s.Buttons != _prevButtons || (s.Buttons & (TritonButtons.LeftPadTouch | TritonButtons.RightPadTouch)) != 0 || Math.Abs((int)s.LeftX) > 12000 || Math.Abs((int)s.LeftY) > 12000 || Math.Abs((int)s.RightX) > 12000 || Math.Abs((int)s.RightY) > 12000)
             {
-                LastActivityAt = now; PadUsed(now);
+                LastActivityAt = now; PadUsed(now); _padUsedAt = now; _idledOff = false;
                 if (_realMouse) { _realMouse = false; ThreadPool.QueueUserWorkItem(_ => UpdatePointer()); }
             }
             if (((s.Buttons & ~_prevButtons) & (TritonButtons.A | TritonButtons.RightPadClick | TritonButtons.RightTriggerClick)) != 0)
@@ -775,6 +809,197 @@ internal sealed class Engine : IDisposable
             _prevButtons = s.Buttons;
         }
         if (homeTap && !Away) _ui.Post(_ => HomeTapped?.Invoke(), null);
+    }
+
+    // ------------------------------------------------------------------ the menu button and controller layouts
+
+    readonly MenuTrigger _menuTrigger = new();
+    static readonly MenuButton JustHome = new();
+    bool _homeForLayout;
+
+    /// <summary>The name a kind of controller's menu button is kept under: every generic model has its own.</summary>
+    public static string MenuKey(IPad? p) => p is GenericHidPad g ? "Controller " + g.ModelKey : p?.Kind ?? "";
+    MenuButton MenuButtonFor(IPad? p) => Config.MenuButtons is { Count: > 0 } m && m.TryGetValue(MenuKey(p), out var b) ? b : JustHome;
+    /// <summary>The controller in use: the name for its settings, and what opens the menu on it.</summary>
+    public (string Key, MenuButton Button) MenuButtonNow { get { lock (_lock) return (MenuKey(_active), MenuButtonFor(_active)); } }
+    /// <summary>Sets what opens the menu on one kind of controller. Null: Home, as it always was.</summary>
+    public void SetMenuButton(string key, MenuButton? b)
+    {
+        lock (_lock)
+        {
+            // Read for every report, so it's replaced, never changed.
+            var m = new Dictionary<string, MenuButton>(Config.MenuButtons);
+            if (b == null || b.IsHome) m.Remove(key); else m[key] = b;
+            Config.MenuButtons = m; _menuTrigger.Reset();
+        }
+        Config.Save();
+    }
+
+    readonly LayoutRun _layoutRun = new();
+    readonly KeysOut _layoutKeys = new();
+    bool _layoutOn;
+    MenuLook? _menuLook;
+    TritonState _lastReport; long _lastReportAt;
+    static long Ms => System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>One of the switcher's own commands was pressed in a layout ("Menu", "Keyboard", "Screenshot"...).</summary>
+    public event Action<string>? LayoutCommand;
+    /// <summary>A layout's on-screen menu opened, changed or closed (null).</summary>
+    public event Action<MenuLook?>? LayoutMenu;
+
+    /// <summary>A layout has something to say: the name of the set that came on, or a beep.</summary>
+    public event Action<string?, bool>? LayoutNote;
+
+    /// <summary>The layout that was played last, for the names in its menus.</summary>
+    public PadLayout? PlayingLayout { get; private set; }
+
+    void PlayLayout(PadLayout l, TritonState s, double dt)
+    {
+        PlayingLayout = l;
+        if (!_homeForLayout) s.Buttons &= ~TritonButtons.Steam;
+        PadNeeds.Upright(_active, ref s);
+        bool? pointer = null;
+        if (l.PointerShown != null || l.PointerHidden != null) { if (Ms - _pointerAt > 100) { _pointerAt = Ms; _pointerShows = Input.PointerShows(); } pointer = _pointerShows; }
+        var o = _layoutRun.Step(s, l, dt, Ms, pointer, NeedsOf(_active));
+        if (_guideHeld) o.Pad.Buttons.Add(PadButton.Guide);
+        _output!.Send(o.Pad);
+        Give(o, _layoutKeys);
+        ShowLayoutMenu(o.Menu);
+    }
+    long _pointerAt; bool _pointerShows; (double X, double Y)? _point;
+
+    /// <summary>Sends what a layout worked out, except for the virtual controller.</summary>
+    void Give(LayoutFrame o, KeysOut keys)
+    {
+        keys.Apply(o.Keys);
+        if (o.BackPoint && _point is { } was) { Input.MouseTo(was.X, was.Y); _point = null; }
+        if (o.SavePoint) _point = Input.MouseAt();
+        if (o.Point is { } p) Input.MouseTo(p.X, p.Y);
+        Pointer.Send(o.Dx, o.Dy, o.Scroll);
+        if (o.Haptic != HapticLevel.Off && NeedsOf(_active).Ticks) _active?.Tick(o.Side, (ushort)(o.Haptic switch { HapticLevel.Low => 700, HapticLevel.Medium => 1500, _ => 3500 }));
+        if (o.Say != null || o.Beep) { string? say = o.Say; bool beep = o.Beep; _ui.Post(_ => { if (!Away) LayoutNote?.Invoke(say, beep); }, null); }
+        foreach (var d in o.Do)
+            if (d == "PadOff") { var pad = _active; ThreadPool.QueueUserWorkItem(_ => PowerOffController(pad)); }
+            else if (d.StartsWith("Light:")) ShowLight(_active, d[6..]);
+            else _ui.Post(_ => { if (!Away) LayoutCommand?.Invoke(d); }, null);
+    }
+
+    void ShowLayoutMenu(MenuLook? m)
+    {
+        if (m == null && _menuLook == null || m != null && _menuLook != null && m.Source == _menuLook.Source && m.Picked == _menuLook.Picked && ReferenceEquals(m.Menu, _menuLook.Menu)) return;
+        _menuLook = m;
+        _ui.Post(_ => LayoutMenu?.Invoke(m), null);
+    }
+
+    /// <summary>Lets go of everything a layout holds down.</summary>
+    void StopLayout()
+    {
+        _layoutRun.Release(); _layoutKeys.Release(); ShowLayoutMenu(null); StopHome();
+        if (_point is { } was) { Input.MouseTo(was.X, was.Y); _point = null; }
+    }
+
+    // ------------------------------------------------------------------ what the buttons do while Home is held
+
+    readonly LayoutRun _homeRun = new();
+    readonly KeysOut _homeKeys = new();
+    bool _homeOn; TritonButtons _homeSkip;
+
+    /// <summary>Plays it, and takes what it uses away from the game. What was held before Home stays the game's.</summary>
+    void PlayHome(PadLayout l, ref TritonState s, double dt)
+    {
+        if (!_homeOn) { _homeOn = true; _homeSkip = s.Buttons & ~Touch; }
+        _homeSkip &= s.Buttons;
+        var mine = s; mine.Buttons &= ~(_homeSkip | TritonButtons.Steam); PadNeeds.Upright(_active, ref mine);
+        var o = _homeRun.Step(mine, l, dt, Ms, null, NeedsOf(_active));
+        // Used: it's no longer a tap of Home, which would open the menu.
+        if (o.Keys.Count > 0 || o.Do.Count > 0 || o.Dx != 0 || o.Dy != 0 || o.Scroll != 0 || o.Point != null) _homeOtherPressed = true;
+        Give(o, _homeKeys);
+        var set = l.Sets[0]; bool Has(string src) => set.Sources.TryGetValue(src, out var x) && x.Behavior != Behavior.None;
+        foreach (var (slot, c) in set.Inputs) if (c.Count > 0) _swallow |= mine.Buttons & Slots.Bit(slot);
+        if (Has("Dpad")) _swallow |= mine.Buttons & (TritonButtons.DpadUp | TritonButtons.DpadDown | TritonButtons.DpadLeft | TritonButtons.DpadRight);
+        s.Buttons &= ~_swallow;
+        if (Has("LStick")) s.LeftX = s.LeftY = 0; if (Has("RStick")) s.RightX = s.RightY = 0;
+        if (Has("LT")) { s.LeftTrigger = 0; s.Buttons &= ~TritonButtons.LeftTriggerClick; } if (Has("RT")) { s.RightTrigger = 0; s.Buttons &= ~TritonButtons.RightTriggerClick; }
+        if (Has("LPad")) s.Buttons &= ~(TritonButtons.LeftPadTouch | TritonButtons.LeftPadClick); if (Has("RPad")) s.Buttons &= ~(TritonButtons.RightPadTouch | TritonButtons.RightPadClick);
+        if (Has("Gyro")) s.HasImu = false;
+    }
+    void StopHome() { if (!_homeOn) return; _homeOn = false; _homeRun.Release(); _homeKeys.Release(); }
+
+    // ------------------------------------------------------------------ what each kind of controller needs
+
+    static readonly PadNeeds AsItComes = new();
+    PadNeeds? _litFor; IPad? _litPad; long _padUsedAt = Environment.TickCount64; bool _idledOff;
+    PadNeeds NeedsOf(IPad? p) => Config.PadNeeds is { Count: > 0 } m && m.TryGetValue(MenuKey(p), out var n) ? n : AsItComes;
+    /// <summary>The controller in use and a copy of its settings, to change and give back to SetPadNeeds.</summary>
+    public (string Key, PadNeeds Needs) PadNeedsNow { get { lock (_lock) return (MenuKey(_active), PadLayout.Copy(NeedsOf(_active))); } }
+    public void SetPadNeeds(string key, PadNeeds? n)
+    {
+        lock (_lock)
+        {
+            // Read for every report, so it's replaced, never changed.
+            var m = new Dictionary<string, PadNeeds>(Config.PadNeeds);
+            if (n == null) m.Remove(key); else m[key] = n;
+            Config.PadNeeds = m;
+        }
+        Config.Save();
+    }
+    /// <summary>Whether the controller in use has a light that can change colour.</summary>
+    public bool HasLight { get { lock (_lock) return _active is SonyPad; } }
+    static void ShowLight(IPad? p, string? rgb)
+    {
+        if (p is not SonyPad sony) return;
+        if (rgb == null) rgb = "00285A";
+        if (rgb.Length == 6 && int.TryParse(rgb, System.Globalization.NumberStyles.HexNumber, null, out int c)) ThreadPool.QueueUserWorkItem(_ => { try { sony.SetLight((byte)(c >> 16), (byte)(c >> 8), (byte)c); } catch { } });
+    }
+    /// <summary>Two short buzzes, to find out which controller this is.</summary>
+    public void Identify()
+    {
+        IPad? d; lock (_lock) d = _active;
+        if (d != null) Task.Run(async () => { try { for (int i = 0; i < 2; i++) { d.Rumble(40000, 40000); d.Tick(1, 4000); await Task.Delay(180); d.Rumble(0, 0); await Task.Delay(160); } } catch { } });
+    }
+
+    readonly GyroRest _rest = new(); bool _measuring; Action<double, bool>? _measured; double _told;
+    /// <summary>Measures what the gyro says at rest. told gets how far it is (0 to 1) and whether it's finished, on the UI thread.</summary>
+    public void CalibrateGyro(Action<double, bool>? told) { lock (_lock) { _rest.Reset(); _told = -1; _measured = told; _measuring = told != null; } }
+    void MeasureGyro(IPad? pad, PadNeeds n, in TritonState raw)
+    {
+        if (!_measuring && !n.GyroByItself) return;
+        bool done = _rest.Step(raw, out var r); var told = _measuring ? _measured : null;
+        if (told != null && !done && Math.Abs(_rest.Done - _told) >= 0.04) { double d = _told = _rest.Done; _ui.Post(_ => told(d, false), null); }
+        if (!done) return;
+        bool asked = _measuring; _measuring = false; _measured = null;
+        // By itself: only when it's worth it, and without writing the settings to disk each time.
+        if (!asked && Math.Abs(r.X - n.GyroX) + Math.Abs(r.Y - n.GyroY) + Math.Abs(r.Z - n.GyroZ) < 6) return;
+        var m = PadLayout.Copy(n); m.GyroX = r.X; m.GyroY = r.Y; m.GyroZ = r.Z;
+        Config.PadNeeds = new Dictionary<string, PadNeeds>(Config.PadNeeds) { [MenuKey(pad)] = m };
+        if (told != null) _ui.Post(_ => { Config.Save(); told(1, true); }, null);
+    }
+
+    /// <summary>Left alone for as long as was set: off, if it's one that can be.</summary>
+    void IdleOff()
+    {
+        int min = NeedsOf(_active).IdleMinutes;
+        if (min <= 0 || _idledOff || _active is not { WirelessConnected: true } pad || Environment.TickCount64 - _padUsedAt < min * 60000L) return;
+        _idledOff = true; ThreadPool.QueueUserWorkItem(_ => PowerOffController(pad));
+    }
+
+    /// <summary>
+    /// Some controllers only report when something changes, but a long press, turbo or a rolling ball goes on by itself: the last report
+    /// is played again while one of those is waiting.
+    /// </summary>
+    void ClockLoop()
+    {
+        while (!_stop)
+        {
+            bool busy;
+            lock (_lock)
+            {
+                busy = _active != null && !InputPaused && !Simulator.Running && (_menuTrigger.Waiting || _layoutOn && !_outputNeutral && _layoutRun.Busy || _homeOn && _homeRun.Busy);
+                IdleOff();
+                if (busy && Ms - _lastReportAt >= 12) OnStateCore(_active, _lastReport);
+            }
+            Thread.Sleep(busy ? 8 : 25);
+        }
     }
 
     TritonButtons _swallow, _homeEaten, _prevRaw;
@@ -956,7 +1181,7 @@ internal sealed class Engine : IDisposable
 
     void OnRumble(byte low, byte high)
     {
-        double k = ActiveProfile.VibrationStrength / 100.0;
+        double k = Controls.VibrationStrength / 100.0 * NeedsOf(_active).Rumble / 100;
         _rumbleLow = (byte)Math.Clamp(low * k, 0, 255);
         _rumbleHigh = (byte)Math.Clamp(high * k, 0, 255);
     }
@@ -995,7 +1220,7 @@ internal sealed class Engine : IDisposable
         lock (_lock) { foreach (var x in _extra.Values) try { x.Dispose(); } catch { } _extra.Clear(); }
         lock (_lock)
         {
-            try { _output?.Neutral(); _output?.Dispose(); } catch { }
+            try { StopLayout(); _output?.Neutral(); _output?.Dispose(); } catch { }
             try { _parked?.Dispose(); } catch { }
             _output = _parked = null;
             foreach (var d in _devices.Values) { d.RestoreLizard(); d.Dispose(); }

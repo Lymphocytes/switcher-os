@@ -132,6 +132,8 @@ Every controller can act as an Xbox controller, a PlayStation controller, or a k
 | Switch Pro (not confirmed) | Home | Capture |
 | Others (not confirmed) | 13th button, or View + Menu | From the menu |
 
+The button that opens the menu can be changed for each kind of controller, and every other button can do anything you like in each game. See [Controller layouts](docs/controller-layouts.md). This is new and hasn't been tried with a real controller yet.
+
 ## What you need for Windows
 
 Windows 11 on a 64-bit Intel or AMD PC, and an administrator account. Setup adds two small drivers that the controller modes need, ViGEmBus and HidHide. For a fresh PC you also need a USB stick, and a keyboard or a wired controller. Xbox controllers don't work on the install pages yet.

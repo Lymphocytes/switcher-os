@@ -51,7 +51,7 @@ static class LetGoTests
     public static void Another_key_layout_lets_go_of_the_old_keys()
     {
         var c = With(Mode.KeyboardMouse, ("paint", Mode.KeyboardMouse));
-        c.Default.KeyMap[Control.A] = "Z"; c.ProfileFor("paint").KeyMap[Control.A] = "None";
+        c.Default.KeyMap[Control.A] = "Z"; c.OwnProfile("paint", "Paint").KeyMap[Control.A] = "None";
         using var r = new Rig(c); r.Front("notes");
         r.Pad.Send(new() { Buttons = TritonButtons.A });
         Check.Is("layouts: the first app's key is down", Input.Held.Contains("Z"));
