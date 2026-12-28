@@ -251,7 +251,28 @@ internal static class ShellMode
 
     // ------------------------------------------------------------------ power
 
-    public static void Sleep() => Application.SetSuspendState(PowerState.Suspend, false, false);
+    public static void Sleep()
+    {
+        var next = SleepRule.After(Application.SetSuspendState(PowerState.Suspend, false, false), ModernStandby());
+        if (next == SleepRule.Next.Nothing) return;
+        Program.Trace("sleep: Windows refused: " + next);
+        if (next == SleepRule.Next.Say) { SC2Switcher.UI.Osd.Show("Windows couldn't put this PC to sleep"); return; }
+        // a moment later, so that letting go of the button (or key) that chose Sleep doesn't turn the screen on again
+        var t = new System.Windows.Forms.Timer { Interval = 1000 };
+        t.Tick += (_, _) =>
+        {
+            t.Dispose();
+            var w = new NativeWindow(); w.CreateHandle(new CreateParams { Caption = "SC2Switcher.Sleep" });
+            SendMessage(w.Handle, 0x0112 /* WM_SYSCOMMAND */, 0xF170 /* SC_MONITORPOWER */, 2 /* off */);
+            w.DestroyHandle();
+        };
+        t.Start();
+    }
+
+    static bool ModernStandby()
+    {
+        try { var caps = new byte[256]; return GetPwrCapabilities(caps) && SleepRule.ModernStandby(caps); } catch { return false; }
+    }
     public static void Restart() => End("Restart", "/r /t 0");
     public static void RestartAdvanced() => End("Restart", "/r /o /t 0");
     public static void ShutDown() => End("Shut down", "/s /hybrid /t 0");
@@ -283,6 +304,8 @@ internal static class ShellMode
     struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage, uEdge; public RECT rc; public IntPtr lParam; }
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
 
+    [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] static extern bool GetPwrCapabilities([Out] byte[] capabilities);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);

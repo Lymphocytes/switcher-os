@@ -251,6 +251,12 @@ Is("explorer: folders, This PC and the Recycle Bin go to Files", !ExplorerPageRu
     var v = new SC2Switcher.Shell.Perf.FrameTimes(); v.Add(1); v.Add(3); Is("frames: slower than one a second", Math.Abs(v.Fps(3) - 0.5) < 0.01);
 }
 
+// Sleep
+Is("sleep: it worked, nothing more to do", SleepRule.After(true, false) == SleepRule.Next.Nothing && SleepRule.After(true, true) == SleepRule.Next.Nothing);
+Is("sleep: a Modern Standby PC sleeps when its screen goes off", SleepRule.After(false, true) == SleepRule.Next.ScreenOff);
+Is("sleep: another PC that refuses says so", SleepRule.After(false, false) == SleepRule.Next.Say);
+{ var caps = new byte[76]; bool no = SleepRule.ModernStandby(caps); caps[20] = 1; Is("sleep: Modern Standby is read from the right place", !no && SleepRule.ModernStandby(caps) && !SleepRule.ModernStandby(new byte[4])); }
+
 // Steam's settings file: only the asked values change
 {
     const string v = "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"name\"\t\t\"a \\\"quoted\\\" { name\"\n\t\t\"system\"\n\t\t{\n\t\t\t\"Corner\"\t\t\"9\"\n\t\t}\n\t}\n\t\"system\"\n\t{\n\t\t\"Corner\"\t\t\"1\"\n\t\t\"in\"\n\t\t{\n\t\t\t\"Level\"\t\t\"8\"\n\t\t}\n\t}\n}\n";
