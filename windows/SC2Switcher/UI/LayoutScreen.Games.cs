@@ -125,19 +125,20 @@ internal sealed partial class LayoutScreen
 
     // ------------------------------------------------------------------ the games
 
+    static string LayoutState(Profile p) => !p.SharesControls ? "Own layout" : p.KeepsControls ? "Own layout saved, off" : "Only its mode";
     void PushGames() => Push("games", "Games and their layouts", () =>
     {
         var rows = new List<Row> { new() { Kind = Kind.Line, Label = "Every game", Glyph = "\uE7FC", Value = () => _exe == null ? "Open now" : "", Help = "The layout for every game and app without one of its own.", Run = () => Go(null, null) } };
         rows[0].Group = "For every game";
         int first = rows.Count;
-        foreach (var x in Cfg.Profiles.Skip(1).OrderBy(p => p.SharesControls))
+        foreach (var x in Cfg.Profiles.Skip(1).OrderBy(p => p.SharesControls ? p.KeepsControls ? 1 : 2 : 0))
         {
             var p = x; var exe = p.Executables.FirstOrDefault();
             string apps = p.Executables.Count == 0 ? "It has no program, so it's never used." : "Used in " + string.Join(", ", p.Executables.Select(e => Path.GetFileNameWithoutExtension(e) + ".exe")) + ".";
             rows.Add(new Row
             {
-                Kind = Kind.Line, Label = p.Name, Glyph = Theme.GlyphGame, Dim = p.SharesControls, Value = () => (p.SharesControls ? "Only its mode" : "Own layout") + (App == p ? ", open now" : ""),
-                Help = apps + " " + (p.FollowsDefaultMode ? "It has the usual controller mode." : ModeName(p.Mode) + ".") + (p.SharesControls ? " Its layout is the one for every game." : ""),
+                Kind = Kind.Line, Label = p.Name, Glyph = Theme.GlyphGame, Dim = p.SharesControls, Value = () => LayoutState(p) + (App == p ? ", open now" : ""),
+                Help = apps + " " + (p.FollowsDefaultMode ? "It has the usual controller mode." : ModeName(p.Mode) + ".") + (!p.SharesControls ? "" : p.KeepsControls ? " It uses the layout for every game. Its own is saved: open it and turn on the switch at the top to use it." : " Its layout is the one for every game."),
                 Run = () => { if (exe != null) Go(exe, p.Name); else AddProgram(p); }, Gear = () => GearForGame(p),
             });
         }
