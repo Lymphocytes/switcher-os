@@ -40,6 +40,8 @@ If we can make a fix, it arrives in **Fix controller**. You try it for 30 second
 
 **A game ignores my controller.** Switch to Xbox mode, or to Keyboard & mouse if the game has no controller support.
 
+**Can I change what the buttons do, or which button opens the menu?** Yes, both are under **Controller settings > Buttons**. [Controller layouts](controller-layouts.md) shows how.
+
 **The menu doesn't show over my game.** Set the game to borderless or windowed full screen.
 
 **A Windows permission prompt ignores the controller.** Windows blocks controllers there on purpose. Press Alt+Y on a keyboard to allow it.

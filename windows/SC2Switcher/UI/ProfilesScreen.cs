@@ -179,6 +179,9 @@ internal sealed class ProfilesScreen : ScreenForm
         _ => Pretty(k),
     };
 
+    /// <summary>A layout page that was opened from here is closed again.</summary>
+    void Back() { Rebuild(); Invalidate(); }
+
     void Rebuild()
     {
         var p = P;
@@ -192,6 +195,9 @@ internal sealed class ProfilesScreen : ScreenForm
             rows.Add(r);
         }
         _tagNext = null;
+        // The simple settings wait while a layout does the work.
+        if (_tab is >= 1 and <= 5 && p.UsePadLayout && p.PadLayout != null || _tab == 6 && p.UseKeysLayout && p.KeysLayout != null)
+            Add(new Row { Kind = Kind.Info, Label = "A controller layout is on", Help = (_tab == 6 ? "The keys below wait" : "These settings wait") + " while this profile uses a layout. Turn it off, or change it, under Buttons.", Value = () => (_tab == 6 ? p.KeysLayout : p.PadLayout)?.Name ?? "" });
 
         switch (_tab)
         {
@@ -268,7 +274,16 @@ internal sealed class ProfilesScreen : ScreenForm
             }
 
             case 4: // Buttons
-                G("Layout");
+                G("Controller menu");
+                Add(Act("Menu button", "Which button opens the controller menu. Any button, or two together, for each kind of controller.", () => LayoutScreen.MenuButtonText(_engine), () => LayoutScreen.Instance?.OpenMenuButton(Back)));
+                Add(Act("This controller", "Dead zones, gyro, vibration, light and more, for the controller itself.", () => _engine.ControllerKind, () => LayoutScreen.Instance?.OpenController(Back)));
+                G("Controller layouts");
+                string On(bool on, Mapping.PadLayout? l) => on && l != null ? l.Name : "Off";
+                Add(Act("Layout for the Xbox and PlayStation modes", "Any command on any button, stick, trackpad or the gyro, with long and double presses, action sets, layers and menus on the screen. Off: the simple settings on these pages.", () => On(p.UsePadLayout, p.PadLayout), () => LayoutScreen.Instance?.Open(p, LayoutScreen.For.Pad, Back)));
+                Add(Act("Layout for the keyboard & mouse mode", "The same, for games played with a keyboard and mouse.", () => On(p.UseKeysLayout, p.KeysLayout), () => LayoutScreen.Instance?.Open(p, LayoutScreen.For.Keys, Back)));
+                Add(Act("Layout for the desktop", "What the controller does on the Windows desktop, for every profile.", () => On(Cfg.UseDesktopLayout, Cfg.DesktopLayout), () => LayoutScreen.Instance?.Open(p, LayoutScreen.For.Desktop, Back)));
+                Add(Act("While Home is held", "Shortcuts that work in every game while you hold Home, for every profile.", () => On(Cfg.UseHomeLayout, Cfg.HomeLayout), () => LayoutScreen.Instance?.Open(p, LayoutScreen.For.Home, Back)));
+                G("Simple settings");
                 Add(Toggle("Swap A/B and X/Y", "Nintendo-style layout, in the Xbox and PlayStation modes. For keyboard & mouse mode, change the keys under Keyboard & mouse.", () => p.SwapABXY, v => p.SwapABXY = v, ch));
                 Add(Act("Reset buttons to default", "", () => "", () => { p.ButtonMap = Profile.DefaultButtonMap(); Changed(); Toast("Buttons reset"); }));
                 G("Remap for the Xbox and PlayStation modes");
@@ -631,6 +646,6 @@ internal sealed class ProfilesScreen : ScreenForm
             SetTab(t); _row = Math.Min(t is 4 or 6 ? 5 : 1, _rows.Count - 1);
             Shot(Path.Combine(folder, $"controller-{t}.png"));
         }
-        SetTab(4); _row = 4; OpenPicker(_rows[4]); Shot(Path.Combine(folder, "controller-pick.png")); _pickerRow = null;
+        SetTab(4); _row = _rows.FindIndex(r => r.Options != null); OpenPicker(_rows[_row]); Shot(Path.Combine(folder, "controller-pick.png")); _pickerRow = null;
     }
 }

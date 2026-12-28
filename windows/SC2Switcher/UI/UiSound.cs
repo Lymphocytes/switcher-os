@@ -17,6 +17,9 @@ internal static class UiSound
     static readonly Lazy<SoundPlayer> _open = new(() => Make(new[] { (660.0, 0.05), (990.0, 0.05), (1320.0, 0.08) }, 0.7));
     static long _lastMove;
 
+    /// <summary>A layout asked for it, so it sounds even with the menus' sounds off.</summary>
+    public static void Beep() { bool was = Enabled; Enabled = true; try { Play(_select); } finally { Enabled = was; } }
+
     public static void Move()
     {
         long now = Environment.TickCount64;

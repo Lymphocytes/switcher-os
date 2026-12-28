@@ -210,8 +210,24 @@ internal sealed class OverlayMenu : Form, INavigable, IOverlayNav, IGuide
         else l.Add(new Row { Glyph = "\uE774", Title = "Web browser ›", Sub = "Window: pin, size, position, minimize, maximize", Run = () => Page("browser") });
         l.Add(new Row { Glyph = ModeGlyph(_engine.PickedMode), TextGlyph = IsTextGlyph(_engine.PickedMode), Title = "Controller mode ›", Sub = "Now: " + ModeName(_engine.PickedMode), Run = () => Page("modes") });
         l.Add(new Row { Glyph = Theme.GlyphSettings, Title = "Controller settings", Sub = "Profiles, remapping, deadzones, gyro", Run = () => { HideMenu(); _openSettings(); } });
+        l.Add(new Row { Glyph = "\uF026", Title = "Controller layout", SubF = LayoutText, Run = () => { HideMenu(); OpenLayout(); } });
         l.Add(new Row { Glyph = Theme.GlyphPower, Title = "Power ›", Sub = "Sleep, restart, shut down, desktop mode", Run = () => Page("power") });
         return l;
+    }
+
+    /// <summary>The program whose layout this menu opens: the game or app you were in. On the desktop there's none.</summary>
+    (string Exe, string Name)? LayoutApp() => _target is { } t && IsWindow(t.Hwnd) && ExeOf(t.Hwnd) is { } exe ? (exe, t.Name) : null;
+    string LayoutText()
+    {
+        var p = LayoutApp() is { } a ? _engine.Config.ProfileFor(a.Exe) : _engine.ActiveProfile;
+        return p.LayoutFor(_engine.PickedMode) is { } l ? "Now: " + l.Name : "What every button, stick and pad does" + (LayoutApp() is { } b ? " in " + b.Name : "");
+    }
+    /// <summary>A game gets a profile of its own first, so that only its controls change.</summary>
+    void OpenLayout()
+    {
+        var c = _engine.Config; var p = _engine.ActiveProfile;
+        if (LayoutApp() is { } a) { bool had = !ReferenceEquals(c.ProfileFor(a.Exe), c.Default); p = c.OwnProfile(a.Exe, a.Name); if (!had) c.Save(); }
+        LayoutScreen.Instance?.Open(p, _engine.PickedMode == SC2Switcher.Mode.KeyboardMouse);
     }
 
     List<Row> ModeRows()

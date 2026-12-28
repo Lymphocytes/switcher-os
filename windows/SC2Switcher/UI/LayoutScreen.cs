@@ -12,6 +12,8 @@ namespace SC2Switcher.UI;
 /// </summary>
 internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
 {
+    public static LayoutScreen? Instance;
+
     enum Kind { Line, Input, Slider, Choice, Toggle, Info }
 
     sealed class Row
@@ -527,18 +529,22 @@ internal sealed partial class LayoutScreen : ScreenForm, ITestsButtons, IRawKeys
     };
 
     /// <summary>What a part does, in one line for the overview.</summary>
-    string Does(string slot)
+    string Does(string slot) => Does(slot, _l, s => Look(s).Commands, LookSource);
+    /// <summary>The same, for a layout as it starts.</summary>
+    public static string Does(string slot, PadLayout l) => Does(slot, l, s => l.Sets[0].Inputs.TryGetValue(s, out var c) ? c : new(), s => l.Sets[0].Sources.TryGetValue(s, out var x) ? x : new Source { Behavior = Behavior.None });
+    static string Does(string slot, PadLayout _l, Func<string, List<Command>> look, Func<string, Source> LookSource)
     {
-        string One(string s) { var c = Look(s).Commands; return c.Count == 0 ? "" : string.Join(", ", c.Select(x => (x.Press == PressKind.Regular ? "" : PressName(x.Press).ToLowerInvariant() + ": ") + Say(x))); }
+        string Say(Command c) => Commands.NameOf(c, _l, Ps);
+        string One(string s) { var c = look(s); return c.Count == 0 ? "" : string.Join(", ", c.Select(x => (x.Press == PressKind.Regular ? "" : PressName(x.Press).ToLowerInvariant() + ": ") + Say(x))); }
         if (!Slots.Sources.Contains(slot)) return One(slot) is { Length: > 0 } t ? t : "\u2014";
         var src = LookSource(slot); string b = src.Behavior switch
         {
             Behavior.None => "", Behavior.Joystick => src.Out == StickOut.Mouse ? "Mouse" : src.Out + " stick", Behavior.Trigger => src.Analog == TriggerOut.Off ? "" : src.Analog + " trigger", Behavior.Menu => _l.MenuOf(src.Menu)?.Name ?? "",
-            Behavior.Dpad or Behavior.Buttons => new[] { Slots.Up(slot), Slots.Left(slot), Slots.Down(slot), Slots.Right(slot) }.Select(One).ToArray() is var d && d.SequenceEqual(new[] { "D-pad up", "D-pad left", "D-pad down", "D-pad right" }) ? "D-pad" : d.All(x => x.EndsWith(" arrow")) ? "Arrow keys" : string.Join(" ", d.Select(x => x.Replace(" key", "").Replace(" button", ""))),
+            Behavior.Dpad or Behavior.Buttons => new[] { Slots.Up(slot), Slots.Left(slot), Slots.Down(slot), Slots.Right(slot) }.Select(One).ToArray() is var d && d.SequenceEqual(new[] { "D-pad up", "D-pad left", "D-pad down", "D-pad right" }) ? "D-pad" : d.All(x => x.EndsWith(" arrow")) ? "Arrow keys" : string.Join(d.All(x => x.Length < 9) ? " " : ", ", d.Select(x => x.Replace(" key", "").Replace(" button", "")).Where(x => x.Length > 0)),
             Behavior.Mouse or Behavior.JoystickMouse => "Mouse", var x => BehaviorName(x),
         };
         string more = One(slot is "LT" or "RT" ? slot + ".Soft" : slot is "Dpad" or "Gyro" ? "" : slot + ".Click"); if (slot is "LT" or "RT" && One(slot + ".Full") is { Length: > 0 } full) more = more.Length > 0 ? more + ", " + full : full;
-        return b.Length == 0 && more.Length == 0 ? "\u2014" : b.Length == 0 ? more : more.Length == 0 ? b : b + ", " + more;
+        return b.Length == 0 && more.Length == 0 ? "\u2014" : b.Length == 0 ? more : more.Length == 0 ? b : more == b + " click" ? b + ", click" : b + ", " + more;
     }
 
     void ViewNav(NavKey k)

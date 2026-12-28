@@ -26,7 +26,7 @@ internal static class MenuArt
             var cmd = c.FirstOrDefault(); string text = cmd == null ? "" : Commands.NameOf(cmd, l, ps); if (text.EndsWith(" key")) text = text[..^4]; bool pic = cmd?.Icon is { Length: > 0 }; bool label = m.Labels || !pic; float d = Math.Min(box.Width, box.Height) * (label ? .5f : .7f);
             if (pic) Theme.Pic(g, cmd!.Icon!, d * .8f, A(f > .5f ? Color.White : Kit.OnTile(LayoutScreen.HueOf(cmd))), new RectangleF(box.X + (box.Width - d * .8f) / 2, label ? box.Y + box.Height * .08f : box.Y + (box.Height - d * .8f) / 2, d * .8f, d * .8f));
             if (!label || text.Length == 0) return;
-            float size = Math.Max(9, box.Height * (pic ? .22f : .26f)); var font = Theme.T(size, true); while (size > box.Height * .13f && Theme.Width(g, text, font) > box.Width) font = Theme.T(size *= .9f, true);
+            float size = Math.Max(9, box.Height * (pic ? .22f : .26f)); var font = Theme.T(size, true); while (size > box.Height * .095f && Theme.Width(g, text, font) > box.Width) font = Theme.T(size *= .9f, true);
             Theme.Line(g, text, font, A(f > .5f ? Color.White : L.Text), pic ? new RectangleF(box.X, box.Y + box.Height * .56f, box.Width, box.Height * .4f) : box, 0);
         }
         var back = A(Color.FromArgb(235, L.Panel)); var hot = A(L.GoDeep);

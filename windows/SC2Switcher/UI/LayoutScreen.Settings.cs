@@ -12,7 +12,21 @@ internal sealed partial class LayoutScreen
     void PushGates(string title, string help, Func<List<string>> look, Func<List<string>> own, string? not = null, int least = 0) => Push("gates", title, () => Slots.Gates.Where(g => g != not).Select((g, i) =>
     {
         var r = Flip(GateName(g), help, () => look().Contains(g), v => { var l = own(); if (v) { if (!l.Contains(g)) l.Add(g); } else if (l.Count > least) l.Remove(g); else Toast("At least one is needed"); }, Changed); r.Part = PartOf(g); return r;
+    }).Concat(new[]
+    {
+        new Row { Kind = Kind.Line, Label = "Select all", Glyph = "\uE73E", Dim = true, Run = () => { var l = own(); l.Clear(); l.AddRange(Slots.Gates.Where(g => g != not)); Changed(); Toast("All of them"); } },
+        new Row { Kind = Kind.Line, Label = "Select none", Glyph = "\uE711", Dim = true, Run = () => { var l = own(); if (l.Count > least) l.RemoveRange(least, l.Count - least); Changed(); Toast(least == 0 ? "None of them" : "Only the first one: at least one is needed"); } },
     }).ToList());
+
+    /// <summary>Any colour, as red, green and blue. Lower ones all together make it dimmer.</summary>
+    static void Colour(List<Row> rows, string now, Action<string> put, Action changed)
+    {
+        if (now.Length != 6 || !int.TryParse(now, System.Globalization.NumberStyles.HexNumber, null, out int c)) return;
+        foreach (var (name, at) in new[] { ("Red", 16), ("Green", 8), ("Blue", 0) })
+        {
+            rows.Add(Slide(name, "Together they make any colour. All three lower is dimmer.", () => (c >> at & 255) / 2.55, v => { c = c & ~(255 << at) | (int)Math.Round(v * 2.55) << at; put(c.ToString("X6")); }, 0, 100, 2, "%", changed)); rows[^1].Indent = true;
+        }
+    }
 
     // ------------------------------------------------------------------ one command
 
@@ -66,6 +80,7 @@ internal sealed partial class LayoutScreen
         }
         switch (kind)
         {
+            case "Light": Colour(rows, v, x => put("Light:" + x), Changed); break;
             case "MouseTo": Of(0, "Left to right", "In percent of the screen.", 0, 100, 1, "%", 50); Of(1, "Top to bottom", "In percent of the screen.", 0, 100, 1, "%", 50); while (n.Count < 3) n.Add(0); rows.Add(Flip("Back afterwards", "When the button is let go, the mouse goes back to where it was.", () => n[2] > 0, x => { n[2] = x ? 1 : 0; put("MouseTo:" + string.Join(",", n.Select(y => y.ToString(System.Globalization.CultureInfo.InvariantCulture)))); }, Changed)); rows[^1].Indent = true; break;
             case "MouseBy": Of(0, "To the right", "In dots. Below zero is to the left.", -2000, 2000, 10, "", 0); Of(1, "Down", "In dots. Below zero is up.", -2000, 2000, 10, "", 0); break;
             case "Turn": Of(0, "How far", "Below zero is to the left.", -720, 720, 5, "\u00b0", 90); Of(1, "How long it takes", "", 5, 2000, 5, " ms", 100); break;
@@ -377,8 +392,9 @@ internal sealed partial class LayoutScreen
         S("Vibration", "On top of the strength set in the profile. 0 turns it off for this controller.", () => n.Rumble, (c, v) => c.Rumble = v, 0, 150, 10, "%"); rows[^1].Group = "Vibration, light and power"; F("Haptics in layouts", "The small ticks that commands and trackpads can give.", () => n.Ticks, (c, v) => c.Ticks = v);
         if (_engine.HasLight)
         {
-            var colors = new string?[] { null }.Concat(Commands.Lights.Select(l => (string?)l.What[6..])).ToArray();
-            rows.Add(Pick("Light", "The colour of the light bar.", () => n.Light, v => Set(c => c.Light = v), colors, v => v == null ? "As it comes" : Commands.NameOf("Light:" + v)[7..] is var t && t.Length > 0 ? char.ToUpperInvariant(t[0]) + t[1..] : v, Again));
+            var colors = new string?[] { null }.Concat(Commands.Lights.Select(l => (string?)l.What[6..])).ToArray(); if (!colors.Contains(n.Light)) colors = colors.Append(n.Light).ToArray();
+            rows.Add(Pick("Light", "The colour of the light bar.", () => n.Light, v => Set(c => c.Light = v), colors, v => v == null ? "As it comes" : Commands.NameOf("Light:" + v)[7..] is var t && t.StartsWith("#") ? "Your own" : t.Length > 0 ? char.ToUpperInvariant(t[0]) + t[1..] : v, Again));
+            if (n.Light is { } own) Colour(rows, own, v => Set(c => c.Light = v), Again);
         }
         rows.Add(Pick("Turn off when unused", "After this long without a press. Only wireless controllers that can be turned off from the PC.", () => n.IdleMinutes, v => Set(c => c.IdleMinutes = v), new[] { 0, 5, 10, 15, 30, 60 }, v => v == 0 ? "Up to the controller" : $"After {v} minutes", Again));
         rows.Add(Line("Turn it off now", "", () => "", () => { Toast("Turning the controller off"); Task.Run(() => _engine.PowerOffController()); }));

@@ -37,7 +37,7 @@ internal sealed partial class LayoutScreen
             case "Mouse": Grid(Commands.Mouse.Append("MouseTo:50,50,0").Append("MouseBy:50,0"), 0, 4); break;
             case "Camera": Grid(Commands.Camera, 0, 3); break;
             case "System": Grid(Commands.System.Where(s => s is not "Do:CloseGame" and not "Do:Sleep" and not "Do:Restart" and not "Do:ShutDown"), 0, 4); Grid(new[] { "Do:CloseGame", "Do:Sleep", "Do:Restart", "Do:ShutDown" }, 3.25f, 4); break;
-            case "Narrator": Grid(Commands.Reader.Select(r => r.What), 0, 3); break;
+            case "Narrator": Grid(Commands.Reader.Select(r => r.What), 0, 3); for (int i = 0; i < l.Count; i++) l[i] = (l[i].Item1, Commands.Reader[i].Name, l[i].Item3, l[i].Item4, 1); break;
             case "Light": Grid(Commands.Lights.Select(r => r.What), 0, 4); break;
             default:
                 var root = _set.Parent ?? _set.Id; var mine = _l.Layers.Where(x => x.Parent == root).ToList();

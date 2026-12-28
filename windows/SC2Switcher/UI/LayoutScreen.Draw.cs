@@ -50,7 +50,7 @@ internal sealed partial class LayoutScreen
         }
 
         // The drawing in the middle, and what every part does on both sides.
-        float aw = 700 * u; var art = PadArt.Box((Width - aw) / 2, 356 * u, aw); string lit = _over >= 0 ? PartOf(Callouts[_over].Slot) : "", gyro = _over >= 0 ? Callouts[_over].Slot : "";
+        float aw = 700 * u; var art = PadArt.Box((Width - aw) / 2, 300 * u, aw); string lit = _over >= 0 ? PartOf(Callouts[_over].Slot) : "", gyro = _over >= 0 ? Callouts[_over].Slot : "";
         PadArt.Draw(g, art, k => M.To("part " + k, Has(lit, k) || gyro == "Gyro" ? 1 : 0, 200));
         int left = Callouts.Count(c => c.Left); float top = 262 * u, rh = 66 * u, cw = 490 * u;
         for (int i = 0; i < Callouts.Length; i++)
@@ -62,16 +62,17 @@ internal sealed partial class LayoutScreen
             var mist = Theme.Mix(L.Mist, L.Lit, s); var ink = Theme.Fade(Theme.Mix(L.Text, L.Lit, s), none ? .45f : 1); float nw = 158 * u;
             Theme.Line(g, name, nf, mist, new RectangleF(r.X + 18 * u, r.Y, nw, r.Height)); Theme.Line(g, does, df, ink, new RectangleF(r.X + 18 * u + nw, r.Y, r.Width - nw - 34 * u, r.Height));
         }
-        if (_over < 0) _ = 0;
-        else if (lit.Length > 0)
+        if (lit.Length > 0)
         {
             // A line from the row to the part it's about.
             var c = Callouts[_over]; int n = c.Left ? _over : _over - left; float ly = top + n * rh + (c.Left ? rh : 0) + rh / 2 - 3 * u, lx = c.Left ? 80 * u + cw + 10 * u : Width - 90 * u - cw; var to = PadArt.At(art, lit.Split(' ')[0]);
             using var pen = new Pen(Theme.Fade(L.Go, .8f), 3 * u) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round }; float mid = c.Left ? art.X - 10 * u : art.Right + 10 * u;
             g.DrawLines(pen, new[] { new PointF(lx, ly), new PointF(mid, ly), to }); Theme.Dot_(g, lx, ly, 5 * u, L.Go);
         }
-        Theme.Line(g, _for is For.Pad or For.Keys ? _p.Name + (InUse ? "" : ": the simple settings are on. The first change turns this layout on") : InUse ? "On" : "Off. The first change turns it on", Theme.T(27 * u, true), InUse ? L.Text : Theme.Warn, new RectangleF(art.X - 60 * u, 300 * u, aw + 120 * u, 40 * u), 0);
-        if (_l.Sets.Count + _l.Layers.Count > 1) Theme.Line(g, (_set.Parent != null ? "Layer: " : "Action set: ") + _set.Name, Theme.T(27 * u), L.Mist, new RectangleF(art.X, art.Bottom + 6 * u, aw, 40 * u), 0);
+        float sy = art.Bottom + 60 * u; bool prof = _for is For.Pad or For.Keys;
+        Theme.Line(g, prof ? "For " + _p.Name : ForText, Theme.T(30 * u, true), L.Text, new RectangleF(art.X - 20 * u, sy, aw + 40 * u, 44 * u), 0);
+        Theme.Line(g, InUse ? "This layout is on" : prof ? "The simple settings are on. The first change turns this on" : "Off. The first change turns it on", Theme.T(25 * u), InUse ? L.Mist : Theme.Warn, new RectangleF(art.X - 20 * u, sy + 44 * u, aw + 40 * u, 38 * u), 0);
+        if (_l.Sets.Count + _l.Layers.Count > 1) Theme.Line(g, (_set.Parent != null ? "Layer: " : "Action set: ") + _set.Name, Theme.T(27 * u), L.Mist, new RectangleF(art.X, sy + 84 * u, aw, 40 * u), 0);
         Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", _over == -2 ? "Layouts" : "Edit"), ("LB RB", _for is For.Pad or For.Keys ? "Other mode" : null), ("X", "Layouts"), ("Y", _l.Sets.Count + _l.Layers.Count > 1 ? "Sets and layers" : null), ("B", _onClose != null ? "Done" : "Back"));
     }
     static bool Has(string parts, string k) => parts.Length > 0 && (parts == k || (' ' + parts + ' ').Contains(' ' + k + ' '));
@@ -176,7 +177,7 @@ internal sealed partial class LayoutScreen
             string help = tab switch
             {
                 "Gamepad" => "What the game sees being pressed.", "Camera" => "For games that turn with the mouse. Set the dots for a full turn first, under Action sets.", "Narrator" => "Windows' own screen reader. Headings and landmarks need its scan mode.", "Light" => "Only controllers with a light bar show it.",
-                "Action sets" => "Hold layer is on while the button is held, Add layer stays until it's removed.", "Mouse" => "Mouse to and Mouse by have their own numbers, in the settings that open next.", "System" => "Screenshot, replay and recording use AMD Software's shortcuts.", _ => "",
+                "Action sets" => "Hold layer is on while the button is held, Add layer stays until it's removed.", "Mouse" => "Mouse to and Mouse by have their own numbers, in the settings that open next.", "System" => "Screenshots, replays and recordings are made by AMD Software, or by Windows when it isn't installed.", _ => "",
             };
             Theme.Line(g, help, Theme.T(26 * u), L.Mist, new RectangleF(left, 262 * u + rowsN * ch + 8 * u, wide, 40 * u));
         }
@@ -219,7 +220,7 @@ internal sealed partial class LayoutScreen
 
     void DrawTest(Graphics g, float u)
     {
-        var L = Theme.L; var s = _seen; float aw = 960 * u; var art = PadArt.Box((Width - aw) / 2, 200 * u, aw); PadArt.Draw(g, art, k => PadArt.Pressed(s, k)); float y = art.Bottom + 24 * u;
+        var L = Theme.L; var s = _seen; float aw = 960 * u; var art = PadArt.Box((Width - aw) / 2, 180 * u, aw); PadArt.Draw(g, art, k => PadArt.Pressed(s, k)); float y = art.Bottom + 16 * u;
         // Where the sticks and thumbs are exactly.
         void Spot(string part, short sx, short sy, bool on, float size) { var c = PadArt.At(art, part); if (on) Theme.Dot_(g, c.X + sx / 32767f * size * u, c.Y - sy / 32767f * size * u, 9 * u, Color.White); }
         Spot("L3", s.LeftX, s.LeftY, true, 44); Spot("R3", s.RightX, s.RightY, true, 44); Spot("LP", s.LeftPadX, s.LeftPadY, s.Has(TritonButtons.LeftPadTouch), 76); Spot("RP", s.RightPadX, s.RightPadY, s.Has(TritonButtons.RightPadTouch), 76);

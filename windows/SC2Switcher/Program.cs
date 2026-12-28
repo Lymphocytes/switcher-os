@@ -117,6 +117,7 @@ internal static class Program
                 Try("files", () => { using var fs = new SC2Switcher.Shell.FilesScreen(eng, (_, _) => { }); fs.Render(dir); });
                 Try("search", () => { using var ss = new SC2Switcher.Shell.SearchScreen(eng, _ => { }, _ => { }); ss.RenderPreview(dir, "set"); });
                 Try("profiles", () => { using var ps = new SC2Switcher.UI.ProfilesScreen(eng); ps.Render(dir); });
+                Try("layouts", () => { using var ls = new SC2Switcher.UI.LayoutScreen(eng); ls.Render(dir); });
                 Try("help", () => { SC2Switcher.UI.ControllerHelp.Render(eng, dir); SC2Switcher.UI.ControllerSetupScreen.Render(eng, Path.Combine(dir, "help-setup.png")); });
                 Try("settings", () => { using var hub = new SC2Switcher.Shell.SettingsHub(eng, () => { }); hub.RenderAll(dir); });
                 Try(only == "boot-all" ? "boot-all" : "boot", () => SC2Switcher.Shell.BootSplash.RenderFrames(dir, only == "boot-all"));

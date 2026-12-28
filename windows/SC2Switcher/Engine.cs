@@ -838,8 +838,12 @@ internal sealed class Engine : IDisposable
     /// <summary>A layout has something to say: the name of the set that came on, or a beep.</summary>
     public event Action<string?, bool>? LayoutNote;
 
+    /// <summary>The layout that was played last, for the names in its menus.</summary>
+    public PadLayout? PlayingLayout { get; private set; }
+
     void PlayLayout(PadLayout l, TritonState s, double dt)
     {
+        PlayingLayout = l;
         if (!_homeForLayout) s.Buttons &= ~TritonButtons.Steam;
         PadNeeds.Upright(_active, ref s);
         bool? pointer = null;

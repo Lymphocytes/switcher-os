@@ -167,6 +167,12 @@ internal sealed class ControlsScreen : ScreenForm
         var list = new List<(string, string, string)>();
         if (m == Mode.Off) return list;
         bool kb = m == Mode.KeyboardMouse;
+        if (p.LayoutFor(m) is { } layout)
+        {
+            foreach (var (part, slot) in new[] { ("LT", "LT"), ("LB", "LB"), ("Up", "Dpad"), ("L3", "LStick"), ("View", "View"), ("LP", "LPad"), ("L4", "L4"), ("L5", "L5"), ("RT", "RT"), ("RB", "RB"), ("Y", "Y"), ("X", "X"), ("B", "B"), ("A", "A"), ("R3", "RStick"), ("Menu", "Menu"), ("RP", "RPad"), ("R4", "R4"), ("R5", "R5") })
+                if (!(part is "L4" or "L5" or "R4" or "R5" && !layout.BackButtons) && LayoutScreen.Does(slot, layout) is var does && does != "\u2014") list.Add((part, part == "Up" ? "D-pad" : PadArt.NameOf(part), does));
+            return list;
+        }
         string Does(Control c)
         {
             if (kb) return Key(p, c);
@@ -427,6 +433,7 @@ internal sealed class ControlsScreen : ScreenForm
             }
         }
         string foot = UsedMode == Mode.Off ? "Steam handles the controller in this mode. Its buttons are set in the game's own controller settings in Steam."
+            : p.LayoutFor(UsedMode) is { } on ? "With your layout " + on.Name + "."
             : p.Gyro.Target != GyroTarget.Off ? $"Tilting the controller moves the {Pretty(p.Gyro.Target.ToString()).ToLowerInvariant()}{(p.Gyro.Activation == GyroActivation.Always ? "" : p.Gyro.Activation == GyroActivation.WhileHeld ? " while you hold the gyro button" : " once you've pressed the gyro button")}." : "";
         if (foot.Length > 0) Theme.Line(g, foot, Theme.T(27 * u), Theme.L.Mist, new RectangleF(200 * u, 892 * u, Width - 400 * u, 44 * u), 0);
         Kit.Prompts(g, u, 96 * u, Height - 66 * u, ("A", "Play"), ("Dots", OwnProfile ? "Change controls" : "Change controls for this game"), ("B", "Cancel"));

@@ -49,6 +49,7 @@ internal sealed class TrayApp : ApplicationContext
         _hub = new SettingsHub(_engine, OpenSettings);
         _modePopup = new SC2Switcher.Shell.ModePopup(_engine);
         _engine.QamTapped += () => _modePopup.ShowPopup();
+        LayoutScreen.Instance = new LayoutScreen(_engine);
         _menu.OpenWinSettings = sec => _hub.OpenSection(sec);
         SC2Switcher.Shell.Hub.Hub.Start(_engine);
         _brave = new BraveMode(_engine);
@@ -116,6 +117,7 @@ internal sealed class TrayApp : ApplicationContext
         _menu.OpenProfile = p => _settings.Open(p, null);
         _menu.SetGameMode = on => { SetShellMode(on); _engine.UpdatePointer(); };
         _menu.OpenKeyboard = () => { var t = new System.Windows.Forms.Timer { Interval = 350 }; t.Tick += (_, _) => { t.Dispose(); _keyboard.OpenNow(); }; t.Start(); }; // after the menu has given the app back its focus
+        new LayoutOnScreen(_engine) { ShowMenu = () => { if (!MenuOpen) Guide.ShowMenu(); }, ShowHome = ShowHome, ShowModes = () => _modePopup.ShowPopup(), ShowKeyboard = () => _keyboard.OpenNow() };
         ShellMode.SetEnabled = SetShellMode;
 
         // The desktop says when its taskbar starts, and the icon is added again then. Windows keeps that message from programs that run as
