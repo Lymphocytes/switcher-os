@@ -152,6 +152,19 @@ public sealed class Profile
         [Control.LeftPadClick] = "Enter", [Control.RightPadClick] = "MouseLeft",
     };
 
+    /// <summary>The profile's own controller layout for the Xbox and PlayStation modes, made in the layout editor. Off or null: the simple settings above.</summary>
+    [Browsable(false)] public Mapping.PadLayout? PadLayout { get; set; }
+    [Browsable(false)] public bool UsePadLayout { get; set; }
+    /// <summary>The same for keyboard &amp; mouse mode.</summary>
+    [Browsable(false)] public Mapping.PadLayout? KeysLayout { get; set; }
+    [Browsable(false)] public bool UseKeysLayout { get; set; }
+
+    /// <summary>The layout that's on for a mode, or null when the simple settings are.</summary>
+    public Mapping.PadLayout? LayoutFor(Mode m) => m switch
+    {
+        Mode.Xbox or Mode.PlayStation => UsePadLayout ? PadLayout : null, Mode.KeyboardMouse => UseKeysLayout ? KeysLayout : null, _ => null,
+    };
+
     /// <summary>Fixed layout for getting around Windows. Keeps this profile's speeds.</summary>
     public Profile DesktopVariant()
     {
@@ -212,6 +225,18 @@ public sealed class Config
     public bool AutoUpdate { get; set; } = true;
     /// <summary>Button setups for generic controllers, by "VVVV:PPPP": Steam Controller control → the pad's own input ("b3", "h2", "a48+", "a50+@-1.00").</summary>
     public Dictionary<string, Dictionary<string, string>> PadMaps { get; set; } = new();
+    /// <summary>What opens the controller menu, per kind of controller (see Engine.MenuKey). Not in here: Home.</summary>
+    public Dictionary<string, Mapping.MenuButton> MenuButtons { get; set; } = new();
+    /// <summary>What each kind of controller itself needs: dead zones, gyro, light... Not in here: as they come.</summary>
+    public Dictionary<string, Mapping.PadNeeds> PadNeeds { get; set; } = new();
+    /// <summary>A layout of your own for Windows itself, for when no game or app with one of its own is in front. Off: the fixed one.</summary>
+    public Mapping.PadLayout? DesktopLayout { get; set; }
+    public bool UseDesktopLayout { get; set; }
+    /// <summary>What the buttons do while Home is held.</summary>
+    public Mapping.PadLayout? HomeLayout { get; set; }
+    public bool UseHomeLayout { get; set; }
+    /// <summary>Controller layouts you saved to use again.</summary>
+    public List<Mapping.PadLayout> SavedLayouts { get; set; } = new();
     /// <summary>Read Xbox controllers through XInput's numbered slots instead of the Xbox driver (Fix controller can turn it on).</summary>
     public bool XboxThroughXInput { get; set; }
     public bool StartupChime { get; set; } = true;
@@ -404,7 +429,15 @@ public sealed class Config
                     {
                         foreach (var kv in Profile.DefaultButtonMap()) p.ButtonMap.TryAdd(kv.Key, kv.Value);
                         foreach (var kv in Profile.DefaultKeyMap()) p.KeyMap.TryAdd(kv.Key, kv.Value);
+                        // A layout that can't be used (a file changed by hand) is as good as none.
+                        if (p.PadLayout?.Tidy() == false) p.PadLayout = null;
+                        if (p.KeysLayout?.Tidy() == false) p.KeysLayout = null;
                     }
+                    c.SavedLayouts = (c.SavedLayouts ?? new()).Where(l => l != null && l.Tidy()).ToList();
+                    if (c.DesktopLayout?.Tidy() == false) c.DesktopLayout = null;
+                    if (c.HomeLayout?.Tidy() == false) c.HomeLayout = null;
+                    c.PadNeeds = (c.PadNeeds ?? new()).Where(n => n.Value != null).ToDictionary(n => n.Key, n => n.Value);
+                    c.MenuButtons = (c.MenuButtons ?? new()).Where(m => m.Value?.Buttons != null).ToDictionary(m => m.Key, m => m.Value);
                     return c;
                 }
             }

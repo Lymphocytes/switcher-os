@@ -12,6 +12,8 @@ public interface IOutput : IDisposable
 {
     void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld);
     void Neutral();
+    /// <summary>What a controller layout worked out, as it is.</summary>
+    void Send(in GamepadFrame f);
     /// <summary>Raised with (low, high) motor speeds 0..255 when the game asks for rumble.</summary>
     event Action<byte, byte>? Rumble;
 }
@@ -72,6 +74,8 @@ public sealed class XboxOutput : IOutput
         Pointer.Send(mdx, mdy, scroll);
         Submit(f);
     }
+
+    public void Send(in GamepadFrame f) => Submit(f);
 
     void Submit(GamepadFrame f)
     {
@@ -164,6 +168,8 @@ public sealed class PlayStationOutput : IOutput
         Submit(f);
     }
 
+    public void Send(in GamepadFrame f) => Submit(f);
+
     void Submit(GamepadFrame f)
     {
         bool B(PadButton b) => f.Buttons.Contains(b);
@@ -214,62 +220,23 @@ public sealed class PlayStationOutput : IOutput
     public void Dispose() { try { _pad.Disconnect(); } catch { } }
 }
 
-/// <summary>Keyboard &amp; mouse mode ("desktop mode").</summary>
-public sealed class KeyboardMouseOutput : IOutput
+/// <summary>Keys and mouse buttons held down for the app in front.</summary>
+internal sealed class KeysOut
 {
     readonly Dictionary<string, bool> _down = new();
-    double _stickRemX, _stickRemY, _wheelRemX, _wheelRemY;
-    /// <summary>The left stick scrolls instead of acting as WASD.</summary>
-    public bool Desktop { get; set; }
-    public event Action<byte, byte>? Rumble { add { } remove { } }
 
-    /// <param name="desktop">Desktop mode: the left stick scrolls instead of acting as WASD.</param>
-    public KeyboardMouseOutput(bool desktop = false) { Desktop = desktop; }
-
-    static readonly Control[] Bindable = Enum.GetValues<Control>().Where(c => c != Control.Steam).ToArray();
-
-    public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
+    /// <summary>These are down now; whatever else was goes up first (another app came to the front with other keys).</summary>
+    public void Apply(HashSet<string> wanted)
     {
-        var wanted = new Dictionary<string, bool>();
-        foreach (var c in Bindable)
-        {
-            if (!p.KeyMap.TryGetValue(c, out var key) || string.IsNullOrEmpty(key) || key == "None") continue;
-            bool pressed = Processor.IsPressed(s, c)
-                || c == Control.LT && p.LeftTrigger.HairTrigger && Processor.ShapeTrigger(s.LeftTrigger, p.LeftTrigger) > 0
-                || c == Control.RT && p.RightTrigger.HairTrigger && Processor.ShapeTrigger(s.RightTrigger, p.RightTrigger) > 0;
-            wanted[key] = (wanted.TryGetValue(key, out var w) && w) || pressed;
-        }
-        // Keys that only the layout before this one used (another app came to the front) go up.
-        foreach (var key in _down.Where(kv => kv.Value && !wanted.ContainsKey(kv.Key)).Select(kv => kv.Key).ToList()) Set(key, false);
-        foreach (var (key, pressed) in wanted) Set(key, pressed);
-
+        foreach (var key in _down.Where(kv => kv.Value && !wanted.Contains(kv.Key)).Select(kv => kv.Key).ToList()) Set(key, false);
+        foreach (var key in wanted) Set(key, true);
         Repeat();
-
-        // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
-        // Trackpad clicks come from the key map here, so don't also send them as mouse clicks.
-        proc.PadClicksAsMouse = false;
-        proc.RightPadMouse = true;
-        proc.BuildGamepad(s, p, dt, false, out int mdx, out int mdy, out int scroll);
-
-        // Right stick moves the mouse like a joystick (speed ~1500 px/s at full tilt, 100 %).
-        var (rx, ry) = Processor.ShapeStick(s.RightX, s.RightY, p.RightStick);
-        double sp = 1500 * p.StickMouseSpeed / 100.0 * dt;
-        _stickRemX += rx * Math.Abs(rx) * sp; _stickRemY -= ry * Math.Abs(ry) * sp;
-        int ix = (int)_stickRemX, iy = (int)_stickRemY;
-        _stickRemX -= ix; _stickRemY -= iy;
-        if (Desktop)
-        {
-            // Left stick scrolls (up to ~25 notches per second).
-            var (lx, ly) = Processor.ShapeStick(s.LeftX, s.LeftY, p.LeftStick);
-            _wheelRemY += ly * Math.Abs(ly) * 3000 * dt;
-            _wheelRemX += lx * Math.Abs(lx) * 3000 * dt;
-            int wy = (int)(_wheelRemY / 40) * 40, wx = (int)(_wheelRemX / 40) * 40;
-            _wheelRemY -= wy; _wheelRemX -= wx;
-            scroll += wy;
-            if (wx != 0) Input.Wheel(wx, horizontal: true);
-        }
-        Pointer.Send(mdx + ix, mdy + iy, scroll);
     }
+    public void Release()
+    {
+        foreach (var k in _down.Where(kv => kv.Value).Select(kv => kv.Key).ToList()) Set(k, false);
+    }
+    public bool Any => _down.Any(kv => kv.Value);
 
     /// <summary>Keys for moving through text and lists go on while they're held, like on a keyboard. Windows only does that for real keyboards.</summary>
     static readonly HashSet<string> Repeats = new() { "Up", "Down", "Left", "Right", "Back", "Delete", "PageUp", "PageDown" };
@@ -309,11 +276,64 @@ public sealed class KeyboardMouseOutput : IOutput
                 break;
         }
     }
+}
 
-    public void Neutral()
+/// <summary>Keyboard &amp; mouse mode ("desktop mode").</summary>
+public sealed class KeyboardMouseOutput : IOutput
+{
+    readonly KeysOut _keys = new();
+    double _stickRemX, _stickRemY, _wheelRemX, _wheelRemY;
+    /// <summary>The left stick scrolls instead of acting as WASD.</summary>
+    public bool Desktop { get; set; }
+    public event Action<byte, byte>? Rumble { add { } remove { } }
+
+    /// <param name="desktop">Desktop mode: the left stick scrolls instead of acting as WASD.</param>
+    public KeyboardMouseOutput(bool desktop = false) { Desktop = desktop; }
+
+    static readonly Control[] Bindable = Enum.GetValues<Control>().Where(c => c != Control.Steam).ToArray();
+
+    public void Update(in TritonState s, Profile p, Processor proc, double dt, bool guideHeld)
     {
-        foreach (var k in _down.Where(kv => kv.Value).Select(kv => kv.Key).ToList()) Set(k, false);
+        var wanted = new Dictionary<string, bool>();
+        foreach (var c in Bindable)
+        {
+            if (!p.KeyMap.TryGetValue(c, out var key) || string.IsNullOrEmpty(key) || key == "None") continue;
+            bool pressed = Processor.IsPressed(s, c)
+                || c == Control.LT && p.LeftTrigger.HairTrigger && Processor.ShapeTrigger(s.LeftTrigger, p.LeftTrigger) > 0
+                || c == Control.RT && p.RightTrigger.HairTrigger && Processor.ShapeTrigger(s.RightTrigger, p.RightTrigger) > 0;
+            wanted[key] = (wanted.TryGetValue(key, out var w) && w) || pressed;
+        }
+        _keys.Apply(wanted.Where(w => w.Value).Select(w => w.Key).ToHashSet());
+
+        // Trackpads, gyro: reuse the gamepad pipeline only for its mouse/scroll output.
+        // Trackpad clicks come from the key map here, so don't also send them as mouse clicks.
+        proc.PadClicksAsMouse = false;
+        proc.RightPadMouse = true;
+        proc.BuildGamepad(s, p, dt, false, out int mdx, out int mdy, out int scroll);
+
+        // Right stick moves the mouse like a joystick (speed ~1500 px/s at full tilt, 100 %).
+        var (rx, ry) = Processor.ShapeStick(s.RightX, s.RightY, p.RightStick);
+        double sp = 1500 * p.StickMouseSpeed / 100.0 * dt;
+        _stickRemX += rx * Math.Abs(rx) * sp; _stickRemY -= ry * Math.Abs(ry) * sp;
+        int ix = (int)_stickRemX, iy = (int)_stickRemY;
+        _stickRemX -= ix; _stickRemY -= iy;
+        if (Desktop)
+        {
+            // Left stick scrolls (up to ~25 notches per second).
+            var (lx, ly) = Processor.ShapeStick(s.LeftX, s.LeftY, p.LeftStick);
+            _wheelRemY += ly * Math.Abs(ly) * 3000 * dt;
+            _wheelRemX += lx * Math.Abs(lx) * 3000 * dt;
+            int wy = (int)(_wheelRemY / 40) * 40, wx = (int)(_wheelRemX / 40) * 40;
+            _wheelRemY -= wy; _wheelRemX -= wx;
+            scroll += wy;
+            if (wx != 0) Input.Wheel(wx, horizontal: true);
+        }
+        Pointer.Send(mdx + ix, mdy + iy, scroll);
     }
+
+    public void Neutral() => _keys.Release();
+    /// <summary>A layout sends its keys itself; there's no controller here for the rest.</summary>
+    public void Send(in GamepadFrame f) { }
 
     public void Dispose() => Neutral();
 }

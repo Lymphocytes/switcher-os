@@ -20,6 +20,20 @@ internal static class Input
         Send(new INPUT { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = MOUSEEVENTF_MOVE } } });
     }
 
+    /// <summary>Puts the mouse somewhere on the main screen, in shares of its width and height.</summary>
+    public static void MouseTo(double x, double y) =>
+        Send(new INPUT { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dx = (int)(x * 65535), dy = (int)(y * 65535), dwFlags = MOUSEEVENTF_MOVE | 0x8000 /*ABSOLUTE*/ } } });
+
+    /// <summary>Where the mouse is on the main screen, the same way.</summary>
+    public static (double X, double Y) MouseAt() => GetCursorPos(out var p) ? (p.X / (double)Math.Max(1, GetSystemMetrics(0) - 1), p.Y / (double)Math.Max(1, GetSystemMetrics(1) - 1)) : (0.5, 0.5);
+    /// <summary>Whether the app in front shows the mouse pointer. Games hide it while you play.</summary>
+    public static bool PointerShows() { var c = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() }; return !GetCursorInfo(ref c) || (c.flags & 1) != 0; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT at; }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO c);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+
     public static void MouseButton(int button, bool down)
     {
         uint f = button switch
@@ -58,7 +72,7 @@ internal static class Input
     }
 
     static bool IsExtended(ushort vk) => vk is 0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E
-        or 0xA3 or 0xA5 or 0x5B or 0x5C or 0x6F or 0x90;
+        or 0xA3 or 0xA5 or 0x5B or 0x5C or 0x5D or 0x6F or 0x90 or (>= 0xAD and <= 0xB7);
 
     static void Send(INPUT i) => SendInput(1, new[] { i }, Marshal.SizeOf<INPUT>());
 

@@ -103,7 +103,7 @@ internal sealed class SonyPad : HidPadBase
     static short I16(ReadOnlySpan<byte> r, int at) => BinaryPrimitives.ReadInt16LittleEndian(r[at..]);
 
     public override void Rumble(ushort left, ushort right) => Send((byte)(left >> 8), (byte)(right >> 8), null);
-    void SetLight(byte r, byte g, byte b) => Send(0, 0, (r, g, b));
+    public void SetLight(byte r, byte g, byte b) => Send(0, 0, (r, g, b));
 
     /// <summary>Output report: rumble (left = strong motor, right = weak) and, optionally, the light bar colour.</summary>
     void Send(byte strong, byte weak, (byte r, byte g, byte b)? light)
