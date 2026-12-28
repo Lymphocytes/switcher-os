@@ -10,7 +10,7 @@ sealed class Flow
     readonly Installer _inst;
     bool _drivers = true, _apps = true, _cursor, _gameMode = Installer.GameModeNow(), _sdi;
     WindowsFile? _iso; UsbDrive? _usb;
-    public const string Version = "2.1.0";
+    public const string Version = "2.2.0";
 
     public Flow(Pager p) { _p = p; _inst = new Installer(Say); _p.Report = ReportPage; _p.Busy = () => _work != null; }
 

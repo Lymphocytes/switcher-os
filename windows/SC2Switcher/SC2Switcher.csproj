@@ -14,7 +14,7 @@
     <AssemblyName>SC2Switcher</AssemblyName>
     <RootNamespace>SC2Switcher</RootNamespace>
     <!-- Must stay above the newest published release, or the public updater would put the older one back. Another number: -p:Version=x.y.z. -->
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <Product>Steam Controller 2 Mode Switcher</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

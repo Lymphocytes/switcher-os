@@ -16,7 +16,7 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>none</DebugType>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <!-- Which edition this setup installs. Set at build time with -p:Edition=...; a setup never replaces another edition. -->
     <Edition Condition="'$(Edition)' == ''">standard</Edition>
   </PropertyGroup>

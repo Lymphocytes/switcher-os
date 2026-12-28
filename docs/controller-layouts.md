@@ -42,7 +42,7 @@ The list of items comes from the text files of Steam's own controller settings. 
 - **Screen only**: the row works and is kept, but what it does goes through Windows or another program, and wasn't tried.
 - **Needs a controller**: the calculation is tested, but whether it feels right, or the controller does it, can only be seen with a real one.
 
-Nothing here has been tried with a real controller yet.
+It has been used with a Steam Controller on one real PC. Gyro, trackpads and grips are little tested, and no other controller has been tried.
 
 ### Commands and how they're pressed
 
