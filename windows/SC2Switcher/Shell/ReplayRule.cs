@@ -24,6 +24,12 @@ internal static class ReplayRule
     /// <summary>After "the last": "the last minute", not "the last 1 minute".</summary>
     public static string Last(int seconds) => seconds == 60 ? "last minute" : "last " + Say(seconds);
 
+    /// <summary>What to say after starting or stopping a recording: whether one ran before, and whether one runs now.</summary>
+    public static string Recorded(bool was, bool now, string by, bool holdStops) =>
+        was && now ? "Still recording. " + by + " didn't stop it" :
+        now ? "Recording started. " + (holdStops ? "Hold ••• to stop it" : "Stop it in the replay menu") :
+        was ? "Recording stopped. It's in My clips" : "Start or stop recording sent to " + by;
+
     static readonly string[] Films = { ".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v" }, Pictures = { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
     public static bool IsFilm(string path) => Films.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsCapture(string path) => IsFilm(path) || Pictures.Contains(Path.GetExtension(path).ToLowerInvariant());

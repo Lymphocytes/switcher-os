@@ -20,6 +20,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
     long _lastInput, _closeAt, _shownAt;
     readonly System.Windows.Forms.Timer _t = new() { Interval = 15 };
     public bool NavOpen => Visible;
+    bool _recording;
     string? _name; // the program the pick is for
 
     public ModePopup(Engine engine)
@@ -47,7 +48,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
         _engine.CheckForeground(); // it may have come to the front a moment ago
         _name = OverlayMenu.ModeFor(_engine);
         _sel = Math.Max(0, Array.IndexOf(Modes, _engine.PickedMode));
-        _closing = false; M.Clear();
+        _closing = false; _recording = Replay.Recording() != null; M.Clear();
         var sb = Screen.PrimaryScreen!.Bounds; U = Kit.Unit(sb.Size);
         int w = (int)(1560 * U), h = (int)(740 * U);
         Bounds = new Rectangle(sb.Left + (sb.Width - w) / 2, sb.Top + (sb.Height - h) / 2, w, h);
@@ -118,7 +119,7 @@ internal sealed class ModePopup : Form, INavigable, IOverlayNav
             Theme.Line(g, Short[i], Theme.T(33 * u, true), Theme.Mix(Theme.L.Text, Theme.L.Lit, f), new RectangleF(card.X + 8 * u, card.Y + 16 * u, card.Width - 16 * u, 44 * u), 0);
             Theme.Line(g, cur ? "On now" : About[i], Theme.T(25 * u), Theme.Mix(cur ? Theme.L.Go : Theme.L.Mist, Theme.L.Lit, f), new RectangleF(card.X + 8 * u, card.Y + 62 * u, card.Width - 16 * u, 36 * u), 0);
         }
-        Kit.Prompts(g, u, 60 * u, Height - 56 * u, ("◀ ▶", "Pick"), ("A", "Switch"), ("Y", "Replay"), ("B", "Close"));
+        Kit.Prompts(g, u, 60 * u, Height - 56 * u, ("◀ ▶", "Pick"), ("A", "Switch"), ("Y", _recording ? "Recording now" : "Replay"), ("B", "Close"));
         M.End();
     }
 

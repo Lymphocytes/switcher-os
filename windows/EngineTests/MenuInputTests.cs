@@ -71,6 +71,16 @@ static class MenuInputTests
         Check.Is("•••: a slow press opens the pop-up when holding it has no other use", n == 1);
     }
 
+    public static void Holding_the_dots_records_and_a_tap_does_not()
+    {
+        using var r = new Rig(new Config { CaptureButton = true }); int taps = 0, holds = 0; r.E.QamTapped += () => taps++; r.E.QamHeld += () => holds++;
+        r.Press(TritonButtons.QAM, 60);
+        Check.Is("•••: a tap opens the pop-up and records nothing", taps == 1 && holds == 0);
+        for (int i = 0; i < 20; i++) { r.Pad.Send(new() { Buttons = TritonButtons.QAM }); Thread.Sleep(50); } // it reports all the time while it's held
+        r.Pad.Send(default);
+        Check.Is("•••: holding it asks for a recording once, and no pop-up", taps == 1 && holds == 1);
+    }
+
     public static void The_dots_press_a_menu_used_does_not_open_the_pop_up()
     {
         using var r = new Rig(new Config { CaptureButton = false }); int n = 0; r.E.QamTapped += () => n++; var menu = new FakePopup();

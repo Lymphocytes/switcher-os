@@ -19,6 +19,8 @@ Is("next sign-in: another program's setting stays", !NextSignInRule.SkipDesktop(
     var day = new DateTime(2026, 12, 28); var had = new HashSet<string> { "a.mp4" };
     Is("replay: the clip that's new", ReplayRule.New(had, new[] { ("a.mp4", day), ("b.mp4", day.AddHours(1)) }) == "b.mp4" && ReplayRule.New(had, new[] { ("a.mp4", day.AddHours(2)) }) == null);
     Is("replay: clips and pictures, nothing else", ReplayRule.IsFilm("x.MP4") && ReplayRule.IsCapture("x.png") && !ReplayRule.IsFilm("x.png") && !ReplayRule.IsCapture("x.tmp"));
+    Is("recording: says if it started or stopped", ReplayRule.Recorded(false, true, "AMD Software", true) == "Recording started. Hold ••• to stop it" && ReplayRule.Recorded(false, true, "AMD Software", false).EndsWith("replay menu") && ReplayRule.Recorded(true, false, "AMD Software", true).StartsWith("Recording stopped"));
+    Is("recording: doesn't claim what it can't tell", ReplayRule.Recorded(false, false, "AMD Software", true) == "Start or stop recording sent to AMD Software" && ReplayRule.Recorded(true, true, "AMD Software", true).StartsWith("Still recording"));
     Is("replay: where a clip is", ReplayRule.Clock(67.9) == "1:07" && ReplayRule.Clock(3661) == "1:01:01" && ReplayRule.Clock(double.NaN) == "0:00");
 }
 
