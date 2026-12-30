@@ -24,6 +24,19 @@ internal static class ReplayRule
     /// <summary>After "the last": "the last minute", not "the last 1 minute".</summary>
     public static string Last(int seconds) => seconds == 60 ? "last minute" : "last " + Say(seconds);
 
+    /// <summary>How long after the first hold of ••• a second one counts, in milliseconds.</summary>
+    public const long AskMs = 6000;
+    public const long NotAsked = long.MinValue / 2;
+
+    /// <summary>
+    /// Whether holding ••• in a game starts or stops a recording now. View and Menu together, and Share, count as ••• too, so a hold
+    /// happens by accident: starting takes a second one soon after the first. A recording that is known to run stops at once.
+    /// </summary>
+    public static bool HoldRecords(bool recording, long now, long askedAt) => recording || now - askedAt <= AskMs;
+
+    /// <summary>What the first hold says. canTell: whether a running recording can be seen, so that this one can only be a start.</summary>
+    public static string AskHold(bool canTell) => "Hold the same button again to " + (canTell ? "start recording" : "start or stop recording");
+
     /// <summary>What to say after starting or stopping a recording: whether one ran before, and whether one runs now.</summary>
     public static string Recorded(bool was, bool now, string by, bool holdStops) =>
         was && now ? "Still recording. " + by + " didn't stop it" :

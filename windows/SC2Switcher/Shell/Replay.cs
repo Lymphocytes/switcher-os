@@ -113,6 +113,7 @@ internal static class Replay
         try
         {
             bool was = Recording() != null, now = was;
+            Program.Trace("recording: " + (was ? "stop" : Amd ? "start" : "start or stop") + " sent to " + By);
             Capture.ToggleRecording(c);
             for (long until = Environment.TickCount64 + 4000; Amd && now == was && Environment.TickCount64 < until; now = Recording() != null) Thread.Sleep(200);
             say(ReplayRule.Recorded(was, now, By, c.CaptureButton));

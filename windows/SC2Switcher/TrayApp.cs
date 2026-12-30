@@ -47,7 +47,7 @@ internal sealed class TrayApp : ApplicationContext
         _hub = new SettingsHub(_engine, OpenSettings);
         _modePopup = new SC2Switcher.Shell.ModePopup(_engine);
         _engine.QamTapped += () => _modePopup.ShowPopup();
-        _engine.QamHeld += () => ReplayMenu.Record(_engine);
+        _engine.QamHeld += () => ReplayMenu.Held(_engine);
         LayoutScreen.Instance = new LayoutScreen(_engine);
         _menu.OpenWinSettings = sec => _hub.OpenSection(sec);
         SC2Switcher.Shell.Hub.Hub.Start(_engine);
