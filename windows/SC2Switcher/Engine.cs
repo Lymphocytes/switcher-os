@@ -94,7 +94,7 @@ internal sealed class Engine : IDisposable
     public event Action? HomeTapped;
     /// <summary>••• tapped while no menu is open.</summary>
     public event Action? QamTapped;
-    /// <summary>••• held in a game, with the capture button on: start or stop recording.</summary>
+    /// <summary>••• held in a game, with the capture button on: asks for a recording, or stops the one that runs.</summary>
     public event Action? QamHeld;
 
     public Engine(Config cfg, SynchronizationContext ui)
@@ -1011,7 +1011,7 @@ internal sealed class Engine : IDisposable
     long _qamDownAt = -1;
     bool _qamHeldFired;
 
-    /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold starts/stops recording (AMD Software hotkeys) when capture is on.</summary>
+    /// <summary>••• outside menus: tap opens the controller-mode pop-up; hold is for recording (QamHeld) when capture is on.</summary>
     void CaptureButton(TritonState s, long now)
     {
         bool qam = s.Has(TritonButtons.QAM) && (_swallow & TritonButtons.QAM) == 0; // not a press that a menu used

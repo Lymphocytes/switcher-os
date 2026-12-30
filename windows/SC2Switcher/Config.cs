@@ -299,7 +299,7 @@ public sealed class Config
     public bool PinsInitialized { get; set; }
     /// <summary>Soft navigation sounds in the menus.</summary>
     public bool UiSounds { get; set; } = true;
-    /// <summary>In games, the ••• button captures through AMD Software: hold starts/stops recording (a tap opens the pop-up, where Y is the replay menu).</summary>
+    /// <summary>In games, the ••• button captures through AMD Software: holding it twice starts recording, once stops it (a tap opens the pop-up, where Y is the replay menu).</summary>
     public bool CaptureButton { get; set; } = true;
     /// <summary>A level or corner picked for Steam's performance monitor that Steam doesn't have yet; gone once it does.</summary>
     public int? SteamDisplayLevel { get; set; }

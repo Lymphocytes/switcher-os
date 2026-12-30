@@ -21,6 +21,10 @@ Is("next sign-in: another program's setting stays", !NextSignInRule.SkipDesktop(
     Is("replay: clips and pictures, nothing else", ReplayRule.IsFilm("x.MP4") && ReplayRule.IsCapture("x.png") && !ReplayRule.IsFilm("x.png") && !ReplayRule.IsCapture("x.tmp"));
     Is("recording: says if it started or stopped", ReplayRule.Recorded(false, true, "AMD Software", true) == "Recording started. Hold ••• to stop it" && ReplayRule.Recorded(false, true, "AMD Software", false).EndsWith("replay menu") && ReplayRule.Recorded(true, false, "AMD Software", true).StartsWith("Recording stopped"));
     Is("recording: doesn't claim what it can't tell", ReplayRule.Recorded(false, false, "AMD Software", true) == "Start or stop recording sent to AMD Software" && ReplayRule.Recorded(true, true, "AMD Software", true).StartsWith("Still recording"));
+    Is("recording: one hold of ••• starts nothing, however long after the last", !ReplayRule.HoldRecords(false, 1_000, ReplayRule.NotAsked) && !ReplayRule.HoldRecords(false, 60_000, 1_000));
+    Is("recording: a second hold right after starts it", ReplayRule.HoldRecords(false, 3_000, 1_000));
+    Is("recording: one hold stops the one that runs", ReplayRule.HoldRecords(true, 1_000, ReplayRule.NotAsked));
+    Is("recording: asks to stop too where it can't be told if one runs", ReplayRule.AskHold(true).EndsWith("to start recording") && ReplayRule.AskHold(false).EndsWith("start or stop recording"));
     Is("replay: where a clip is", ReplayRule.Clock(67.9) == "1:07" && ReplayRule.Clock(3661) == "1:01:01" && ReplayRule.Clock(double.NaN) == "0:00");
 }
 
